@@ -32,8 +32,8 @@ dev コンテナで同じ検査を回すのとの違いは、**まっさらな�
 
 | 段 | 道具 | 相手 | 件数 |
 |---|---|---|---|
-| 単体・API | Vitest | 純粋関数と、インメモリの SQLite を渡した API（`app.request()`） | 894 |
-| 画面 | Playwright と Chromium | 本番イメージのコンテナ | 64 |
+| 単体・API | Vitest | 純粋関数と、インメモリの SQLite を渡した API（`app.request()`） | 924 |
+| 画面 | Playwright と Chromium | 本番イメージのコンテナ | 68 |
 
 **規則は下の段で、組み立ては上の段で確かめる。** ダメージの式、スキンの検証、マップの規則は、単体テストが決め打ちの入力で
 隅まで見ている。画面のテストはそれをやり直さない。見るのは部品がつながっていること——ボタンを押すとリクエストが飛び、
@@ -148,6 +148,12 @@ lockfile を持つ。Docker のビルドコンテキストも別（アプリ側�
   2 本目か 2 回目で落ちる
 - **確かめたい値が、別の値とたまたま同じになっていないかを見る。** 無傷のモンスターでは、HP と最大 HP が同じ数になる。
   「HP を出している」ことを確かめるなら、先に 1 だけ減らしておく
+- **マウスで線を引くときは、点を、形に要る数だけにする**（`drawLines()`）。ブラウザがページに渡すマウスの移動は
+  1 フレームに 1 回なので、点 1 つにつき 60 分の 1 秒かかる。きがえの「描いて探す」のテストは、点を細かく刻んだ
+  最初の版で 4.4 秒かかった。輪を 16 本の線にして、1.2 秒
+- **順位は、名前を挙げたスキンの間でだけ比べる**（`look.spec.ts` の `firstOf()`）。ほかのテストが残したスキンは、
+  どんな形か分からない。「丸を描いたら、丸いスキンが 1 位」とは書かず、「丸いスキンが、人型より前」と書く。
+  比べる前に、何も描かないときの順がその逆であることも見る。もとからその順なら、何も確かめていない
 
 ## 書いたテストは、壊して確かめる
 
@@ -227,6 +233,19 @@ lockfile を持つ。Docker のビルドコンテキストも別（アプリ側�
 | なかまの画面に、バトルへ戻るリンクが無い | `goes back to a battle that is not over, from the grass and from the monsters screen` |
 | 一覧を読めなくても、何も言わない | `says so when the monsters cannot be loaded` |
 | 次のレベルまでの残りを、0 から数える | `lists the player's monster with the level and the health the server gives it` |
+| きがえが、見た目が名指すスキンの絵しか取らない | `shows a picture of every skin, which tells two skins with one name apart` ほか 9 本 |
+| 見た目が名指すスキンの絵を、一覧の分と合わせて 2 回頼む | `asks for every drawing once when it opens, and for none when a skin is chosen` |
+| 絵を押したとき、`wear()` を通さずに id だけ替える | `wears the skin whose picture is pressed, the way choosing its name does` |
+| 着ているスキンの絵に、印を付けない | 同上 ほか 1 本 |
+| 絵を押すと、押した絵でなく、着ているスキンをもう一度着る | 同上 ほか 1 本 |
+| どの絵も、着ているスキンの絵になる | `shows a picture of every skin, which tells two skins with one name apart` |
+| 絵にも、見た目の色替えが効く | 同上 |
+| 線を描いても、絵が一覧の順のまま | `puts the skins a drawing looks like first, and the list back when the lines are wiped` |
+| ペンを動かしても、線が伸びない | 同上 |
+| 「線を消す」が、消さない | 同上 |
+| 描く欄が、縦と横を取り違える | 同上 |
+| ボタンを離していても、描ける | 同上 |
+| 絵の下に、近さを出さない | 同上 |
 
 | マップの中のコンポーネントが、見た目のリクエストを始める（Step 13 の途中。下） | `is fetched once, not again for every step` |
 
