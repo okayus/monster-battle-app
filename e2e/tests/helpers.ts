@@ -59,6 +59,50 @@ export async function stroke(page: Page, from: Locator, to: Locator): Promise<vo
   await page.mouse.up();
 }
 
+/** A point on an element, as fractions of its width and height from its top left corner. */
+export type Spot = readonly [x: number, y: number];
+
+/**
+ * Draws on an element with a real mouse. Each line is one press, a drag
+ * through its points, and a release.
+ *
+ * The mouse is moved once per point and not in smaller steps. The browser
+ * hands a page one move per frame, so every move costs a sixtieth of a second:
+ * a line is given as many points as its shape needs.
+ *
+ * The element is brought to the middle of the window first, and has to be
+ * wholly inside it, for the reason `stroke` gives: a line that leaves the
+ * window would quietly be drawn shorter than it was asked to be.
+ */
+export async function drawLines(
+  page: Page,
+  on: Locator,
+  lines: readonly (readonly Spot[])[],
+): Promise<void> {
+  await on.evaluate((element) => element.scrollIntoView({ block: "center", inline: "center" }));
+  const box = await on.boundingBox();
+  if (box === null) throw new Error("the element is not on screen");
+  const view = page.viewportSize();
+  if (
+    view !== null &&
+    (box.x < 0 || box.y < 0 || box.x + box.width > view.width || box.y + box.height > view.height)
+  ) {
+    throw new Error("the element to draw on is not wholly inside the window");
+  }
+
+  for (const line of lines) {
+    const [first, ...rest] = line.map(([x, y]) => ({
+      x: box.x + box.width * x,
+      y: box.y + box.height * y,
+    }));
+    if (first === undefined) continue;
+    await page.mouse.move(first.x, first.y);
+    await page.mouse.down();
+    for (const point of rest) await page.mouse.move(point.x, point.y);
+    await page.mouse.up();
+  }
+}
+
 /**
  * Fails the test if the page throws while it runs: an exception nobody caught,
  * which the app would otherwise swallow and the test would never see.

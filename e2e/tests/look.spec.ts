@@ -18,13 +18,14 @@ import {
   DEFAULT_LOOK,
   SLOTS,
   drawBars,
+  drawLines,
   failOnPageErrors,
   playerOnTheMap,
   rows,
   wear,
   worn,
 } from "./helpers.js";
-import type { PaletteEntry, Slot } from "./helpers.js";
+import type { PaletteEntry, Slot, Spot } from "./helpers.js";
 
 /** A's colours, by the part each one paints. `spare` is in the palette and on no cell. */
 const PALETTE_A: PaletteEntry[] = [
@@ -58,6 +59,82 @@ function fill(sprite: Locator, slot: Slot): Locator {
 
 const ROWS_A = { body: 0, shirt: 1, pants: 2, shoes: 3, hair: 4 };
 const ROWS_B = { body: 8, shirt: 9, pants: 10, shoes: 11, hair: 12 };
+
+/** The pictures to choose a skin from. */
+function shelf(page: Page): Locator {
+  return wardrobe(page).locator("[data-shelf]");
+}
+
+/** One skin's picture: a button, with the skin drawn on it. */
+function picture(page: Page, skinId: string): Locator {
+  return shelf(page).locator(`[data-skin-id="${skinId}"]`);
+}
+
+/** The skins in the order their pictures are on the page. */
+async function shown(page: Page): Promise<string[]> {
+  return shelf(page)
+    .locator("[data-skin-id]")
+    .evaluateAll((buttons) =>
+      buttons.map((button) => (button as HTMLElement).dataset.skinId ?? ""),
+    );
+}
+
+/**
+ * Which of these skins has its picture first. Other tests leave skins behind,
+ * of shapes these tests know nothing about, so a test says which skins it is
+ * comparing and the rest are not looked at.
+ */
+async function firstOf(page: Page, ids: readonly string[]): Promise<string | undefined> {
+  return (await shown(page)).find((id) => ids.includes(id));
+}
+
+function pad(page: Page): Locator {
+  return wardrobe(page).getByRole("img", { name: "探す形を描く欄" });
+}
+
+/** The skins that ship with the game: one person, and three that are roughly round. */
+const PERSON = "player-default";
+const ROUND = "species-moss";
+const SHIPPED = [PERSON, ROUND, "species-drop", "species-rock"];
+
+/** A ring, as sixteen short straight lines. */
+function ring(cx: number, cy: number, r: number): Spot[] {
+  return Array.from({ length: 17 }, (_, i): Spot => {
+    const angle = (i / 16) * Math.PI * 2;
+    return [cx + Math.cos(angle) * r, cy + Math.sin(angle) * r];
+  });
+}
+
+/** The outline of a test skin: five bars, one under another, are a wide flat block. */
+const A_FLAT_BLOCK: Spot[][] = [
+  [
+    [0.05, 0.35],
+    [0.95, 0.35],
+    [0.95, 0.63],
+    [0.05, 0.63],
+    [0.05, 0.35],
+  ],
+];
+const A_RING: Spot[][] = [ring(0.5, 0.5, 0.36)];
+/** A head, a body, and two legs: four lines. */
+const A_PERSON: Spot[][] = [
+  ring(0.5, 0.22, 0.13),
+  [
+    [0.3, 0.4],
+    [0.7, 0.4],
+    [0.7, 0.68],
+    [0.3, 0.68],
+    [0.3, 0.4],
+  ],
+  [
+    [0.42, 0.68],
+    [0.4, 0.96],
+  ],
+  [
+    [0.58, 0.68],
+    [0.6, 0.96],
+  ],
+];
 
 test.describe("what the player wears", () => {
   let a = "";
@@ -317,5 +394,164 @@ test.describe("what the player wears", () => {
     await expect(wardrobe(page).getByRole("alert")).toHaveText("保存できなかった（unknown_skin）");
     await expect(wardrobe(page).getByRole("status")).toHaveText("");
     expect(await worn(request)).toEqual(DEFAULT_LOOK);
+  });
+
+  test("shows a picture of every skin, which tells two skins with one name apart", async ({
+    page,
+    request,
+  }) => {
+    const name = `ふたご-${RUN}`;
+    const upper = await drawBars(request, name, PALETTE_A, 0);
+    const lower = await drawBars(request, name, PALETTE_B, 8);
+    const preview = await openWardrobe(page);
+
+    // By name there is nothing to choose between them.
+    await expect(shelf(page).getByRole("button", { name })).toHaveCount(2);
+    // By picture there is: each is drawn as it was saved.
+    expect(await rows(picture(page, upper))).toEqual(ROWS_A);
+    expect(await rows(picture(page, lower))).toEqual(ROWS_B);
+
+    // And in the colours it was saved in. Dyeing the look that is being tried
+    // on dyes the look, not the pictures.
+    await picture(page, upper).click();
+    await wardrobe(page).getByLabel("hair の色").fill("#cc3344");
+    await expect(fill(preview, "hair")).toHaveCSS("fill", "rgb(204, 51, 68)");
+    await expect(fill(picture(page, upper), "hair")).toHaveCSS("fill", "rgb(90, 57, 33)");
+    await expect(fill(picture(page, lower), "hair")).toHaveCSS("fill", "rgb(170, 34, 0)");
+
+    // There is a picture for every skin the list of names offers, and each has been drawn.
+    const listed = await wardrobe(page).getByLabel("着るスキン").locator("option").count();
+    expect(listed).toBeGreaterThanOrEqual(SHIPPED.length + 4);
+    await expect(shelf(page).getByRole("button")).toHaveCount(listed);
+    await expect(shelf(page).locator("button svg")).toHaveCount(listed);
+    for (const id of SHIPPED)
+      await expect(picture(page, id).locator("rect").first()).toBeAttached();
+  });
+
+  test("wears the skin whose picture is pressed, the way choosing its name does", async ({
+    page,
+    request,
+  }) => {
+    const preview = await openWardrobe(page);
+    const names = wardrobe(page).getByLabel("着るスキン");
+    const recipe = wardrobe(page).locator("[data-recipe]");
+    await expect(picture(page, PERSON)).toHaveAttribute("aria-pressed", "true");
+    await expect(shelf(page).locator('[aria-pressed="true"]')).toHaveCount(1);
+
+    await picture(page, a).click();
+    await expect.poll(() => rows(preview)).toEqual(ROWS_A);
+    await expect(picture(page, a)).toHaveAttribute("aria-pressed", "true");
+    await expect(shelf(page).locator('[aria-pressed="true"]')).toHaveCount(1);
+    // The names and the pictures are two ways to say one thing, and each follows the other.
+    await expect(names).toHaveValue(a);
+    await names.selectOption(b);
+    await expect(picture(page, b)).toHaveAttribute("aria-pressed", "true");
+
+    // Pressing a picture is the same change to the recipe as choosing the name:
+    // B's hair on A is a swap, and putting on B itself makes that swap pointless.
+    await names.selectOption(a);
+    await wardrobe(page).getByRole("group", { name: "パーツ" }).getByLabel("かみ").selectOption(b);
+    await expect(recipe).toContainText(`"parts":{"hair":"${b}"}`);
+    await picture(page, b).click();
+    await expect(recipe).toHaveText(JSON.stringify({ skinId: b, parts: {}, colours: [] }));
+    await expect.poll(() => rows(preview)).toEqual(ROWS_B);
+
+    // Trying it on is not wearing it, here either.
+    expect(await worn(request)).toEqual(DEFAULT_LOOK);
+    await save(page);
+    expect(await worn(request)).toEqual({ skinId: b, parts: {}, colours: [] });
+  });
+
+  test("asks for every drawing once when it opens, and for none when a skin is chosen", async ({
+    page,
+  }) => {
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith("/api/skins/")) asked.push(path);
+    });
+
+    const preview = await openWardrobe(page);
+    const ids = await wardrobe(page)
+      .getByLabel("着るスキン")
+      .locator("option")
+      .evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));
+    expect([...asked].sort()).toEqual(ids.map((id) => `/api/skins/${id}`).sort());
+
+    // Everything that can be chosen is already here.
+    await picture(page, a).click();
+    await wardrobe(page).getByLabel("着るスキン").selectOption(b);
+    await wardrobe(page).getByRole("group", { name: "パーツ" }).getByLabel("かみ").selectOption(a);
+    await expect.poll(() => rows(preview)).toEqual({ ...ROWS_B, hair: ROWS_A.hair });
+    expect(asked).toHaveLength(ids.length);
+  });
+
+  test("puts the skins a drawing looks like first, and the list back when the lines are wiped", async ({
+    page,
+  }) => {
+    await openWardrobe(page);
+    // From here on, anything the page sends is written down.
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      sent.push(`${request.method()} ${new URL(request.url()).pathname}`);
+    });
+    const wipe = wardrobe(page).getByRole("button", { name: "線を消す" });
+    const likeness = shelf(page).locator("[data-likeness]");
+
+    // Until something is drawn, the pictures are in the order of the list of names.
+    const listed = await shown(page);
+    expect(listed).toEqual(
+      await wardrobe(page)
+        .getByLabel("着るスキン")
+        .locator("option")
+        .evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value)),
+    );
+    // The skins that ship with the game were there before any test made one.
+    expect(await firstOf(page, [...SHIPPED, a])).not.toBe(a);
+    await expect(likeness).toHaveCount(0);
+    await expect(wipe).toBeDisabled();
+
+    // A wide flat block is what a skin of five bars looks like, and nothing that ships does.
+    await drawLines(page, pad(page), A_FLAT_BLOCK);
+    await expect.poll(() => firstOf(page, [...SHIPPED, a])).toBe(a);
+    await expect(pad(page).locator("polyline")).toHaveCount(1);
+    // With the button up the pen is up: crossing the pad draws nothing.
+    const drawn = await pad(page).locator("polyline").getAttribute("points");
+    const box = await pad(page).boundingBox();
+    if (box === null) throw new Error("the pad is not on screen");
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.1);
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.9);
+    await expect(wipe).toBeEnabled();
+    expect(await pad(page).locator("polyline").getAttribute("points")).toBe(drawn);
+    // Every picture says how alike it is, as a number from 0 to 1.
+    await expect(likeness).toHaveCount(listed.length);
+    await expect(likeness.first()).toHaveText(/^近さ [01]\.\d\d$/);
+
+    // Wiped, the order is the list's again.
+    await wipe.click();
+    await expect(pad(page).locator("polyline")).toHaveCount(0);
+    await expect(likeness).toHaveCount(0);
+    expect(await shown(page)).toEqual(listed);
+
+    // A ring: the round one is ahead of the person and of the bars.
+    await drawLines(page, pad(page), A_RING);
+    await expect.poll(() => firstOf(page, [PERSON, ROUND, a])).toBe(ROUND);
+
+    // A head, a body and two legs, in four lines: now the person is ahead of
+    // everything round. The order follows the lines as they are added.
+    await wipe.click();
+    await drawLines(page, pad(page), A_PERSON);
+    await expect(pad(page).locator("polyline")).toHaveCount(4);
+    await expect.poll(() => firstOf(page, [...SHIPPED, a])).toBe(PERSON);
+
+    // The order is only an order: what is worn has not changed, and a picture
+    // still wears its own skin wherever it has moved to.
+    await expect(picture(page, PERSON)).toHaveAttribute("aria-pressed", "true");
+    await picture(page, ROUND).click();
+    await expect(wardrobe(page).getByLabel("着るスキン")).toHaveValue(ROUND);
+
+    // The lines went nowhere. Comparing them, and putting the pictures in
+    // order, is done in the page.
+    expect(sent).toEqual([]);
   });
 });
