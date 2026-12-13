@@ -8,8 +8,10 @@
  * function the map uses to draw the player, and the one the server uses to
  * check what it is sent.
  *
- * The skin to wear can be chosen by name or by picture. Both make the same
- * change to the recipe.
+ * The skin to wear can be chosen by name or by picture. The pictures can be
+ * put in the order of how much they look like something drawn on a pad; that
+ * changes which picture comes first and nothing else, and is not part of the
+ * recipe (`shapes.ts`).
  *
  * Nothing here is a defence. The server validates every recipe again.
  */
@@ -29,7 +31,8 @@ import { hrefs } from "../route.js";
 import { fetchCloset } from "./load.js";
 import type { Closet } from "./load.js";
 import { colourWorn, dye, takePart, trimmed, undye, wear } from "./model.js";
-import { SkinShelf, nameOf } from "./SkinShelf.js";
+import { SkinFinder } from "./SkinFinder.js";
+import { nameOf } from "./SkinShelf.js";
 
 export function LookScreen() {
   const [loading] = useState(fetchCloset);
@@ -134,7 +137,7 @@ function Wardrobe({
 
       <fieldset style={shelfBox}>
         <legend>絵から選ぶ</legend>
-        <SkinShelf
+        <SkinFinder
           skins={skins}
           drawings={drawings}
           wornId={appearance.skinId}
@@ -142,6 +145,9 @@ function Wardrobe({
         />
         <p style={note}>
           絵を押すと、そのスキンを着る。下の「着るスキン」で選ぶのと同じ。絵は描いたときの色のまま。
+        </p>
+        <p style={note}>
+          左の欄に形を描くと、輪郭が似ている順に並ぶ。比べるのは形だけで、色は見ない。線はこのブラウザの中で比べていて、どこにも送らない。
         </p>
       </fieldset>
 

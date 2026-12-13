@@ -79,3 +79,55 @@ export function trimmed(appearance: Appearance, look: RenderableSkin): Appearanc
   const painted = new Set(coloursOf(look).map((entry) => entry.id));
   return { ...appearance, colours: appearance.colours.filter((entry) => painted.has(entry.id)) };
 }
+
+// ---------------------------------------------------------------------------
+// Finding a skin by drawing it
+// ---------------------------------------------------------------------------
+
+/**
+ * Where the pen is on the pad. The unit is the pad's own and does not matter:
+ * only the shape the points make is ever read.
+ */
+export type Point = readonly [x: number, y: number];
+
+/** One line: where the pen went from being put down to being lifted. */
+export type Line = readonly Point[];
+
+/** The pen is put down: a new line begins there. */
+export function penDown(lines: readonly Line[], at: Point): readonly Line[] {
+  return [...lines, [at]];
+}
+
+/**
+ * The pen moves while it is down: the line being drawn — the last one — goes
+ * on to there.
+ *
+ * Staying on the same point adds nothing, and hands back the very lines it
+ * was given, so the screen has nothing to work out again.
+ */
+export function penMoved(lines: readonly Line[], to: Point): readonly Line[] {
+  const drawing = lines.at(-1);
+  if (drawing === undefined) return lines;
+  const last = drawing.at(-1);
+  if (last !== undefined && last[0] === to[0] && last[1] === to[1]) return lines;
+  return [...lines.slice(0, -1), [...drawing, to]];
+}
+
+/**
+ * The list, with the skins named in `nearestFirst` in front, in that order.
+ *
+ * A skin that is not named comes after them, where the list had it. With
+ * nothing named this is the list as it was: no drawing, no reordering.
+ *
+ * The order is not kept anywhere. It is worked out from the lines each time
+ * they change, so it cannot disagree with them.
+ */
+export function inOrderOf<T extends { id: string }>(
+  skins: readonly T[],
+  nearestFirst: readonly string[],
+): T[] {
+  const places = new Map(nearestFirst.map((id, place) => [id, place] as const));
+  const placeOf = (skin: T) => places.get(skin.id) ?? nearestFirst.length;
+  // The sort is stable: skins that share a place keep the list's order.
+  return [...skins].sort((a, b) => placeOf(a) - placeOf(b));
+}

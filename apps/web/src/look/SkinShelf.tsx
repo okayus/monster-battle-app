@@ -8,6 +8,9 @@
  * The pictures are the skins as they were drawn. A colour chosen for the look
  * is not tried on here, and a skin with several frames shows its first: there
  * is no clock per picture.
+ *
+ * The order is the caller's. This draws the skins as they come, and under each
+ * one how much it is like the drawing, when there is a drawing.
  */
 
 import type { CSSProperties } from "react";
@@ -53,17 +56,23 @@ const wornHanger: CSSProperties = {
 // The <svg> has a viewBox and no size of its own, so it fills this box.
 const picture: CSSProperties = { width: "4rem", height: "4rem", lineHeight: 0 };
 
+const likenessNote: CSSProperties = { display: "block", textAlign: "center", lineHeight: 1.4 };
+
 export function SkinShelf({
   skins,
   drawings,
   wornId,
+  likeness,
   onWear,
 }: {
+  /** In the order they are to be shown. */
   skins: readonly WearableSkin[];
   /** The render-ready form of every skin in `skins`, by id. */
   drawings: ReadonlyMap<string, RenderableSkin>;
   /** The skin the look on screen wears. */
   wornId: string;
+  /** How much each skin is like the drawing, by id, from 0 to 1. Empty when nothing is drawn. */
+  likeness: ReadonlyMap<string, number>;
   onWear: (skinId: string) => void;
 }) {
   return (
@@ -71,6 +80,7 @@ export function SkinShelf({
       {skins.map((skin) => {
         const drawing = drawings.get(skin.id);
         const worn = skin.id === wornId;
+        const score = likeness.get(skin.id);
         return (
           <li key={skin.id}>
             <button
@@ -83,6 +93,12 @@ export function SkinShelf({
               <span style={picture}>{drawing !== undefined && <Sprite skin={drawing} />}</span>
               {nameOf(skin)}
             </button>
+            {/* Outside the button: the number is not part of what the button is called. */}
+            {score !== undefined && (
+              <small style={likenessNote} data-likeness>
+                近さ {score.toFixed(2)}
+              </small>
+            )}
           </li>
         );
       })}

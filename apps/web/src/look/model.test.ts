@@ -3,7 +3,19 @@ import { describe, expect, it } from "vitest";
 import { PART_SLOTS, parseAppearance } from "@mba/sprite";
 import type { Appearance, RenderableSkin } from "@mba/sprite";
 
-import { colourWorn, dye, takePart, trimmed, undye, wear, withColour } from "./model.js";
+import {
+  colourWorn,
+  dye,
+  inOrderOf,
+  penDown,
+  penMoved,
+  takePart,
+  trimmed,
+  undye,
+  wear,
+  withColour,
+} from "./model.js";
+import type { Line } from "./model.js";
 
 const PLAIN: Appearance = { skinId: "a", parts: {}, colours: [] };
 
@@ -133,5 +145,121 @@ describe("trimmed", () => {
     const dyed = dye(PLAIN, "hat", "#111111");
     trimmed(dyed, LOOK);
     expect(dyed.colours).toEqual([{ id: "hat", hex: "#111111" }]);
+  });
+});
+
+describe("penDown", () => {
+  it("begins a line where the pen was put down", () => {
+    expect(penDown([], [3, 4])).toEqual([[[3, 4]]]);
+  });
+
+  it("leaves the lines already drawn as they are", () => {
+    const drawn: Line[] = [
+      [
+        [0, 0],
+        [9, 9],
+      ],
+    ];
+    expect(penDown(drawn, [3, 4])).toEqual([
+      [
+        [0, 0],
+        [9, 9],
+      ],
+      [[3, 4]],
+    ]);
+    expect(drawn).toHaveLength(1);
+  });
+});
+
+describe("penMoved", () => {
+  it("carries the last line on to where the pen is", () => {
+    const drawn: Line[] = [[[0, 0]], [[5, 5]]];
+    expect(penMoved(drawn, [6, 7])).toEqual([
+      [[0, 0]],
+      [
+        [5, 5],
+        [6, 7],
+      ],
+    ]);
+  });
+
+  it("does not change the lines it was given", () => {
+    const drawn: Line[] = [[[5, 5]]];
+    penMoved(drawn, [6, 7]);
+    expect(drawn).toEqual([[[5, 5]]]);
+  });
+
+  it("hands back the very same lines when the pen has not moved", () => {
+    const drawn: Line[] = [
+      [
+        [5, 5],
+        [6, 7],
+      ],
+    ];
+    expect(penMoved(drawn, [6, 7])).toBe(drawn);
+  });
+
+  it("counts a move straight down, or straight across, as a move", () => {
+    const drawn: Line[] = [[[5, 5]]];
+    expect(penMoved(drawn, [5, 9])).toEqual([
+      [
+        [5, 5],
+        [5, 9],
+      ],
+    ]);
+    expect(penMoved(drawn, [9, 5])).toEqual([
+      [
+        [5, 5],
+        [9, 5],
+      ],
+    ]);
+  });
+
+  it("adds a point the line has been through before, if it is not where the pen was last", () => {
+    const drawn: Line[] = [
+      [
+        [5, 5],
+        [6, 7],
+      ],
+    ];
+    expect(penMoved(drawn, [5, 5])).toEqual([
+      [
+        [5, 5],
+        [6, 7],
+        [5, 5],
+      ],
+    ]);
+  });
+
+  it("does nothing when no line has been begun", () => {
+    const nothing: Line[] = [];
+    expect(penMoved(nothing, [1, 1])).toBe(nothing);
+  });
+});
+
+describe("inOrderOf", () => {
+  const LIST = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+  const ids = (skins: { id: string }[]) => skins.map((skin) => skin.id).join("");
+
+  it("is the list as it was when nothing is named", () => {
+    expect(ids(inOrderOf(LIST, []))).toBe("abcd");
+  });
+
+  it("puts the named skins in the order they are named", () => {
+    expect(ids(inOrderOf(LIST, ["c", "a", "d", "b"]))).toBe("cadb");
+  });
+
+  it("leaves the skins that are not named behind the named ones, in the list's order", () => {
+    expect(ids(inOrderOf(LIST, ["d", "b"]))).toBe("dbac");
+  });
+
+  it("takes no notice of a name that is not on the list", () => {
+    expect(ids(inOrderOf(LIST, ["x", "c"]))).toBe("cabd");
+  });
+
+  it("hands back the skins themselves, and does not change the list", () => {
+    const ordered = inOrderOf(LIST, ["d"]);
+    expect(ordered[0]).toBe(LIST[3]);
+    expect(ids(LIST)).toBe("abcd");
   });
 });
