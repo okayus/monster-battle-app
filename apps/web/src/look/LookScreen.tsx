@@ -8,42 +8,31 @@
  * function the map uses to draw the player, and the one the server uses to
  * check what it is sent.
  *
+ * The skin to wear can be chosen by name or by picture. Both make the same
+ * change to the recipe.
+ *
  * Nothing here is a defence. The server validates every recipe again.
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { CSSProperties } from "react";
 
-import { ok } from "@mba/core";
-import type { Result, WearableSkin } from "@mba/core";
-import { PART_SLOTS, coloursOf, composeAppearance, skinsNamedBy } from "@mba/sprite";
-import type { Appearance, RenderableSkin } from "@mba/sprite";
+import { PART_SLOTS, coloursOf, composeAppearance } from "@mba/sprite";
+import type { Appearance } from "@mba/sprite";
 
-import { fetchAppearance, fetchSkins, putAppearance } from "../api.js";
+import { putAppearance } from "../api.js";
 import type { ApiError } from "../api.js";
 import { PART_NAMES } from "../editor/names.js";
 import { Loaded } from "../loaded.js";
 import { Playing } from "../Playing.js";
 import { hrefs } from "../route.js";
-import { fetchDrawings } from "./load.js";
+import { fetchCloset } from "./load.js";
+import type { Closet } from "./load.js";
 import { colourWorn, dye, takePart, trimmed, undye, wear } from "./model.js";
-
-/** What there is to wear, and what is worn now. */
-interface Closet {
-  skins: WearableSkin[];
-  appearance: Appearance;
-}
-
-/** Neither request waits for the other. */
-async function load(): Promise<Result<Closet, ApiError>> {
-  const [skins, appearance] = await Promise.all([fetchSkins(), fetchAppearance()]);
-  if (!skins.ok) return skins;
-  if (!appearance.ok) return appearance;
-  return ok({ skins: skins.value, appearance: appearance.value });
-}
+import { SkinShelf, nameOf } from "./SkinShelf.js";
 
 export function LookScreen() {
-  const [loading] = useState(load);
+  const [loading] = useState(fetchCloset);
 
   return (
     <Loaded
@@ -55,7 +44,9 @@ export function LookScreen() {
         </section>
       )}
     >
-      {({ skins, appearance }) => <Wardrobe skins={skins} worn={appearance} />}
+      {({ skins, appearance, drawings }) => (
+        <Wardrobe skins={skins} worn={appearance} drawings={drawings} />
+      )}
     </Loaded>
   );
 }
@@ -101,44 +92,27 @@ const recipe: CSSProperties = {
   lineHeight: 1.4,
 };
 
-function nameOf(skin: WearableSkin): string {
-  return skin.mine ? `${skin.name}（自分で描いた）` : skin.name;
-}
+const shelfBox: CSSProperties = { marginBottom: "1.5rem" };
 
-function Wardrobe({ skins, worn }: { skins: WearableSkin[]; worn: Appearance }) {
+const note: CSSProperties = { margin: "0.5rem 0 0" };
+
+function Wardrobe({
+  skins,
+  worn,
+  drawings,
+}: {
+  skins: Closet["skins"];
+  /** The look as the server has it: what the screen opens on. */
+  worn: Appearance;
+  drawings: Closet["drawings"];
+}) {
   const [appearance, setAppearance] = useState(worn);
-  /** The skins fetched so far, by id. Only the ones a choice has named are ever asked for. */
-  const [drawings, setDrawings] = useState<ReadonlyMap<string, RenderableSkin>>(new Map());
-  const [drawError, setDrawError] = useState<ApiError | null>(null);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
 
-  // Fetch what the recipe names and is not here yet. Keyed by the ids as a
-  // string, so that choosing among skins already fetched asks for nothing.
-  const missing = JSON.stringify(skinsNamedBy(appearance).filter((id) => !drawings.has(id)));
-  useEffect(() => {
-    const ids = JSON.parse(missing) as string[];
-    if (ids.length === 0) return;
-
-    let cancelled = false;
-    void fetchDrawings(ids).then((result) => {
-      if (cancelled) return;
-      if (!result.ok) {
-        setDrawError(result.error);
-        return;
-      }
-      setDrawError(null);
-      setDrawings((have) => new Map([...have, ...result.value]));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [missing]);
-
-  // While a part's skin is still on its way, the look is drawn with the worn
-  // skin's own part in that slot. It cannot be saved until everything is here:
-  // which colours it has depends on every skin in it.
+  // Every skin that can be chosen here is on the list, and the drawing of
+  // every skin on the list arrived with it (load.ts). So a choice never has
+  // anything to wait for, and there is nothing to fetch after the screen opens.
   const look = composeAppearance(appearance, drawings);
-  const complete = look !== undefined && missing === "[]";
   const colours = look === undefined ? [] : coloursOf(look);
   const toSend = look === undefined ? appearance : trimmed(appearance, look);
 
@@ -158,17 +132,29 @@ function Wardrobe({ skins, worn }: { skins: WearableSkin[]; worn: Appearance }) 
     <section aria-label="きがえ">
       <h2>きがえ</h2>
 
+      <fieldset style={shelfBox}>
+        <legend>絵から選ぶ</legend>
+        <SkinShelf
+          skins={skins}
+          drawings={drawings}
+          wornId={appearance.skinId}
+          onWear={(skinId) => choose(wear(appearance, skinId))}
+        />
+        <p style={note}>
+          絵を押すと、そのスキンを着る。下の「着るスキン」で選ぶのと同じ。絵は描いたときの色のまま。
+        </p>
+      </fieldset>
+
       <div style={columns}>
         <div style={stack}>
           <div style={box} data-look>
             {look !== undefined && <Playing skin={look} colours={appearance.colours} />}
           </div>
-          {drawError !== null && <p role="alert">スキンを取得できなかった（{drawError.kind}）</p>}
 
           <div style={row}>
             <button
               type="button"
-              disabled={!complete || save.kind === "saving"}
+              disabled={look === undefined || save.kind === "saving"}
               onClick={() => void onSave()}
             >
               {save.kind === "saving" ? "保存中…" : "この見た目にする"}

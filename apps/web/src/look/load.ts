@@ -8,11 +8,11 @@
  */
 
 import { err, ok } from "@mba/core";
-import type { Result } from "@mba/core";
+import type { Result, WearableSkin } from "@mba/core";
 import { composeAppearance, skinsNamedBy } from "@mba/sprite";
 import type { Appearance, RenderableSkin } from "@mba/sprite";
 
-import { fetchAppearance, fetchSkin } from "../api.js";
+import { fetchAppearance, fetchSkin, fetchSkins } from "../api.js";
 import type { ApiError } from "../api.js";
 
 /**
@@ -55,4 +55,40 @@ export async function fetchWornLook(): Promise<Result<WornLook, ApiError>> {
   // was not the API's JSON.
   if (look === undefined) return err({ kind: "unexpected_response" });
   return ok({ appearance: appearance.value, look });
+}
+
+/** What the dressing screen opens with: what there is to wear, what it looks like, what is worn. */
+export interface Closet {
+  skins: WearableSkin[];
+  appearance: Appearance;
+  /** The render-ready form of every skin on the list, and of every skin the look names. */
+  drawings: ReadonlyMap<string, RenderableSkin>;
+}
+
+/**
+ * Everything the dressing screen shows, asked for once, when it opens.
+ *
+ * The list and the look do not wait for each other. The drawings wait for
+ * both: the list carries names only, and each drawing is asked for by id
+ * (docs/04-api-design.md), so which ones to ask for is not known before.
+ *
+ * Every skin on the list is drawn on that screen, so every one is fetched.
+ * Choosing among them afterwards asks the server for nothing.
+ *
+ * The skins the look names are asked for by name as well. They are on the
+ * list, unless one was retired between the two answers; then the look is
+ * still drawn as the server gave it.
+ */
+export async function fetchCloset(): Promise<Result<Closet, ApiError>> {
+  const [skins, appearance] = await Promise.all([fetchSkins(), fetchAppearance()]);
+  if (!skins.ok) return skins;
+  if (!appearance.ok) return appearance;
+
+  const drawings = await fetchDrawings([
+    ...skins.value.map((skin) => skin.id),
+    ...skinsNamedBy(appearance.value),
+  ]);
+  if (!drawings.ok) return drawings;
+
+  return ok({ skins: skins.value, appearance: appearance.value, drawings: drawings.value });
 }
