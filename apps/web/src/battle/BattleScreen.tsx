@@ -150,7 +150,6 @@ function Battle({ initial, pictures }: { initial: BattleView; pictures: Record<S
           fighter={battle.enemy}
           picture={pictures.enemy}
           stanceAt={(nowMs) => stanceOf(state, "enemy", nowMs)}
-          mirrored
         />
       </div>
 
