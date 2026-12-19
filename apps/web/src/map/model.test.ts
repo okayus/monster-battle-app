@@ -350,24 +350,28 @@ describe("what the figure is doing", () => {
     expect(stanceAt(second, T + (STRIDE_MS * 3) / 4)).toEqual({ kind: "walking", phase: 0.75 });
   });
 
-  it("finishes the stride its last step was taken in, and no more", () => {
+  it("is no longer on a stride for a step taken during it", () => {
     const first = steppedAt(at(0, 0), T);
     const second = steppedAt(first, T + STRIDE_MS / 2);
     expect(stanceAt(second, T + STRIDE_MS - 1).kind).toBe("walking");
     expect(stanceAt(second, T + STRIDE_MS)).toEqual({ kind: "standing", forMs: 0 });
   });
 
-  it("walks on through stride after stride while the steps keep coming", () => {
+  it("walks stride after stride while steps keep coming: the first after one starts the next", () => {
     let state = at(0, 0);
-    // A key held down: a step every tenth of a stride, for three and a half strides.
-    for (let i = 0; i <= 35; i++) state = steppedAt(state, T + (i * STRIDE_MS) / 10);
-    expect(stanceAt(state, T + STRIDE_MS * 3.5)).toEqual({ kind: "walking", phase: 0.5 });
-    // The last step was in the fourth stride, so the walk ends with that one.
-    expect(stanceAt(state, T + STRIDE_MS * 4 - 1).kind).toBe("walking");
-    expect(stanceAt(state, T + STRIDE_MS * 4)).toEqual({ kind: "standing", forMs: 0 });
+    // A key held down: a step every 70 ms, the last of them at 1680.
+    for (let atMs = 0; atMs <= 1680; atMs += 70) state = steppedAt(state, T + atMs);
+    // The steps at 0, 490, 980 and 1470 each found the stride before them
+    // over, and started the next: 10 ms late each time, and at rest meanwhile.
+    const last = T + 3 * (STRIDE_MS + 10);
+    expect(stanceAt(state, last)).toEqual({ kind: "walking", phase: 0 });
+    expect(stanceAt(state, last + STRIDE_MS / 2)).toEqual({ kind: "walking", phase: 0.5 });
+    // The key is let go, and the stride it was in is walked to its end.
+    expect(stanceAt(state, last + STRIDE_MS - 1).kind).toBe("walking");
+    expect(stanceAt(state, last + STRIDE_MS)).toEqual({ kind: "standing", forMs: 0 });
   });
 
-  it("starts a new stride, from its start, for a step taken after the walk is over", () => {
+  it("starts a new stride, from its start, for a step taken after the stride is over", () => {
     const first = steppedAt(at(0, 0), T);
     const later = T + STRIDE_MS + 300;
     const second = steppedAt(first, later);
@@ -388,7 +392,7 @@ describe("what the figure is doing", () => {
     expect(stanceAt(state, T - 8)).toEqual({ kind: "walking", phase: 0 });
   });
 
-  it("changes nothing in the state when a walk ends: only the time has passed", () => {
+  it("changes nothing in the state when a stride ends: only the time has passed", () => {
     const state = steppedAt(at(0, 0), T);
     const copy = structuredClone(state);
     stanceAt(state, T + STRIDE_MS * 2);

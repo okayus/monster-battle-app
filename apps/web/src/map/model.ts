@@ -35,15 +35,6 @@ import type { Stance } from "../stance.js";
  */
 export const STRIDE_MS = 480;
 
-/**
- * The walk the player is in, or was last in: when it began, and when the last
- * step of it was taken. Both are times on the clock the steps came in with.
- */
-export interface Gait {
-  startedMs: number;
-  lastStepMs: number;
-}
-
 /** Something the screen asks the server for, one at a time. */
 export type Attempt = { kind: "idle" } | { kind: "asking" } | { kind: "failed"; error: ApiError };
 
@@ -71,8 +62,12 @@ export interface Walk {
    * exit they arrived on.
    */
   asked: Position | null;
-  /** Null until the first step. What the figure is doing now follows from it (`stanceAt`). */
-  gait: Gait | null;
+  /**
+   * When the stride the figure is in, or was last in, began: a time on the
+   * clock the steps come in with. Null until the first step. What the figure
+   * is doing now follows from it (`stanceAt`).
+   */
+  strideStartedMs: number | null;
 }
 
 /** A player who has just arrived: on the map, where the server put them, with nothing going on. */
@@ -86,7 +81,7 @@ export function arrived(map: GameMap, start: Position): Walk {
     search: { kind: "idle" },
     travel: { kind: "idle" },
     asked: null,
-    gait: null,
+    strideStartedMs: null,
   };
 }
 
@@ -114,7 +109,7 @@ export function walk(state: Walk, event: WalkEvent): Walk {
       if (leaving(state)) return state;
       const position = step(state.position, event.dir, state.map);
       if (position === state.position) return state;
-      return { ...state, position, gait: trodden(state.gait, event.atMs) };
+      return { ...state, position, strideStartedMs: strideAfter(state, event.atMs) };
     }
     case "save_reported":
       return { ...state, saving: event.status };
@@ -131,21 +126,14 @@ export function walk(state: Walk, event: WalkEvent): Walk {
   }
 }
 
-/** When a walk is over: at the end of the stride its last step was taken in. */
-function endOf(gait: Gait): number {
-  const strides = Math.floor((gait.lastStepMs - gait.startedMs) / STRIDE_MS) + 1;
-  return gait.startedMs + strides * STRIDE_MS;
-}
-
 /**
- * The gait after a step. A step taken before the walk is over carries the
- * same walk on, so the legs keep the swing they had. Any other starts one.
+ * When the stride began, after a step taken at `atMs`. A step taken during a
+ * stride is part of that stride: the legs keep the swing they have, and the
+ * stride is no longer for it. Any other step starts one.
  */
-function trodden(gait: Gait | null, atMs: number): Gait {
-  if (gait !== null && atMs >= gait.lastStepMs && atMs < endOf(gait)) {
-    return { startedMs: gait.startedMs, lastStepMs: atMs };
-  }
-  return { startedMs: atMs, lastStepMs: atMs };
+function strideAfter(state: Walk, atMs: number): number {
+  const startedMs = state.strideStartedMs;
+  return startedMs !== null && atMs < startedMs + STRIDE_MS ? startedMs : atMs;
 }
 
 // ---------------------------------------------------------------------------
@@ -154,25 +142,25 @@ function trodden(gait: Gait | null, atMs: number): Gait {
 // ---------------------------------------------------------------------------
 
 /**
- * What the player's figure is doing at `nowMs`: walking, from a step until
- * the stride that step was taken in is over, and standing the rest of the
+ * What the player's figure is doing at `nowMs`: walking, from the step that
+ * started a stride until that stride is over, and standing the rest of the
  * time.
  *
- * A walk always ends at the end of a stride, where the figure is at rest. So
- * it never stops with a leg in the air, however the steps were timed.
+ * A stride is always walked to its end, where the figure is at rest. So it
+ * never stops with a leg in the air, however the steps were timed, and the
+ * next stride can start from there without a jump.
  *
- * Nothing is stored for this. The state does not change when a walk ends:
- * the time passes, and the answer is different.
+ * The state does not change when a stride ends: the time passes, and the
+ * answer is different.
  */
 export function stanceAt(state: Walk, nowMs: number): Stance {
-  const { gait } = state;
-  if (gait === null) return { kind: "standing", forMs: nowMs };
-  const end = endOf(gait);
-  if (nowMs >= end) return { kind: "standing", forMs: nowMs - end };
+  const startedMs = state.strideStartedMs;
+  if (startedMs === null) return { kind: "standing", forMs: nowMs };
+  const sinceEnd = nowMs - (startedMs + STRIDE_MS);
+  if (sinceEnd >= 0) return { kind: "standing", forMs: sinceEnd };
   // A frame can be drawn by a time from just before the step's own: the
   // frame's time is when it began, and the key was pressed during it.
-  const into = Math.max(0, nowMs - gait.startedMs);
-  return { kind: "walking", phase: (into % STRIDE_MS) / STRIDE_MS };
+  return { kind: "walking", phase: Math.max(0, nowMs - startedMs) / STRIDE_MS };
 }
 
 /** Whether there is a position that has not been sent to be saved since arriving. */
