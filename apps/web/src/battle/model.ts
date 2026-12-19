@@ -139,12 +139,11 @@ function fallenIn(battle: BattleView): Side | null {
  * not a thing the state can get wrong.
  */
 export function stanceOf(state: Fight, side: Side, nowMs: number): Stance {
-  if (fallenIn(state.battle) === side) return { kind: "down" };
   // What this side has stood since: the end of the last thing it did in this
   // turn, or the start of the clock.
   let restedMs = 0;
   let blowMs = state.acted?.atMs ?? 0;
-  for (const event of state.acted?.events ?? []) {
+  for (const event of [...(state.acted?.events ?? [])].reverse()) {
     if (event.kind !== "attack") continue;
     const striking = event.by === side;
     const fromMs = striking ? blowMs : blowMs + IMPACT_MS;
@@ -156,11 +155,9 @@ export function stanceOf(state: Fight, side: Side, nowMs: number): Stance {
     }
     restedMs = fromMs + lengthMs;
     blowMs += BLOW_MS;
-    break;
   }
   // Every blow has been shown. Whoever the battle left on the ground has taken
   // the last of them by now, and stays down. Read from the battle and not from
   // the turn, so that a battle opened after it ended shows the same.
-  if (fallenIn(state.battle) === side) return { kind: "down" };
   return { kind: "standing", forMs: nowMs - restedMs };
 }

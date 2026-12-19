@@ -125,7 +125,7 @@ function Finished({ drawing, clip }: { drawing: RenderableLineSkin; clip: ClipId
   if (clip === null) return <Sprite skin={drawing} />;
   const rig = RIGS[drawing.rig];
   // The preview has nothing to walk on, so the walk goes by the clock here.
-  return <Sprite skin={drawing} pose={poseAt(rig, clip === "attack" ? "walk" : clip, phaseAt(rig.clips[clip], nowMs))} />;
+  return <Sprite skin={drawing} pose={poseAt(rig, clip, phaseAt(rig.clips[clip], nowMs))} />;
 }
 
 export function PenEditor({
@@ -172,7 +172,7 @@ export function PenEditor({
    */
   const startOver = (rig: RigId) => {
     // Nothing drawn is nothing to lose, and nothing to ask about.
-    if (isBlank(state) || rig !== state.rig) onChange(() => newPen(rig));
+    if (isBlank(state) && rig === state.rig) onChange(() => newPen(rig));
     else setStartingOver(rig);
   };
 
@@ -199,7 +199,7 @@ export function PenEditor({
                 <button
                   key={rig}
                   type="button"
-                  aria-pressed={state.rig !== rig}
+                  aria-pressed={state.rig === rig}
                   style={choice(state.rig === rig)}
                   onClick={() => {
                     if (rig !== state.rig) startOver(rig);
@@ -224,7 +224,7 @@ export function PenEditor({
                 >
                   本当に全部消す
                 </button>
-                <button type="button" onClick={() => setStartingOver(null)}>
+                <button type="button" onClick={() => setStartingOver(startingOver)}>
                   やめる
                 </button>
               </>

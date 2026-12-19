@@ -143,6 +143,7 @@ function Battle({ initial, pictures }: { initial: BattleView; pictures: Record<S
           fighter={battle.player}
           picture={pictures.player}
           stanceAt={(nowMs) => stanceOf(state, "player", nowMs)}
+          mirrored
         />
         <Fighter
           label="あいて"
@@ -150,6 +151,7 @@ function Battle({ initial, pictures }: { initial: BattleView; pictures: Record<S
           fighter={battle.enemy}
           picture={pictures.enemy}
           stanceAt={(nowMs) => stanceOf(state, "enemy", nowMs)}
+          mirrored
         />
       </div>
 
