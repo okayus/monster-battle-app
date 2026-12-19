@@ -14,7 +14,7 @@
 import { memo, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 
-import { RIGS, frameAt, pathD, poseAt, transformOf } from "@mba/sprite";
+import { RIGS, frameAt, pathD, transformOf } from "@mba/sprite";
 import type { PaletteEntry, Pose, RenderableLineSkin, RenderableSkin, Stroke } from "@mba/sprite";
 
 function fillOf(palette: PaletteEntry[], index: number): string {
@@ -169,7 +169,7 @@ const Strokes = memo(function Strokes({
 function LineSprite({
   skin,
   colours,
-  pose = poseAt(RIGS[skin.rig], "idle", 0),
+  pose,
   className,
 }: {
   skin: RenderableLineSkin;
@@ -187,7 +187,7 @@ function LineSprite({
       aria-hidden="true"
     >
       {skin.parts.map((part) => {
-        const at = pose?.get(part.slot) ?? pose?.get("face");
+        const at = pose?.get(part.slot);
         return (
           <g
             key={part.slot}
