@@ -37,6 +37,14 @@ function box(size: string, mirrored: boolean): CSSProperties {
   };
 }
 
+/** Whoever stands is held at the start of the breath. */
+function held(stanceAt: (nowMs: number) => Stance): (nowMs: number) => Stance {
+  return (nowMs) => {
+    const stance = stanceAt(nowMs);
+    return stance.kind === "standing" ? { kind: "standing", forMs: 0 } : stance;
+  };
+}
+
 export function MonsterSprite({
   picture,
   size = "8rem",
@@ -62,7 +70,7 @@ export function MonsterSprite({
   return (
     <div style={box(size, mirrored)}>
       {skin?.ok && !moving && <Sprite skin={skin.value} />}
-      {skin?.ok && moving && <Playing skin={skin.value} stanceAt={stanceAt} />}
+      {skin?.ok && moving && <Playing skin={skin.value} stanceAt={stanceAt && held(stanceAt)} />}
     </div>
   );
 }

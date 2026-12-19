@@ -400,7 +400,7 @@ export function toSkin(state: PenState): LineSkin {
  * how the drawing came to be was never stored.
  */
 export function fromSkin(skin: LineSkin): PenState {
-  return { ...newPen(skin.rig), name: skin.name, palette: skin.palette, parts: skin.parts };
+  return { ...newPen(), name: skin.name, palette: skin.palette, parts: skin.parts };
 }
 
 /** The drawing as it will be drawn once it is saved. */

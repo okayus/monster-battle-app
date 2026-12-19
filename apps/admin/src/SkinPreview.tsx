@@ -7,7 +7,6 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 
-import { RIGS, poseAt } from "@mba/sprite";
 import type { RenderableSkin } from "@mba/sprite";
 import { Sprite } from "@mba/sprite-react";
 
@@ -48,12 +47,7 @@ export function SkinPreview({ skinId, size }: { skinId: string; size: string }) 
 
   return (
     <div style={box} data-skin={skinId}>
-      {state.kind === "loaded" && (
-        <Sprite
-          skin={state.skin}
-          pose={state.skin.formatVersion === 2 ? poseAt(RIGS[state.skin.rig], "idle", 0.5) : undefined}
-        />
-      )}
+      {state.kind === "loaded" && <Sprite skin={state.skin} />}
       {state.kind === "failed" && <span style={{ lineHeight: 1 }}>？</span>}
     </div>
   );

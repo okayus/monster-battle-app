@@ -172,7 +172,7 @@ export function PenEditor({
    */
   const startOver = (rig: RigId) => {
     // Nothing drawn is nothing to lose, and nothing to ask about.
-    if (isBlank(state) && rig === state.rig) onChange(() => newPen(rig));
+    if (isBlank(state)) onChange(() => newPen(rig));
     else setStartingOver(rig);
   };
 
@@ -224,7 +224,13 @@ export function PenEditor({
                 >
                   本当に全部消す
                 </button>
-                <button type="button" onClick={() => setStartingOver(startingOver)}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange(() => newPen(startingOver));
+                    setStartingOver(null);
+                  }}
+                >
                   やめる
                 </button>
               </>
