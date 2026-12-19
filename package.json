@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "pnpm --parallel --filter @mba/api --filter @mba/web --filter @mba/admin run dev",
     "build": "pnpm -r run build",
-    "test": "pnpm -r --no-bail run test",
+    "test": "pnpm -r run test",
     "typecheck": "pnpm -r run typecheck",
     "lint": "pnpm -r run lint",
     "fmt": "pnpm -r run fmt",

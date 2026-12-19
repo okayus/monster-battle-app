@@ -31,7 +31,6 @@ import type { Picture } from "../MonsterSprite.js";
 import { hrefs } from "../route.js";
 import type { Stance } from "../stance.js";
 import { fight, isBehind, isGoingOn, namesOf, opened, stanceOf } from "./model.js";
-import type { Fight } from "./model.js";
 
 /** What opening a battle asks the server for. */
 interface Opening {
@@ -111,18 +110,8 @@ function Fighter({
   );
 }
 
-/** A battle that is going on, opened in the middle of twenty blows nobody struck. */
-function midBlow(battle: BattleView): Fight {
-  if (battle.status !== "ongoing") return opened(battle);
-  const blow = { kind: "attack", by: "player", move: "", damage: 0 } as const;
-  return {
-    ...opened(battle),
-    acted: { events: Array.from({ length: 20 }, () => blow), atMs: performance.now() },
-  };
-}
-
 function Battle({ initial, pictures }: { initial: BattleView; pictures: Record<Side, Picture> }) {
-  const [state, dispatch] = useReducer(fight, midBlow(initial));
+  const [state, dispatch] = useReducer(fight, opened(initial));
   const { battle } = state;
   const names = namesOf(battle);
 
