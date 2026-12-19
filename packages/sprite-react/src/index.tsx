@@ -11,11 +11,11 @@
  * display.
  */
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 
-import { RIGS, frameAt, pathD } from "@mba/sprite";
-import type { PaletteEntry, RenderableLineSkin, RenderableSkin, Stroke } from "@mba/sprite";
+import { RIGS, frameAt, pathD, transformOf } from "@mba/sprite";
+import type { PaletteEntry, Pose, RenderableLineSkin, RenderableSkin, Stroke } from "@mba/sprite";
 
 function fillOf(palette: PaletteEntry[], index: number): string {
   const entry = palette[index - 1];
@@ -62,6 +62,14 @@ export interface SpriteProps {
    * been through `parseAppearance` on the server first.
    */
   colours?: readonly PaletteEntry[];
+  /**
+   * Where each part of a line skin is, as `poseAt` gives it. Left out, the
+   * parts are where they were drawn. A dot skin has frames and no pose.
+   *
+   * A pose and not a clip, for the reason `elapsedMs` is a number and not a
+   * switch: what drives the movement stays with the caller.
+   */
+  pose?: Pose;
   className?: string;
   /**
    * Canvas size of a dot skin, in user units. Must match what the skin was
@@ -91,6 +99,29 @@ export function useElapsedMs(playing: boolean, tickMs = 50): number {
 }
 
 /**
+ * The time of the frame being drawn, refreshed for every frame the browser
+ * draws while `running`. It is on the clock `performance.now()` reads, so it
+ * can be compared with a time an event handler took from there.
+ *
+ * For a pose, which changes for as long as a figure moves. `useElapsedMs`
+ * ticks more slowly, which is enough for frames that each last a while.
+ */
+export function useFrameTime(running: boolean): number {
+  const [now, setNow] = useState(() => performance.now());
+
+  useEffect(() => {
+    if (!running) return;
+    let frame = requestAnimationFrame(function tick(at) {
+      setNow(at);
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [running]);
+
+  return now;
+}
+
+/**
  * One stroke as a `<path>`. The `d` comes from `pathD`, which writes numbers
  * and nothing else, and it goes in as an attribute: there is no string here
  * that the browser reads as markup.
@@ -109,14 +140,41 @@ function StrokePath({ stroke, paint }: { stroke: Stroke; paint: string }) {
   );
 }
 
+/**
+ * The strokes of one part.
+ *
+ * Remembered, because a figure that moves is rendered again for every frame,
+ * and all that changes from one to the next is the transform of the `<g>`
+ * around this. The strokes are the same arrays as long as the skin is the
+ * same skin, so they are worked out once.
+ */
+const Strokes = memo(function Strokes({
+  strokes,
+  palette,
+}: {
+  strokes: readonly Stroke[];
+  palette: PaletteEntry[];
+}) {
+  return (
+    <>
+      {/* A stroke has no name of its own, and a path keeps nothing between renders. */}
+      {strokes.map((stroke, i) => (
+        <StrokePath key={i} stroke={stroke} paint={fillOf(palette, stroke.colour)} />
+      ))}
+    </>
+  );
+});
+
 /** A line skin: a `<g>` for each part, back to front, and a `<path>` for each stroke. */
 function LineSprite({
   skin,
   colours,
+  pose,
   className,
 }: {
   skin: RenderableLineSkin;
   colours?: readonly PaletteEntry[];
+  pose?: Pose;
   className?: string;
 }) {
   const size = RIGS[skin.rig].canvasSize;
@@ -128,21 +186,33 @@ function LineSprite({
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
     >
-      {skin.parts.map((part) => (
-        <g key={part.slot} data-part={part.slot}>
-          {/* A stroke has no name of its own, and a path keeps nothing between renders. */}
-          {part.strokes.map((stroke, i) => (
-            <StrokePath key={i} stroke={stroke} paint={fillOf(skin.palette, stroke.colour)} />
-          ))}
-        </g>
-      ))}
+      {skin.parts.map((part) => {
+        const at = pose?.get(part.slot);
+        return (
+          <g
+            key={part.slot}
+            data-part={part.slot}
+            transform={at === undefined ? undefined : transformOf(at)}
+          >
+            <Strokes strokes={part.strokes} palette={skin.palette} />
+          </g>
+        );
+      })}
     </svg>
   );
 }
 
-export function Sprite({ skin, frame = 0, elapsedMs, colours, className, size = 16 }: SpriteProps) {
+export function Sprite({
+  skin,
+  frame = 0,
+  elapsedMs,
+  colours,
+  pose,
+  className,
+  size = 16,
+}: SpriteProps) {
   if (skin.formatVersion === 2) {
-    return <LineSprite skin={skin} colours={colours} className={className} />;
+    return <LineSprite skin={skin} colours={colours} pose={pose} className={className} />;
   }
   return (
     <svg

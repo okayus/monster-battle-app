@@ -9,9 +9,18 @@ import {
   packFrame,
   parseSkin,
   pathD,
+  poseAt,
   toRenderable,
+  transformOf,
 } from "@mba/sprite";
-import type { DotSkin, PartSlot, RenderableLineSkin, RenderableSkin, Stroke } from "@mba/sprite";
+import type {
+  DotSkin,
+  PartSlot,
+  Pose,
+  RenderableLineSkin,
+  RenderableSkin,
+  Stroke,
+} from "@mba/sprite";
 
 import { Sprite } from "./index.js";
 
@@ -379,5 +388,43 @@ describe("Sprite, for a skin drawn in lines", () => {
     const stray: Stroke = { ...MOUTH, colour: 9 };
     const corrupt: RenderableLineSkin = { ...LINES, parts: [{ slot: "body", strokes: [stray] }] };
     expect(markupOf(corrupt)).toContain('stroke="magenta"');
+  });
+});
+
+describe("Sprite, for a skin drawn in lines that is given a pose", () => {
+  // Part-way through the hop: the body is off the ground and turned, and carries the rest.
+  const HOPPING = poseAt(RIGS.creature, "walk", 0.3);
+
+  it("puts every part where the pose says, as a transform on its group", () => {
+    const markup = renderToStaticMarkup(<Sprite skin={LINES} pose={HOPPING} />);
+    for (const { slot } of LINES.parts) {
+      const at = HOPPING.get(slot);
+      if (at === undefined) throw new Error(`the pose has no ${slot}`);
+      expect(markup).toContain(`<g data-part="${slot}" transform="${transformOf(at)}">`);
+    }
+    // And the pose is one that moves something.
+    expect(markup).not.toContain('transform="matrix(1 0 0 1 0 0)"');
+  });
+
+  it("changes nothing else: without the transforms, it is the drawing as it stands", () => {
+    const markup = renderToStaticMarkup(<Sprite skin={LINES} pose={HOPPING} />);
+    expect(markup.replaceAll(/ transform="[^"]*"/g, "")).toBe(markupOf(LINES));
+  });
+
+  it("has no transform anywhere when it is given no pose", () => {
+    expect(markupOf(LINES)).not.toContain("transform");
+  });
+
+  it("leaves a part the pose does not have where it was drawn", () => {
+    const onlyTheFace: Pose = new Map([["face", [1, 0, 0, 1, 0, -20]]]);
+    const markup = renderToStaticMarkup(<Sprite skin={LINES} pose={onlyTheFace} />);
+    expect(markup).toContain('<g data-part="face" transform="matrix(1 0 0 1 0 -20)">');
+    expect(markup).toContain('<g data-part="body">');
+    expect(markup).toContain('<g data-part="top">');
+  });
+
+  it("does not pose a skin painted in dots: it has frames, and no rig", () => {
+    const dots = toRenderable(sampleSkin());
+    expect(renderToStaticMarkup(<Sprite skin={dots} pose={HOPPING} />)).toBe(markupOf(dots));
   });
 });
