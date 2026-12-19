@@ -28,6 +28,7 @@ import type {
   AppearanceError,
   CellGrid,
   Clip,
+  ClipId,
   DotSkin,
   Frame,
   LineSkin,
@@ -1480,6 +1481,43 @@ describe("the rigs, as figures that move", () => {
           });
         });
       }
+
+      /** How far right of where it rests the part that carries the rest is, all through a clip. */
+      function reachOf(clipId: ClipId): number[] {
+        const root = rig.parts.find((part) => part.parent === null);
+        if (root === undefined) return [];
+        const [x, y] = root.pivot;
+        return Array.from({ length: 101 }, (_, i) => {
+          const [a = 1, , c = 0, , e = 0] = partOf(poseAt(rig, clipId, i / 100), root.slot);
+          return a * x + c * y + e - x;
+        });
+      }
+
+      // Whoever shows a figure facing left turns the picture over. That only
+      // comes out right if every rig strikes the same way.
+      it("strikes to the right: it draws back first, and then goes further forward", () => {
+        const reach = reachOf("attack");
+        const back = Math.min(...reach);
+        const forward = Math.max(...reach);
+        expect(back).toBeLessThan(-10);
+        expect(forward).toBeGreaterThan(-back);
+        expect(reach.indexOf(back)).toBeLessThan(reach.indexOf(forward));
+      });
+
+      it("is knocked back to the left when it is hit, before it sways the other way", () => {
+        const reach = reachOf("hurt");
+        const back = Math.min(...reach);
+        const forward = Math.max(...reach);
+        expect(back).toBeLessThan(-10);
+        expect(forward).toBeGreaterThan(0);
+        expect(reach.indexOf(back)).toBeLessThan(reach.indexOf(forward));
+      });
+
+      it("stays where it is when it stands and when it walks", () => {
+        for (const clipId of ["idle", "walk"] as const) {
+          for (const x of reachOf(clipId)) expect(Math.abs(x)).toBeLessThan(1e-9);
+        }
+      });
     });
   }
 });
@@ -1524,6 +1562,8 @@ describe("poseAt", () => {
       clips: {
         idle: { durationMs: 1000, tracks: idle },
         walk: { durationMs: 1000, tracks: walk },
+        attack: { durationMs: 1000, tracks: {} },
+        hurt: { durationMs: 1000, tracks: {} },
       },
     };
   }

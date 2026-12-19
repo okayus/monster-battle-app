@@ -87,8 +87,11 @@ export interface RigPart {
   parent: RigSlot | null;
 }
 
-/** The movements every rig has. */
-export const CLIP_IDS = ["idle", "walk"] as const;
+/**
+ * The movements every rig has: standing, one stride, one blow struck and one
+ * blow taken.
+ */
+export const CLIP_IDS = ["idle", "walk", "attack", "hurt"] as const;
 export type ClipId = (typeof CLIP_IDS)[number];
 
 /**
@@ -129,6 +132,10 @@ export interface Clip {
  * people's drawings move alike. Every clip starts and ends at rest, with
  * nothing turned, shifted or stretched, so one can follow another without a
  * jump.
+ *
+ * The clips that go somewhere are written for a figure facing right: a blow
+ * is struck towards +x and taken from there. Whoever shows a figure facing
+ * left turns the whole picture over, and the movement with it.
  */
 export interface Rig {
   /** Coordinates run from 0 to this on both axes, both ends included. */
@@ -211,6 +218,32 @@ export const RIGS: Readonly<Record<RigId, Rig>> = {
           "arm-r": { turn: [0, 0, 0.25, 18, 0.75, -18, 1, 0] },
         },
       },
+      // A blow: lean back with the arm raised, step in and bring it down.
+      attack: {
+        durationMs: 560,
+        tracks: {
+          body: {
+            dx: [0, 0, 0.2, -20, 0.45, 61, 0.7, 20, 1, 0],
+            turn: [0, 0, 0.2, -6, 0.45, 10, 1, 0],
+          },
+          head: { turn: [0, 0, 0.2, -5, 0.45, 6, 1, 0] },
+          "arm-l": { turn: [0, 0, 0.45, 25, 1, 0] },
+          "arm-r": { turn: [0, 0, 0.2, -150, 0.45, -40, 0.7, -20, 1, 0] },
+        },
+      },
+      // A blow taken: knocked back with the arms thrown out, and swaying to a stop.
+      hurt: {
+        durationMs: 520,
+        tracks: {
+          body: {
+            dx: [0, 0, 0.15, -36, 0.35, 20, 0.55, -12, 1, 0],
+            turn: [0, 0, 0.15, -9, 0.5, 3, 1, 0],
+          },
+          head: { turn: [0, 0, 0.15, 12, 0.5, -4, 1, 0] },
+          "arm-l": { turn: [0, 0, 0.15, 35, 1, 0] },
+          "arm-r": { turn: [0, 0, 0.15, -35, 1, 0] },
+        },
+      },
     },
   },
   creature: {
@@ -257,6 +290,31 @@ export const RIGS: Readonly<Record<RigId, Rig>> = {
             turn: [0, 0, 0.4, 5, 0.75, 0, 1, 0],
           },
           top: { turn: [0, 0, 0.4, -10, 0.75, 8, 1, 0] },
+        },
+      },
+      // A blow: draw back and gather, then lunge, long and low.
+      attack: {
+        durationMs: 520,
+        tracks: {
+          body: {
+            dx: [0, 0, 0.2, -31, 0.45, 92, 1, 0],
+            sx: [0, 1, 0.2, 0.92, 0.45, 1.15, 1, 1],
+            sy: [0, 1, 0.2, 1.06, 0.45, 0.9, 1, 1],
+          },
+          face: { dx: [0, 0, 0.45, 20, 1, 0] },
+          top: { turn: [0, 0, 0.2, -14, 0.45, 16, 1, 0] },
+        },
+      },
+      // A blow taken: knocked back and squashed, and swaying to a stop.
+      hurt: {
+        durationMs: 520,
+        tracks: {
+          body: {
+            dx: [0, 0, 0.15, -41, 0.35, 26, 0.55, -12, 1, 0],
+            turn: [0, 0, 0.15, -10, 0.5, 4, 1, 0],
+            sy: [0, 1, 0.15, 0.93, 1, 1],
+          },
+          top: { turn: [0, 0, 0.15, 18, 0.5, -8, 1, 0] },
         },
       },
     },

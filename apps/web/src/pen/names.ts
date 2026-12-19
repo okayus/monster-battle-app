@@ -26,6 +26,8 @@ export const TOOL_NAMES: Record<Tool, string> = {
 export const CLIP_NAMES: Record<ClipId, string> = {
   idle: "とまる",
   walk: "あるく",
+  attack: "こうげき",
+  hurt: "やられ",
 };
 
 /** The colours of `PEN_PALETTE`, by id. */
