@@ -43,7 +43,7 @@ export function Playing({
 
   if (skin.formatVersion === 2) {
     const pose = poseIn(RIGS[skin.rig], stanceAt(nowMs));
-    return <Sprite skin={skin} colours={colours} pose={pose} />;
+    return <Sprite skin={skin} colours={colours} pose={pose} className={`t${Math.floor(nowMs)}`} />;
   }
   return <Sprite skin={skin} colours={colours} elapsedMs={animated ? elapsedMs : undefined} />;
 }

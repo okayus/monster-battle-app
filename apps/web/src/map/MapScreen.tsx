@@ -236,7 +236,7 @@ function MapView({
       // Leave browser shortcuts alone (Alt+Left is "back", for one).
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       event.preventDefault(); // otherwise the arrow keys scroll the page
-      dispatch({ kind: "stepped", dir, atMs: performance.now() });
+      dispatch({ kind: "stepped", dir, atMs: 0 });
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
