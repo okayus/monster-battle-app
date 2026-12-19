@@ -18,8 +18,8 @@
 import { createIndex, match } from "sketch-svg-match";
 import type { SketchIndex } from "sketch-svg-match";
 
-import { SKIN_SPEC } from "@mba/sprite";
-import type { Rect, RenderableSkin } from "@mba/sprite";
+import { RIGS, SKIN_SPEC, pathD } from "@mba/sprite";
+import type { Rect, RenderableSkin, Stroke } from "@mba/sprite";
 
 import type { Line } from "./model.js";
 
@@ -37,8 +37,20 @@ function rectMarkup([x, y, w, h]: Rect): string {
 }
 
 /**
- * A skin's outline as the markup the library reads: one `<rect>` for every
- * rectangle of every part, all in the same paint. A skin with several frames
+ * One stroke as a `<path>`: a line stroked at its width, a fill filled. The
+ * `d` is `pathD`'s, the same text `<Sprite>` puts on the page, which is made
+ * of numerals, spaces and command letters whatever the points held.
+ */
+function strokeMarkup(stroke: Stroke): string {
+  const d = pathD(stroke.points, stroke.kind === "fill");
+  if (stroke.kind === "fill") return `<path d="${d}"/>`;
+  return `<path d="${d}" fill="none" stroke="#000" stroke-width="${Number(stroke.width)}"/>`;
+}
+
+/**
+ * A skin's outline as the markup the library reads, all in the same paint:
+ * one `<rect>` for every rectangle of every part of a dot skin, one `<path>`
+ * for every stroke of a skin drawn in lines. A dot skin with several frames
  * is known by its first.
  *
  * This is the only place in the app that writes SVG as a string, and the
@@ -48,11 +60,16 @@ function rectMarkup([x, y, w, h]: Rect): string {
  * is still drawn by `<Sprite>`, from the same numbers, as JSX
  * (docs/02-sprite-format.md).
  *
- * Only numbers go in, and each goes through `Number()` on the way. Whatever
- * the response held comes out as a numeral, and a numeral cannot close an
- * attribute or open a tag.
+ * Only numbers go in, and each goes through `Number()` on the way, here or in
+ * `pathD`. Whatever the response held comes out as a numeral, and a numeral
+ * cannot close an attribute or open a tag.
  */
 export function outlineMarkup(skin: RenderableSkin): string {
+  if (skin.formatVersion === 2) {
+    const size = Number(RIGS[skin.rig].canvasSize);
+    const strokes = skin.parts.flatMap((part) => part.strokes);
+    return `<svg viewBox="0 0 ${size} ${size}">${strokes.map(strokeMarkup).join("")}</svg>`;
+  }
   const size = SKIN_SPEC.canvasSize;
   const rects = skin.parts.flatMap((part) => part.frames[0]?.rects ?? []);
   return `<svg viewBox="0 0 ${size} ${size}">${rects.map(rectMarkup).join("")}</svg>`;

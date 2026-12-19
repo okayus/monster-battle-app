@@ -6,21 +6,22 @@
  * `@mba/sprite` is pure and is imported by everything; this package is imported
  * only by the two browser apps.
  *
- * The renderer builds `<rect>` elements from numbers. It never parses or
- * injects markup, which is why user-authored skins are safe to display.
+ * The renderer builds `<rect>` and `<path>` elements from numbers. It never
+ * parses or injects markup, which is why user-authored skins are safe to
+ * display.
  */
 
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 
-import { frameAt } from "@mba/sprite";
-import type { PaletteEntry, RenderableSkin } from "@mba/sprite";
+import { RIGS, frameAt, pathD } from "@mba/sprite";
+import type { PaletteEntry, RenderableLineSkin, RenderableSkin, Stroke } from "@mba/sprite";
 
 function fillOf(palette: PaletteEntry[], index: number): string {
   const entry = palette[index - 1];
   if (!entry) return "magenta"; // out of range = corrupt data; make it obvious
-  // Same shape the exporter emits: a CSS variable with the authored colour as
-  // fallback, so a colour can be overridden from outside without touching data.
+  // A CSS variable with the authored colour as fallback, so a colour can be
+  // overridden from outside without touching data.
   return `var(--c-${entry.id}, ${entry.hex})`;
 }
 
@@ -39,12 +40,12 @@ function variablesOf(colours: readonly PaletteEntry[] | undefined): CSSPropertie
 
 export interface SpriteProps {
   skin: RenderableSkin;
-  /** Animation frame. Each part wraps around its own frame count. */
+  /** Animation frame of a dot skin. Each part wraps around its own frame count. */
   frame?: number;
   /**
    * Time since the animation started, in milliseconds. When given, each part
-   * shows the frame its own timeline has reached by then (every frame carries
-   * its own duration), and `frame` is ignored.
+   * of a dot skin shows the frame its own timeline has reached by then (every
+   * frame carries its own duration), and `frame` is ignored.
    *
    * A number rather than a "playing" switch: the clock stays with the caller,
    * so the same component can be played, paused on a frame, or rendered on a
@@ -53,16 +54,19 @@ export interface SpriteProps {
   elapsedMs?: number;
   /**
    * Colours to wear in place of the drawn ones, by palette id. They are set as
-   * CSS variables on the `<svg>`; every cell already asks for
-   * `var(--c-<id>, <the colour it was drawn in>)`, so the skin's data is not
-   * touched and the same skin can be on screen twice in different colours.
+   * CSS variables on the `<svg>`; every cell and every stroke already asks
+   * for `var(--c-<id>, <the colour it was drawn in>)`, so the skin's data is
+   * not touched and the same skin can be on screen twice in different colours.
    *
    * Like `skin`, this is drawn as given. Whatever reaches it from a user has
    * been through `parseAppearance` on the server first.
    */
   colours?: readonly PaletteEntry[];
   className?: string;
-  /** Canvas size in user units. Must match what the skin was authored at. */
+  /**
+   * Canvas size of a dot skin, in user units. Must match what the skin was
+   * authored at. A line skin's canvas is its rig's.
+   */
   size?: number;
 }
 
@@ -86,7 +90,60 @@ export function useElapsedMs(playing: boolean, tickMs = 50): number {
   return playing ? elapsed : 0;
 }
 
+/**
+ * One stroke as a `<path>`. The `d` comes from `pathD`, which writes numbers
+ * and nothing else, and it goes in as an attribute: there is no string here
+ * that the browser reads as markup.
+ */
+function StrokePath({ stroke, paint }: { stroke: Stroke; paint: string }) {
+  if (stroke.kind === "fill") return <path d={pathD(stroke.points, true)} fill={paint} />;
+  return (
+    <path
+      d={pathD(stroke.points, false)}
+      fill="none"
+      stroke={paint}
+      strokeWidth={stroke.width}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  );
+}
+
+/** A line skin: a `<g>` for each part, back to front, and a `<path>` for each stroke. */
+function LineSprite({
+  skin,
+  colours,
+  className,
+}: {
+  skin: RenderableLineSkin;
+  colours?: readonly PaletteEntry[];
+  className?: string;
+}) {
+  const size = RIGS[skin.rig].canvasSize;
+  return (
+    <svg
+      className={className}
+      style={variablesOf(colours)}
+      viewBox={`0 0 ${size} ${size}`}
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      {skin.parts.map((part) => (
+        <g key={part.slot} data-part={part.slot}>
+          {/* A stroke has no name of its own, and a path keeps nothing between renders. */}
+          {part.strokes.map((stroke, i) => (
+            <StrokePath key={i} stroke={stroke} paint={fillOf(skin.palette, stroke.colour)} />
+          ))}
+        </g>
+      ))}
+    </svg>
+  );
+}
+
 export function Sprite({ skin, frame = 0, elapsedMs, colours, className, size = 16 }: SpriteProps) {
+  if (skin.formatVersion === 2) {
+    return <LineSprite skin={skin} colours={colours} className={className} />;
+  }
   return (
     <svg
       className={className}

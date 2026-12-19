@@ -2,7 +2,7 @@ import { eq, isNotNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { skins } from "@mba/db";
-import { CELLS_PER_FRAME, PART_SLOTS, SKIN_SPEC, parseSkin, toRenderable } from "@mba/sprite";
+import { CELLS_PER_FRAME, PART_SLOTS, RIGS, SKIN_SPEC, parseSkin, toRenderable } from "@mba/sprite";
 import type { RenderableSkin, Skin } from "@mba/sprite";
 
 import { LOCAL_USER_ID } from "./auth.js";
@@ -44,6 +44,24 @@ function validInput(): Record<string, unknown> {
 /** Applies one mutation to an otherwise valid payload. */
 function inputWith(patch: Record<string, unknown>): Record<string, unknown> {
   return { ...validInput(), ...patch };
+}
+
+/** A line of two points in the first colour, and a triangle filled with the second. */
+const MOUTH = { kind: "line", colour: 1, width: 16, points: [400, 600, 600, 600] };
+const BELLY = { kind: "fill", colour: 2, points: [200, 400, 800, 400, 500, 900] };
+
+/** A valid skin drawn in lines, as it would arrive from the pen editor. */
+function validLines(body: unknown[] = [BELLY, MOUTH]): Record<string, unknown> {
+  return {
+    formatVersion: 2,
+    name: "drawn",
+    rig: "humanoid",
+    palette: [
+      { id: "line", hex: "#26323b" },
+      { id: "skin", hex: "#f2c9a5" },
+    ],
+    parts: RIGS.humanoid.parts.map(({ slot }) => ({ slot, strokes: slot === "body" ? body : [] })),
+  };
 }
 
 /** What parseSkin makes of a payload — the value the API is expected to store. */
@@ -134,6 +152,24 @@ describe("POST /api/skins", () => {
     expect(stored).not.toContain("script");
   });
 
+  it("stores a skin drawn in lines the same way, under its own format version", async () => {
+    const { app, db } = setup();
+    const hostile = { ...validLines([{ ...MOUTH, d: "M0 0", onload: "alert(1)" }]), evil: "<svg>" };
+    const id = await save(app, hostile);
+
+    const row = skinById(db, id);
+    const skin = parsed(validLines([MOUTH]));
+    expect(row?.formatVersion).toBe(2);
+    expect(row?.name).toBe("drawn");
+    expect(row?.source).toBe(JSON.stringify(skin));
+    expect(row?.renderable).toBe(JSON.stringify(toRenderable(skin)));
+
+    const stored = `${row?.source}${row?.renderable}`;
+    expect(stored).not.toContain("svg");
+    expect(stored).not.toContain("onload");
+    expect(stored).not.toContain("M0 0");
+  });
+
   it("decides the owner on the server, whatever the body claims", async () => {
     const { app, db } = setup();
     const id = await save(app, inputWith({ ownerId: "someone-else", owner_id: "someone-else" }));
@@ -201,12 +237,46 @@ describe("POST /api/skins", () => {
       ],
       [
         "an unknown format version",
-        { formatVersion: 2 },
+        { formatVersion: 3 },
         { kind: "malformed", at: "$.formatVersion" },
       ],
     ])("%s", async (_label, patch, error) => {
       const { app, db } = setup();
       const res = await post(app, inputWith(patch));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error });
+      expect(savedByPlayers(db)).toEqual([]);
+    });
+
+    it.each([
+      [
+        "a drawing to a rig there is not",
+        { ...validLines(), rig: "dragon" },
+        { kind: "malformed", at: "$.rig" },
+      ],
+      [
+        "a stroke in a colour the palette does not have",
+        validLines([{ ...MOUTH, colour: 3 }]),
+        { kind: "bad_stroke_colour", slot: "body", stroke: 0, index: 3 },
+      ],
+      [
+        "a fill that encloses nothing",
+        validLines([MOUTH, { ...BELLY, points: [0, 0, 10, 10] }]),
+        { kind: "bad_point_count", slot: "body", stroke: 1, got: 4 },
+      ],
+      [
+        "a stroke that is a path instead of points",
+        validLines([{ ...MOUTH, points: "M0 0L10 10" }]),
+        { kind: "malformed", at: "$.parts[2].strokes[0].points" },
+      ],
+      [
+        "a drawing with a part missing",
+        { ...validLines(), parts: (validLines().parts as unknown[]).slice(0, 5) },
+        { kind: "missing_slot", slot: "head" },
+      ],
+    ])("%s", async (_label, body, error) => {
+      const { app, db } = setup();
+      const res = await post(app, body);
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({ error });
       expect(savedByPlayers(db)).toEqual([]);
@@ -290,6 +360,18 @@ describe("GET /api/skins/:id", () => {
     expect(body.parts.map((part) => part.slot)).toEqual([...PART_SLOTS]);
   });
 
+  it("returns a skin drawn in lines as its strokes: points, and no path", async () => {
+    const { app } = setup();
+    const id = await save(app, validLines());
+
+    const res = await app.request(`/api/skins/${id}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as RenderableSkin;
+    expect(body).toEqual(toRenderable(parsed(validLines())));
+    expect(body.parts.map((part) => part.slot)).toEqual(RIGS.humanoid.parts.map((p) => p.slot));
+    expect(body.parts[2]).toEqual({ slot: "body", strokes: [BELLY, MOUTH] });
+  });
+
   it("answers 404 for an id that was never saved", async () => {
     const { app } = setup();
     const res = await app.request("/api/skins/no-such-skin");
@@ -318,6 +400,17 @@ describe("GET /api/skins/:id/source", () => {
     expect(second).not.toBe(first);
     const again = await (await app.request(`/api/skins/${second}`)).json();
     expect(again).toEqual(toRenderable(parsed(validInput())));
+  });
+
+  it("returns a skin drawn in lines in a form that can be saved again as it is", async () => {
+    const { app } = setup();
+    const first = await save(app, validLines());
+    const source: unknown = await (await app.request(`/api/skins/${first}/source`)).json();
+    expect(source).toEqual(validLines());
+
+    const second = await save(app, source);
+    const again = await (await app.request(`/api/skins/${second}`)).json();
+    expect(again).toEqual(toRenderable(parsed(validLines())));
   });
 
   it("never carries what the validator dropped", async () => {

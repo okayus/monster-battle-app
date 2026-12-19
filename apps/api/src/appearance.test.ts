@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { WearableSkin } from "@mba/core";
 import { appearances, skins, users } from "@mba/db";
-import { APPEARANCE_SPEC, CELLS_PER_FRAME, PART_SLOTS } from "@mba/sprite";
-import type { Appearance, PaletteEntry, PartSlot, RenderableSkin } from "@mba/sprite";
+import { APPEARANCE_SPEC, CELLS_PER_FRAME, PART_SLOTS, RIGS } from "@mba/sprite";
+import type { Appearance, PaletteEntry, PartSlot, RenderableDotSkin } from "@mba/sprite";
 
 import { DEFAULT_SKIN_ID } from "./appearance.js";
 import { LOCAL_USER_ID } from "./auth.js";
@@ -47,6 +47,33 @@ async function draw(
           frames: [{ durationMs: 120, cells: index === undefined ? BLANK : stripe(index) }],
         };
       }),
+    }),
+  });
+  if (res.status !== 201) throw new Error(`expected 201, got ${res.status}`);
+  return ((await res.json()) as { id: string }).id;
+}
+
+/** `line` is what the one stroke is drawn in. `skin` is in the palette and on no stroke. */
+const PALETTE_LINES: PaletteEntry[] = [
+  { id: "line", hex: "#26323b" },
+  { id: "skin", hex: "#f2c9a5" },
+];
+
+/** Saves a skin the way the pen editor would — one line, on the body — and returns its id. */
+async function drawLines(app: TestApp): Promise<string> {
+  const mouth = { kind: "line", colour: 1, width: 16, points: [400, 600, 600, 600] };
+  const res = await app.request("/api/skins", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      formatVersion: 2,
+      name: "drawn",
+      rig: "humanoid",
+      palette: PALETTE_LINES,
+      parts: RIGS.humanoid.parts.map(({ slot }) => ({
+        slot,
+        strokes: slot === "body" ? [mouth] : [],
+      })),
     }),
   });
   if (res.status !== 201) throw new Error(`expected 201, got ${res.status}`);
@@ -106,7 +133,7 @@ describe("GET /api/appearance", () => {
     const res = await app.request(`/api/skins/${DEFAULT_SKIN_ID}`);
     expect(res.status).toBe(200);
 
-    const skin = (await res.json()) as RenderableSkin;
+    const skin = (await res.json()) as RenderableDotSkin;
     expect(skin.parts.map((part) => part.slot)).toEqual([...PART_SLOTS]);
     for (const part of skin.parts) {
       expect(part.frames[0]?.rects.length, part.slot).toBeGreaterThan(0);
@@ -203,6 +230,15 @@ describe("PUT /api/appearance", () => {
     };
     expect((await put(app, mixed)).status).toBe(200);
     expect(await current(app)).toEqual(mixed);
+  });
+
+  it("lets a skin drawn in lines be worn, in other colours too", async () => {
+    const { app } = setup();
+    const lines = await drawLines(app);
+    const look = { skinId: lines, parts: {}, colours: [{ id: "line", hex: "#cc3344" }] };
+
+    expect((await put(app, look)).status).toBe(200);
+    expect(await current(app)).toEqual(look);
   });
 
   it("refuses a colour of the worn skin that the swapped-out part was the only one to use", async () => {
@@ -324,6 +360,30 @@ describe("PUT /api/appearance", () => {
           colours: [],
         }),
       ).toEqual({ status: 400, error: { kind: "unknown_skin", skinId: "gone" } });
+    });
+
+    it("a part of a dot skin on a skin drawn in lines, or the other way round", async () => {
+      const { app } = setup();
+      const dots = await draw(app, PALETTE_A, PAINTED_A);
+      const lines = await drawLines(app);
+
+      expect(await refusal(app, { skinId: lines, parts: { hair: dots }, colours: [] })).toEqual({
+        status: 400,
+        error: { kind: "part_does_not_fit", slot: "hair", skinId: dots },
+      });
+      expect(await refusal(app, { skinId: dots, parts: { body: lines }, colours: [] })).toEqual({
+        status: 400,
+        error: { kind: "part_does_not_fit", slot: "body", skinId: lines },
+      });
+      expect(await current(app)).toEqual(DEFAULT_LOOK);
+    });
+
+    it("a colour a skin drawn in lines has in its palette but draws nothing with", async () => {
+      const { app } = setup();
+      const lines = await drawLines(app);
+      expect(
+        await refusal(app, { skinId: lines, parts: {}, colours: [{ id: "skin", hex: "#cc3344" }] }),
+      ).toEqual({ status: 400, error: { kind: "unknown_colour", id: "skin" } });
     });
 
     it("a colour none of the skins have", async () => {

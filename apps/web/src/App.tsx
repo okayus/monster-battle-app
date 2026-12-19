@@ -116,7 +116,10 @@ export function App() {
             <SavedSkin
               key={route.skinId}
               id={route.skinId}
-              onOpen={(skin) => setEditor(fromSkin(skin))}
+              // Only a skin painted in dots has an editor.
+              onOpen={(skin) => {
+                if (skin.formatVersion === 1) setEditor(fromSkin(skin));
+              }}
             />
           )}
         </div>

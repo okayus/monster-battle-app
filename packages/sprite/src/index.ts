@@ -58,6 +58,78 @@ export const SKIN_SPEC = {
 export const CELLS_PER_FRAME = SKIN_SPEC.canvasSize * SKIN_SPEC.canvasSize;
 
 // ---------------------------------------------------------------------------
+// Rig templates — the specification a line skin is drawn to
+// ---------------------------------------------------------------------------
+
+/**
+ * Where a part belongs on the canvas, as a shape the editor shows faintly
+ * under the pen. Numbers in canvas units and nothing else, like the rest of
+ * what a skin is made of.
+ */
+export type RigGuide =
+  | { shape: "ellipse"; cx: number; cy: number; rx: number; ry: number }
+  | { shape: "box"; x: number; y: number; w: number; h: number; r: number }
+  /** A rounded bar from one point to another, `r` thick on each side. */
+  | { shape: "limb"; x1: number; y1: number; x2: number; y2: number; r: number };
+
+/** Every part a rig can have. A line skin names its parts with these. */
+export type RigSlot = "leg-l" | "leg-r" | "body" | "arm-l" | "arm-r" | "head" | "face" | "top";
+
+export interface RigPart {
+  slot: RigSlot;
+  guide: RigGuide;
+}
+
+/**
+ * What a line skin is drawn to: the canvas, and the parts in the order they
+ * are drawn, back to front.
+ *
+ * It is to a line skin what `PART_SLOTS` and the 16×16 canvas are to a dot
+ * skin. A drawing is only a list of strokes for each part; which parts there
+ * are and where they sit comes from here, and that is why two people's
+ * drawings to the same rig line up.
+ */
+export interface Rig {
+  /** Coordinates run from 0 to this on both axes, both ends included. */
+  canvasSize: number;
+  parts: readonly RigPart[];
+}
+
+export type RigId = "humanoid" | "creature";
+
+/**
+ * The rigs there are. They are code, not rows in the database: a rig changes
+ * when the game is deployed, not while someone plays.
+ */
+export const RIGS: Readonly<Record<RigId, Rig>> = {
+  humanoid: {
+    canvasSize: 1024,
+    parts: [
+      { slot: "leg-l", guide: { shape: "limb", x1: 456, y1: 707, x2: 445, y2: 922, r: 47 } },
+      { slot: "leg-r", guide: { shape: "limb", x1: 568, y1: 707, x2: 579, y2: 922, r: 47 } },
+      { slot: "body", guide: { shape: "box", x: 389, y: 415, w: 246, h: 282, r: 51 } },
+      { slot: "arm-l", guide: { shape: "limb", x1: 384, y1: 466, x2: 302, y2: 645, r: 37 } },
+      { slot: "arm-r", guide: { shape: "limb", x1: 640, y1: 466, x2: 722, y2: 645, r: 37 } },
+      { slot: "head", guide: { shape: "ellipse", cx: 512, cy: 251, rx: 164, ry: 159 } },
+    ],
+  },
+  creature: {
+    canvasSize: 1024,
+    parts: [
+      { slot: "body", guide: { shape: "ellipse", cx: 512, cy: 645, rx: 307, ry: 276 } },
+      { slot: "face", guide: { shape: "ellipse", cx: 512, cy: 635, rx: 174, ry: 113 } },
+      { slot: "top", guide: { shape: "limb", x1: 512, y1: 348, x2: 512, y2: 225, r: 77 } },
+    ],
+  },
+};
+
+/** The limits a line skin has on top of those in `SKIN_SPEC`, which hold for both kinds. */
+export const LINE_SPEC = {
+  /** The widest a line may be, in canvas units: an eighth of the canvas. */
+  maxStrokeWidth: 128,
+} as const;
+
+// ---------------------------------------------------------------------------
 // Wire format
 // ---------------------------------------------------------------------------
 
@@ -86,8 +158,8 @@ export interface Part {
   frames: Frame[];
 }
 
-/** The editable source of truth. This is what gets stored and transferred. */
-export interface Skin {
+/** A skin drawn as dots: 16×16 cells a frame, on the five slots of `PART_SLOTS`. */
+export interface DotSkin {
   formatVersion: 1;
   name: string;
   palette: PaletteEntry[];
@@ -95,9 +167,48 @@ export interface Skin {
 }
 
 /**
- * Render-ready form, derived from a Skin at write time so the read path stays
- * cheap. `[x, y, w, h, paletteIndex]` — the result of merging adjacent cells of
- * the same colour into rectangles.
+ * One line, as the pen drew it and the editor thinned it out.
+ *
+ * `points` is `x0, y0, x1, y1, …`: whole numbers on the rig's canvas. `colour`
+ * is a palette number as in a cell — n means `palette[n - 1]` — except that
+ * there is no 0. A line that is not there is simply not in the list.
+ *
+ * A `fill` is the same kind of line, closed back to where it started, with
+ * the inside painted and no outline. That is all filling is: nothing goes
+ * looking for an enclosed area.
+ *
+ * Still numbers and nothing else. The `d` attribute that draws a stroke is
+ * built from them by `pathD`, on the way to the screen.
+ */
+export type Stroke =
+  | { kind: "line"; colour: number; width: number; points: readonly number[] }
+  | { kind: "fill"; colour: number; points: readonly number[] };
+
+export interface LinePart {
+  slot: RigSlot;
+  strokes: readonly Stroke[];
+}
+
+/** A skin drawn as lines, part by part, to one of the `RIGS`. */
+export interface LineSkin {
+  formatVersion: 2;
+  name: string;
+  rig: RigId;
+  palette: PaletteEntry[];
+  /** Every part of the rig, in the rig's order. A part nothing is drawn on has no strokes. */
+  parts: LinePart[];
+}
+
+/**
+ * The editable source of truth: what gets stored and transferred. There are
+ * two kinds, told apart by `formatVersion`, and neither turns into the other.
+ */
+export type Skin = DotSkin | LineSkin;
+
+/**
+ * Render-ready form, derived from a dot skin at write time so the read path
+ * stays cheap. `[x, y, w, h, paletteIndex]` — the result of merging adjacent
+ * cells of the same colour into rectangles.
  */
 export type Rect = readonly [x: number, y: number, w: number, h: number, paletteIndex: number];
 
@@ -106,11 +217,25 @@ export interface RenderableFrame {
   rects: Rect[];
 }
 
-export interface RenderableSkin {
+export interface RenderableDotSkin {
   formatVersion: 1;
   palette: PaletteEntry[];
   parts: { slot: PartSlot; frames: RenderableFrame[] }[];
 }
+
+/**
+ * A line skin as it is drawn — which is its strokes, as they are. Turning
+ * points into a path takes one pass over them, so there is no second form
+ * worth working out when the skin is saved.
+ */
+export interface RenderableLineSkin {
+  formatVersion: 2;
+  rig: RigId;
+  palette: PaletteEntry[];
+  parts: LinePart[];
+}
+
+export type RenderableSkin = RenderableDotSkin | RenderableLineSkin;
 
 // ---------------------------------------------------------------------------
 // Cell grids — a frame with the run-length encoding undone
@@ -217,6 +342,58 @@ function toRects(grid: CellGrid): Rect[] {
 }
 
 // ---------------------------------------------------------------------------
+// Lines — from points to a path
+// ---------------------------------------------------------------------------
+
+/** Two decimal places: a hundredth of a canvas unit is far below a screen pixel. */
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * The `d` attribute of the `<path>` that draws these points: a smooth curve
+ * through every one of them, closed back to the start if `closed`.
+ *
+ * This is the one function that writes a `d`, and a `d` is the only thing a
+ * line skin turns into that is not a number. Every value it writes has been
+ * through `Number()` or arithmetic first. So whatever the points held, what
+ * comes out is the text of numbers, spaces and five command letters, and none
+ * of those can close an attribute or open a tag (docs/02-sprite-format.md).
+ *
+ * Each stretch between two points is a cubic Bézier whose handles follow the
+ * line from the point before to the point after (a Catmull-Rom spline). A
+ * single point becomes a stroke too short to see, which a round line cap
+ * turns into a dot.
+ */
+export function pathD(points: readonly number[], closed: boolean): string {
+  const count = Math.floor(points.length / 2);
+  const x = (i: number) => Number(points[2 * i]);
+  const y = (i: number) => Number(points[2 * i + 1]);
+  if (count === 0) return "";
+  if (count === 1) return `M${x(0)} ${y(0)}l0.01 0`;
+  if (count === 2) return `M${x(0)} ${y(0)}L${x(1)} ${y(1)}`;
+
+  // A closed line goes round; an open one stops at its ends.
+  const at = (i: number) =>
+    closed ? ((i % count) + count) % count : Math.min(count - 1, Math.max(0, i));
+
+  let d = `M${x(0)} ${y(0)}`;
+  const stretches = closed ? count : count - 1;
+  for (let i = 0; i < stretches; i++) {
+    const before = at(i - 1);
+    const from = at(i);
+    const to = at(i + 1);
+    const after = at(i + 2);
+    const c1x = round2(x(from) + (x(to) - x(before)) / 6);
+    const c1y = round2(y(from) + (y(to) - y(before)) / 6);
+    const c2x = round2(x(to) - (x(after) - x(from)) / 6);
+    const c2y = round2(y(to) - (y(after) - y(from)) / 6);
+    d += `C${c1x} ${c1y} ${c2x} ${c2y} ${x(to)} ${y(to)}`;
+  }
+  return closed ? `${d}Z` : d;
+}
+
+// ---------------------------------------------------------------------------
 // Validation — the trust boundary
 // ---------------------------------------------------------------------------
 
@@ -248,7 +425,11 @@ export type SkinError =
   | { kind: "duplicate_palette_id"; id: string }
   | { kind: "bad_hex"; hex: string }
   | { kind: "bad_palette_index"; slot: PartSlot; frame: number; index: number }
-  | { kind: "missing_slot"; slot: PartSlot };
+  /** A stroke's colour is not in the palette. `stroke` is its place in the part. */
+  | { kind: "bad_stroke_colour"; slot: RigSlot; stroke: number; index: number }
+  /** `got` numbers do not make whole points, or too few of them to draw. */
+  | { kind: "bad_point_count"; slot: RigSlot; stroke: number; got: number }
+  | { kind: "missing_slot"; slot: PartSlot | RigSlot };
 
 const PART_SLOT_SET: ReadonlySet<string> = new Set(PART_SLOTS);
 
@@ -279,15 +460,30 @@ export function parseSkin(input: unknown): Result<Parsed<Skin>, SkinError> {
   }
 
   if (!isObject(input)) return err({ kind: "malformed", at: "$" });
-  if (input.formatVersion !== 1) return err({ kind: "malformed", at: "$.formatVersion" });
+  // The version decides which of the two shapes the rest has to be.
+  if (input.formatVersion !== 1 && input.formatVersion !== 2) {
+    return err({ kind: "malformed", at: "$.formatVersion" });
+  }
 
-  const name = input.name;
-  if (typeof name !== "string" || name.length === 0) {
+  const skin = input.formatVersion === 1 ? parseDotSkin(input) : parseLineSkin(input);
+  if (!skin.ok) return skin;
+  // The one place a Skin is marked as parsed.
+  return ok(skin.value as Parsed<Skin>);
+}
+
+function parseName(raw: unknown): Result<string, SkinError> {
+  if (typeof raw !== "string" || raw.length === 0) {
     return err({ kind: "malformed", at: "$.name" });
   }
-  if (name.length > SKIN_SPEC.maxNameLength) {
-    return err({ kind: "too_many", what: "name", got: name.length, max: SKIN_SPEC.maxNameLength });
+  if (raw.length > SKIN_SPEC.maxNameLength) {
+    return err({ kind: "too_many", what: "name", got: raw.length, max: SKIN_SPEC.maxNameLength });
   }
+  return ok(raw);
+}
+
+function parseDotSkin(input: Record<string, unknown>): Result<DotSkin, SkinError> {
+  const name = parseName(input.name);
+  if (!name.ok) return name;
 
   const palette = parsePalette(input.palette);
   if (!palette.ok) return palette;
@@ -295,9 +491,34 @@ export function parseSkin(input: unknown): Result<Parsed<Skin>, SkinError> {
   const parts = parseParts(input.parts, palette.value.length);
   if (!parts.ok) return parts;
 
-  const skin: Skin = { formatVersion: 1, name, palette: palette.value, parts: parts.value };
-  // The one place a Skin is marked as parsed.
-  return ok(skin as Parsed<Skin>);
+  return ok({ formatVersion: 1, name: name.value, palette: palette.value, parts: parts.value });
+}
+
+/** Not `in`: that would find "constructor" on the table as well. */
+function isRigId(value: unknown): value is RigId {
+  return typeof value === "string" && Object.hasOwn(RIGS, value);
+}
+
+function parseLineSkin(input: Record<string, unknown>): Result<LineSkin, SkinError> {
+  const name = parseName(input.name);
+  if (!name.ok) return name;
+
+  const rig = input.rig;
+  if (!isRigId(rig)) return err({ kind: "malformed", at: "$.rig" });
+
+  const palette = parsePalette(input.palette);
+  if (!palette.ok) return palette;
+
+  const parts = parseLineParts(input.parts, RIGS[rig], palette.value.length);
+  if (!parts.ok) return parts;
+
+  return ok({
+    formatVersion: 2,
+    name: name.value,
+    rig,
+    palette: palette.value,
+    parts: parts.value,
+  });
 }
 
 /**
@@ -478,12 +699,131 @@ function parseCells(
   return ok(cells);
 }
 
+function parseLineParts(
+  raw: unknown,
+  rig: Rig,
+  paletteSize: number,
+): Result<LinePart[], SkinError> {
+  if (!Array.isArray(raw)) return err({ kind: "malformed", at: "$.parts" });
+  if (raw.length > rig.parts.length) {
+    return err({ kind: "too_many", what: "parts", got: raw.length, max: rig.parts.length });
+  }
+
+  const bySlot = new Map<RigSlot, LinePart>();
+  for (let i = 0; i < raw.length; i++) {
+    const part: unknown = raw[i];
+    if (!isObject(part)) return err({ kind: "malformed", at: `$.parts[${i}]` });
+
+    // A part of this rig, and not one that was already given.
+    const slot = rig.parts.find((known) => known.slot === part.slot)?.slot;
+    if (slot === undefined || bySlot.has(slot)) {
+      return err({ kind: "malformed", at: `$.parts[${i}].slot` });
+    }
+
+    const strokes = parseStrokes(part.strokes, slot, rig.canvasSize, paletteSize, `$.parts[${i}]`);
+    if (!strokes.ok) return strokes;
+    bySlot.set(slot, { slot, strokes: strokes.value });
+  }
+
+  // Rebuilt in the rig's order, for the reason `parseParts` uses PART_SLOTS
+  // order: the array order is the draw order, and that belongs to the rig.
+  const parts: LinePart[] = [];
+  for (const { slot } of rig.parts) {
+    const part = bySlot.get(slot);
+    if (part === undefined) return err({ kind: "missing_slot", slot });
+    parts.push(part);
+  }
+  return ok(parts);
+}
+
+function parseStrokes(
+  raw: unknown,
+  slot: RigSlot,
+  canvasSize: number,
+  paletteSize: number,
+  path: string,
+): Result<Stroke[], SkinError> {
+  if (!Array.isArray(raw)) return err({ kind: "malformed", at: `${path}.strokes` });
+
+  const strokes: Stroke[] = [];
+  for (let s = 0; s < raw.length; s++) {
+    const stroke: unknown = raw[s];
+    const at = `${path}.strokes[${s}]`;
+    if (!isObject(stroke)) return err({ kind: "malformed", at });
+
+    const kind = stroke.kind;
+    if (kind !== "line" && kind !== "fill") return err({ kind: "malformed", at: `${at}.kind` });
+
+    const colour = stroke.colour;
+    if (!isInt(colour)) return err({ kind: "malformed", at: `${at}.colour` });
+    // n is palette[n - 1], as for a cell, but there is no transparent line.
+    if (colour < 1 || colour > paletteSize) {
+      return err({ kind: "bad_stroke_colour", slot, stroke: s, index: colour });
+    }
+
+    const points = parsePoints(stroke.points, canvasSize, `${at}.points`);
+    if (!points.ok) return points;
+    // A line can be a single point, which is a dot. A fill has to enclose something.
+    const fewest = kind === "fill" ? 3 : 1;
+    const got = points.value.length;
+    if (got % 2 !== 0 || got < fewest * 2) {
+      return err({ kind: "bad_point_count", slot, stroke: s, got });
+    }
+
+    if (kind === "fill") {
+      strokes.push({ kind, colour, points: points.value });
+      continue;
+    }
+
+    const width = stroke.width;
+    if (!isInt(width) || width < 1 || width > LINE_SPEC.maxStrokeWidth) {
+      return err({ kind: "malformed", at: `${at}.width` });
+    }
+    strokes.push({ kind, colour, width, points: points.value });
+  }
+  return ok(strokes);
+}
+
+function parsePoints(raw: unknown, canvasSize: number, path: string): Result<number[], SkinError> {
+  if (!Array.isArray(raw)) return err({ kind: "malformed", at: path });
+
+  const points: number[] = [];
+  for (let p = 0; p < raw.length; p++) {
+    const value: unknown = raw[p];
+    // Whole numbers on the canvas. This is the check that keeps a string out
+    // of what `pathD` reads.
+    if (!isInt(value) || value < 0 || value > canvasSize) {
+      return err({ kind: "malformed", at: `${path}[${p}]` });
+    }
+    points.push(value);
+  }
+  return ok(points);
+}
+
 // ---------------------------------------------------------------------------
 // Derivation — run once at write time, never on the read path
 // ---------------------------------------------------------------------------
 
-/** Expands the run-length cells and merges same-coloured neighbours into rects. */
+/**
+ * The form a skin is drawn from.
+ *
+ * For a dot skin this expands the run-length cells and merges same-coloured
+ * neighbours into rects, which is the expensive step and the reason the result
+ * is stored. For a line skin there is nothing to work out: it is the strokes,
+ * without the name.
+ */
+export function toRenderable(skin: DotSkin): RenderableDotSkin;
+export function toRenderable(skin: LineSkin): RenderableLineSkin;
+export function toRenderable(skin: Skin): RenderableSkin;
 export function toRenderable(skin: Skin): RenderableSkin {
+  if (skin.formatVersion === 2) {
+    return {
+      formatVersion: 2,
+      rig: skin.rig,
+      palette: skin.palette.map((entry) => ({ id: entry.id, hex: entry.hex })),
+      parts: skin.parts.map((part) => ({ slot: part.slot, strokes: part.strokes })),
+    };
+  }
   return {
     formatVersion: 1,
     palette: skin.palette.map((entry) => ({ id: entry.id, hex: entry.hex })),
@@ -628,6 +968,19 @@ export function skinsNamedBy(appearance: Pick<Appearance, "skinId" | "parts">): 
 }
 
 /**
+ * Whether a part of `from` can be worn on `worn`.
+ *
+ * Parts line up only when both skins were drawn to the same specification
+ * (docs/02-sprite-format.md §スキン規格). Today that means both are dot
+ * skins: a line skin is worn whole, and gives no part to anything else. The
+ * server refuses a recipe that asks for more, the dressing screen does not
+ * offer it, and `composeAppearance` does not draw it. All three ask here.
+ */
+export function partsFit(worn: RenderableSkin, from: RenderableSkin): boolean {
+  return worn.formatVersion === 1 && from.formatVersion === 1;
+}
+
+/**
  * Puts a look together: every slot from the worn skin, except the slots the
  * recipe takes from another.
  *
@@ -641,8 +994,9 @@ export function skinsNamedBy(appearance: Pick<Appearance, "skinId" | "parts">): 
  * wherever the look is drawn, which is why a recolour never touches data.
  *
  * `skins` holds the render-ready form of the skins the recipe names. A slot
- * whose skin is missing falls back to the worn skin's own part. If the worn
- * skin itself is missing there is nothing to draw, and the answer is undefined.
+ * whose skin is missing, or whose skin's parts do not fit the worn one
+ * (`partsFit`), falls back to the worn skin's own part. If the worn skin
+ * itself is missing there is nothing to draw, and the answer is undefined.
  */
 export function composeAppearance(
   appearance: Pick<Appearance, "skinId" | "parts">,
@@ -650,17 +1004,20 @@ export function composeAppearance(
 ): RenderableSkin | undefined {
   const worn = skins.get(appearance.skinId);
   if (worn === undefined) return undefined;
+  // A line skin is worn whole: there is nothing to put together.
+  if (worn.formatVersion !== 1) return worn;
 
   const palette: PaletteEntry[] = [];
   /** Where each contributing skin's palette starts in the combined one. */
-  const offsets = new Map<RenderableSkin, number>();
-  const parts: RenderableSkin["parts"] = [];
+  const offsets = new Map<RenderableDotSkin, number>();
+  const parts: RenderableDotSkin["parts"] = [];
 
   // PART_SLOTS order, back to front: the draw order is part of the format, not
   // something a recipe gets to choose.
   for (const slot of PART_SLOTS) {
     const from = appearance.parts[slot];
-    const source = (from === undefined ? undefined : skins.get(from)) ?? worn;
+    const named = from === undefined ? undefined : skins.get(from);
+    const source = named !== undefined && named.formatVersion === 1 ? named : worn;
     const part = source.parts.find((candidate) => candidate.slot === slot);
     if (part === undefined) continue;
 
@@ -686,15 +1043,21 @@ export function composeAppearance(
  * The colours something is actually painted with, one entry per id: what a
  * recolour can name, and what a screen can offer to recolour.
  *
- * A palette entry no cell uses is left out — recolouring it would change
- * nothing. Where two skins in a look share an id, the first one's colour
- * stands for it.
+ * A palette entry no cell and no stroke uses is left out — recolouring it
+ * would change nothing. Where two skins in a look share an id, the first
+ * one's colour stands for it.
  */
 export function coloursOf(skin: RenderableSkin): PaletteEntry[] {
   const used = new Set<number>();
-  for (const part of skin.parts) {
-    for (const frame of part.frames) {
-      for (const rect of frame.rects) used.add(rect[4]);
+  if (skin.formatVersion === 2) {
+    for (const part of skin.parts) {
+      for (const stroke of part.strokes) used.add(stroke.colour);
+    }
+  } else {
+    for (const part of skin.parts) {
+      for (const frame of part.frames) {
+        for (const rect of frame.rects) used.add(rect[4]);
+      }
     }
   }
 

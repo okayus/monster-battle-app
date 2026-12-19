@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   APPEARANCE_SPEC,
   CELLS_PER_FRAME,
+  LINE_SPEC,
   PART_SLOTS,
+  RIGS,
   SKIN_SPEC,
   coloursOf,
   composeAppearance,
@@ -12,6 +14,8 @@ import {
   packFrame,
   parseAppearance,
   parseSkin,
+  partsFit,
+  pathD,
   skinsNamedBy,
   toRenderable,
 } from "./index.js";
@@ -19,14 +23,20 @@ import type {
   Appearance,
   AppearanceError,
   CellGrid,
+  DotSkin,
   Frame,
+  LineSkin,
   PaletteEntry,
   Parsed,
   PartSlot,
   Rect,
+  RenderableDotSkin,
+  RenderableLineSkin,
   RenderableSkin,
+  RigId,
   Skin,
   SkinError,
+  Stroke,
 } from "./index.js";
 
 // ---------------------------------------------------------------------------
@@ -77,7 +87,7 @@ function frameOf(grid: CellGrid, durationMs = 120): Frame {
 }
 
 /** A one-part-visible skin, so a single grid can be pushed through the real API. */
-function skinFromGrid(grid: CellGrid, colours: number): Skin {
+function skinFromGrid(grid: CellGrid, colours: number): DotSkin {
   const blank = frameOf(new Array<number>(CELLS_PER_FRAME).fill(0));
   return {
     formatVersion: 1,
@@ -340,8 +350,8 @@ describe("parseSkin", () => {
       expect(error.kind).toBe("too_large");
     });
 
-    it("an unknown format version", () => {
-      expect(rejection(inputWith({ formatVersion: 2 }))).toEqual({
+    it.each([0, 3, "1", null, undefined])("a format version there is not (%s)", (formatVersion) => {
+      expect(rejection(inputWith({ formatVersion }))).toEqual({
         kind: "malformed",
         at: "$.formatVersion",
       });
@@ -557,6 +567,7 @@ describe("parseSkin", () => {
       })),
     };
     const skin = accepted(input);
+    if (skin.formatVersion !== 1) throw new Error("a dot skin went in");
     expect(skin.parts).toHaveLength(PART_SLOTS.length);
     expect(skin.parts[0]?.frames).toHaveLength(SKIN_SPEC.maxFramesPerPart);
   });
@@ -842,7 +853,7 @@ describe("parseAppearance", () => {
 });
 
 /** A skin with something different drawn on every part, through the real pipeline. */
-function drawnSkin(seed: number, palette: PaletteEntry[], frames = 1): RenderableSkin {
+function drawnSkin(seed: number, palette: PaletteEntry[], frames = 1): RenderableDotSkin {
   const rand = mulberry32(seed);
   const parsed = parseSkin({
     formatVersion: 1,
@@ -856,6 +867,7 @@ function drawnSkin(seed: number, palette: PaletteEntry[], frames = 1): Renderabl
     })),
   });
   if (!parsed.ok) throw new Error(`fixture is invalid: ${JSON.stringify(parsed.error)}`);
+  if (parsed.value.formatVersion !== 1) throw new Error("a dot skin went in");
   return toRenderable(parsed.value);
 }
 
@@ -864,7 +876,7 @@ function drawnSkin(seed: number, palette: PaletteEntry[], frames = 1): Renderabl
  * cell is painted with. This is what has to survive being composed: not the
  * colour numbers, which are renumbered, but what they stand for.
  */
-function shown(skin: RenderableSkin, slot: PartSlot, frame = 0): (string | null)[] {
+function shown(skin: RenderableDotSkin, slot: PartSlot, frame = 0): (string | null)[] {
   const rects = skin.parts.find((part) => part.slot === slot)?.frames[frame]?.rects;
   if (rects === undefined) throw new Error(`no frame ${frame} for ${slot}`);
   return gridFromRects(rects).map((index) => {
@@ -922,7 +934,7 @@ describe("composeAppearance", () => {
       });
 
       const look = composeAppearance({ skinId: "a", parts }, skins);
-      if (look === undefined) throw new Error("the worn skin was there");
+      if (look === undefined || look.formatVersion !== 1) throw new Error("two dot skins went in");
 
       for (const slot of PART_SLOTS) {
         const source = parts[slot] === undefined ? a : b;
@@ -1054,5 +1066,306 @@ describe("coloursOf", () => {
     // A comes first, so where both have an id it is A's colour that is shown.
     expect(coloursOf(look).find((entry) => entry.id === "hair")?.hex).toBe("#5a3921");
     expect(ids).toContain("hat");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Line skins
+// ---------------------------------------------------------------------------
+
+const LINE_PALETTE: PaletteEntry[] = [
+  { id: "line", hex: "#26323b" },
+  { id: "skin", hex: "#f2c9a5" },
+];
+
+/** Where a humanoid's body keeps its strokes, as the errors name the place. */
+const BODY = "$.parts[2].strokes";
+
+function line(points: number[] = [100, 100, 200, 150, 300, 100]): Stroke {
+  return { kind: "line", colour: 1, width: 16, points };
+}
+
+function slotsOf(rig: RigId): string[] {
+  return RIGS[rig].parts.map((part) => part.slot);
+}
+
+/** A structurally valid line skin, as the editor would send it: one line, on the body. */
+function validLines(rig: RigId = "humanoid"): Record<string, unknown> {
+  return {
+    formatVersion: 2,
+    name: "fixture",
+    rig,
+    palette: LINE_PALETTE.map((entry) => ({ ...entry })),
+    parts: RIGS[rig].parts.map(({ slot }) => ({ slot, strokes: slot === "body" ? [line()] : [] })),
+  };
+}
+
+/** The valid humanoid, with whatever is given where the body's strokes go. */
+function bodyDrawn(strokes: unknown): Record<string, unknown> {
+  return {
+    ...validLines(),
+    parts: slotsOf("humanoid").map((slot) => ({ slot, strokes: slot === "body" ? strokes : [] })),
+  };
+}
+
+function acceptedLines(input: unknown): LineSkin {
+  const skin = accepted(input);
+  if (skin.formatVersion !== 2) throw new Error("a line skin went in");
+  return skin;
+}
+
+describe("parseSkin, for a skin drawn in lines", () => {
+  it.each(["humanoid", "creature"] as const)("accepts a drawing to the %s rig", (rig) => {
+    const skin = acceptedLines(validLines(rig));
+    expect(skin.rig).toBe(rig);
+    expect(skin.parts.map((part) => part.slot)).toEqual(slotsOf(rig));
+  });
+
+  it("hands back the drawing it was given, when there is nothing wrong with it", () => {
+    const input = validLines();
+    expect(accepted(input)).toEqual(input);
+  });
+
+  it("puts the parts in the rig's order, whatever order they arrived in", () => {
+    const input = validLines();
+    const backwards = { ...input, parts: [...(input.parts as unknown[])].reverse() };
+    expect(acceptedLines(backwards).parts.map((part) => part.slot)).toEqual(slotsOf("humanoid"));
+  });
+
+  it("rebuilds every stroke, so nothing it did not check rides along", () => {
+    const hostile = {
+      ...bodyDrawn([{ ...line(), d: "M0 0", onload: "alert(1)" }]),
+      evil: "<script>alert(1)</script>",
+    };
+    const text = JSON.stringify(accepted(hostile));
+    expect(text).not.toContain("alert");
+    expect(text).not.toContain("M0 0");
+    expect(JSON.parse(text)).toEqual(validLines());
+  });
+
+  it("keeps no width for a fill, which has no outline", () => {
+    const fill = { kind: "fill", colour: 2, points: [0, 0, 10, 0, 10, 10] };
+    const skin = acceptedLines(bodyDrawn([{ ...fill, width: 16 }]));
+    expect(skin.parts[2]?.strokes).toEqual([fill]);
+  });
+
+  it("takes a single point as a line: a dot", () => {
+    const skin = acceptedLines(bodyDrawn([line([5, 5])]));
+    expect(skin.parts[2]?.strokes).toEqual([line([5, 5])]);
+  });
+
+  it("takes points on the very edge of the canvas, and the widest line there may be", () => {
+    const edge = RIGS.humanoid.canvasSize;
+    const stroke = { ...line([0, 0, edge, edge]), width: LINE_SPEC.maxStrokeWidth };
+    expect(acceptedLines(bodyDrawn([stroke])).parts[2]?.strokes).toEqual([stroke]);
+  });
+
+  describe("refuses", () => {
+    it.each([
+      ["a rig there is not", "dragon"],
+      ["a name every object answers to", "constructor"],
+      ["no rig", undefined],
+      ["a rig that is not a name", 1],
+    ])("%s", (_label, rig) => {
+      expect(rejection({ ...validLines(), rig })).toEqual({ kind: "malformed", at: "$.rig" });
+    });
+
+    it("a dot skin under the version line skins have", () => {
+      expect(rejection(inputWith({ formatVersion: 2 }))).toEqual({
+        kind: "malformed",
+        at: "$.rig",
+      });
+    });
+
+    it("a line skin under the version dot skins have", () => {
+      expect(rejection({ ...validLines("creature"), formatVersion: 1 })).toEqual({
+        kind: "malformed",
+        at: "$.parts[0].frames",
+      });
+    });
+
+    // "shirt" is a dot skin's, "face" is the other rig's.
+    it.each(["shirt", "face", "constructor"])("a part the rig does not have (%s)", (slot) => {
+      const parts = slotsOf("humanoid").map((own, i) => ({
+        slot: i === 0 ? slot : own,
+        strokes: [],
+      }));
+      expect(rejection({ ...validLines(), parts })).toEqual({
+        kind: "malformed",
+        at: "$.parts[0].slot",
+      });
+    });
+
+    it("the same part twice", () => {
+      const parts = slotsOf("humanoid").map(() => ({ slot: "head", strokes: [] }));
+      expect(rejection({ ...validLines(), parts })).toEqual({
+        kind: "malformed",
+        at: "$.parts[1].slot",
+      });
+    });
+
+    it("a drawing with a part missing", () => {
+      const parts = (validLines().parts as unknown[]).slice(0, -1);
+      expect(rejection({ ...validLines(), parts })).toEqual({ kind: "missing_slot", slot: "head" });
+    });
+
+    it("more parts than the rig has", () => {
+      const parts = [...(validLines().parts as unknown[]), { slot: "head", strokes: [] }];
+      expect(rejection({ ...validLines(), parts })).toEqual({
+        kind: "too_many",
+        what: "parts",
+        got: 7,
+        max: 6,
+      });
+    });
+
+    it.each([
+      ["strokes that are a path", "M0 0L10 10", BODY],
+      ["a stroke that is a path", ["M0 0L10 10"], `${BODY}[0]`],
+      ["a kind of stroke there is not", [{ ...line(), kind: "curve" }], `${BODY}[0].kind`],
+      ["a colour that is not a whole number", [{ ...line(), colour: 1.5 }], `${BODY}[0].colour`],
+      ["a colour given by name", [{ ...line(), colour: "red" }], `${BODY}[0].colour`],
+      ["a line without a width", [{ kind: "line", colour: 1, points: [1, 1] }], `${BODY}[0].width`],
+      ["a line of no width", [{ ...line(), width: 0 }], `${BODY}[0].width`],
+      [
+        "a line wider than a line may be",
+        [{ ...line(), width: LINE_SPEC.maxStrokeWidth + 1 }],
+        `${BODY}[0].width`,
+      ],
+      ["a width that is not a whole number", [{ ...line(), width: 2.5 }], `${BODY}[0].width`],
+      ["points that are a path", [{ ...line(), points: "M0 0L10 10" }], `${BODY}[0].points`],
+      ["a point before the canvas begins", [line([10, -1])], `${BODY}[0].points[1]`],
+      ["a point after the canvas ends", [line([1025, 10])], `${BODY}[0].points[0]`],
+      ["a point between two whole numbers", [line([10, 10.5])], `${BODY}[0].points[1]`],
+      ["a point that is text", [{ ...line(), points: [10, "10"] }], `${BODY}[0].points[1]`],
+      ["a second stroke that is wrong", [line(), { ...line(), kind: "curve" }], `${BODY}[1].kind`],
+    ])("%s", (_label, strokes, at) => {
+      expect(rejection(bodyDrawn(strokes))).toEqual({ kind: "malformed", at });
+    });
+
+    // The palette has two colours, and no line is transparent.
+    it.each([0, 3, -1])("a stroke in a colour the palette does not have (%s)", (index) => {
+      expect(rejection(bodyDrawn([{ ...line(), colour: index }]))).toEqual({
+        kind: "bad_stroke_colour",
+        slot: "body",
+        stroke: 0,
+        index,
+      });
+    });
+
+    it.each([
+      ["a line with no points", line([]), 0],
+      ["a point with no y", line([1, 2, 3]), 3],
+      ["a fill that encloses nothing", { kind: "fill", colour: 1, points: [0, 0, 10, 10] }, 4],
+    ])("%s", (_label, stroke, got) => {
+      expect(rejection(bodyDrawn([line(), stroke]))).toEqual({
+        kind: "bad_point_count",
+        slot: "body",
+        stroke: 1,
+        got,
+      });
+    });
+
+    it("a drawing over the byte cap, as it does a dot skin", () => {
+      // Four bytes for each number, with its comma: twice the cap.
+      const points = new Array<number>(SKIN_SPEC.maxBytes / 2).fill(512);
+      expect(rejection(bodyDrawn([line(points)])).kind).toBe("too_large");
+    });
+
+    it("a palette a dot skin could not have either", () => {
+      const palette = [{ id: "line", hex: "url(#evil)" }];
+      expect(rejection({ ...validLines(), palette })).toEqual({
+        kind: "bad_hex",
+        hex: "url(#evil)",
+      });
+    });
+  });
+});
+
+describe("pathD", () => {
+  it("draws nothing for no points", () => {
+    expect(pathD([], false)).toBe("");
+  });
+
+  it("makes one point a stroke too short to see, which a round cap turns into a dot", () => {
+    expect(pathD([10, 20], false)).toBe("M10 20l0.01 0");
+  });
+
+  it("joins two points with a straight line", () => {
+    expect(pathD([10, 20, 30, 40], false)).toBe("M10 20L30 40");
+  });
+
+  it("curves through every point of a longer line, and ends on the last", () => {
+    expect(pathD([0, 0, 60, 60, 120, 0], false)).toBe("M0 0C10 10 40 60 60 60C80 60 110 10 120 0");
+  });
+
+  it("closes a fill back onto its first point", () => {
+    const d = pathD([0, 0, 60, 0, 60, 60], true);
+    expect(d.startsWith("M0 0C")).toBe(true);
+    expect(d.endsWith(" 0 0Z")).toBe(true);
+    // One stretch for each point, the last of them back to the start.
+    expect(d.match(/C/g)).toHaveLength(3);
+  });
+
+  it("rounds to a hundredth of a unit", () => {
+    expect(pathD([0, 0, 1, 0, 2, 0], false)).toBe("M0 0C0.17 0 0.67 0 1 0C1.33 0 1.83 0 2 0");
+  });
+
+  it("writes the text of numbers and nothing else, whatever it is handed", () => {
+    // What a response could hold if it had not come from this server. The
+    // type says numbers, and the function does not count on it.
+    const hostile = ['"><script>', "10", null, {}, 5, 6, 7, 8] as unknown as number[];
+    for (const closed of [false, true]) {
+      expect(pathD(hostile, closed)).toMatch(/^[A-Za-z0-9 .+-]+$/);
+    }
+  });
+});
+
+describe("toRenderable, for a skin drawn in lines", () => {
+  it("is the strokes as they are, without the name", () => {
+    const skin = acceptedLines(validLines());
+    const renderable: RenderableLineSkin = toRenderable(skin);
+    expect(renderable).toEqual({
+      formatVersion: 2,
+      rig: "humanoid",
+      palette: LINE_PALETTE,
+      parts: skin.parts,
+    });
+  });
+});
+
+describe("a look with a line skin in it", () => {
+  const dots = drawnSkin(5, PALETTE_A);
+  const lines = toRenderable(acceptedLines(validLines()));
+  const skins = new Map<string, RenderableSkin>([
+    ["dots", dots],
+    ["lines", lines],
+  ]);
+
+  it("is the line skin itself, when that is what is worn", () => {
+    expect(composeAppearance({ skinId: "lines", parts: {} }, skins)).toEqual(lines);
+  });
+
+  it("puts no part of a dot skin onto a line skin", () => {
+    expect(composeAppearance({ skinId: "lines", parts: { hair: "dots" } }, skins)).toEqual(lines);
+  });
+
+  it("puts no part of a line skin onto a dot skin", () => {
+    expect(composeAppearance({ skinId: "dots", parts: { body: "lines" } }, skins)).toEqual(dots);
+  });
+
+  it("says which parts fit: a dot skin's, on a dot skin", () => {
+    expect(partsFit(dots, dots)).toBe(true);
+    expect(partsFit(dots, lines)).toBe(false);
+    expect(partsFit(lines, dots)).toBe(false);
+    expect(partsFit(lines, lines)).toBe(false);
+  });
+
+  it("offers the colours its strokes are drawn in, and no others", () => {
+    expect(coloursOf(lines)).toEqual([LINE_PALETTE[0]]);
+
+    const fill = { kind: "fill", colour: 2, points: [0, 0, 9, 0, 9, 9] };
+    const both = toRenderable(acceptedLines(bodyDrawn([line(), fill])));
+    expect(coloursOf(both)).toEqual(LINE_PALETTE);
   });
 });

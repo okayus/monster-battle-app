@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import type { Rect, RenderableSkin } from "@mba/sprite";
+import { pathD } from "@mba/sprite";
+import type {
+  Rect,
+  RenderableDotSkin,
+  RenderableLineSkin,
+  RenderableSkin,
+  Stroke,
+} from "@mba/sprite";
 
 import type { Line, Point } from "./model.js";
 import { likenesses, outlineMarkup, shapesOf } from "./shapes.js";
@@ -10,7 +17,7 @@ import { likenesses, outlineMarkup, shapesOf } from "./shapes.js";
  * Each run of `#` in a row becomes one rectangle, in the palette's `colour`-th
  * colour.
  */
-function skinOf(rows: readonly string[], colour = 1): RenderableSkin {
+function skinOf(rows: readonly string[], colour = 1): RenderableDotSkin {
   const rects: Rect[] = [];
   rows.forEach((row, y) => {
     for (const run of row.matchAll(/#+/g)) rects.push([run.index, y, run[0].length, 1, colour]);
@@ -84,6 +91,36 @@ const TABLE = skinOf([
   "................",
 ]);
 
+/** A skin drawn in lines, with these strokes on its body and nothing anywhere else. */
+function linesOf(strokes: Stroke[]): RenderableLineSkin {
+  return {
+    formatVersion: 2,
+    rig: "creature",
+    palette: [
+      { id: "a", hex: "#336699" },
+      { id: "b", hex: "#cc3344" },
+    ],
+    parts: [
+      { slot: "body", strokes },
+      { slot: "face", strokes: [] },
+      { slot: "top", strokes: [] },
+    ],
+  };
+}
+
+/** The points of a circle, as a stroke holds them. */
+function circle(cx: number, cy: number, r: number): number[] {
+  return Array.from({ length: 16 }, (_, i) => {
+    const angle = (i / 16) * Math.PI * 2;
+    return [Math.round(cx + Math.cos(angle) * r), Math.round(cy + Math.sin(angle) * r)];
+  }).flat();
+}
+
+/** A ring drawn with the pen, a disc filled in, and one line straight down. */
+const HOOP = linesOf([{ kind: "line", colour: 1, width: 32, points: circle(512, 512, 380) }]);
+const DISC = linesOf([{ kind: "fill", colour: 1, points: circle(512, 512, 380) }]);
+const MAST = linesOf([{ kind: "line", colour: 1, width: 32, points: [512, 60, 512, 960] }]);
+
 const SKINS = new Map([
   ["ball", BALL],
   ["pole", POLE],
@@ -140,7 +177,7 @@ describe("outlineMarkup", () => {
   });
 
   it("puts every part into the one outline", () => {
-    const skin: RenderableSkin = {
+    const skin: RenderableDotSkin = {
       ...BALL,
       parts: [
         { slot: "body", frames: [{ durationMs: 120, rects: [[0, 0, 1, 1, 1]] }] },
@@ -156,7 +193,7 @@ describe("outlineMarkup", () => {
   });
 
   it("knows a skin by the first frame of each part", () => {
-    const skin: RenderableSkin = {
+    const skin: RenderableDotSkin = {
       ...BALL,
       parts: [
         {
@@ -175,6 +212,35 @@ describe("outlineMarkup", () => {
 
   it("writes an empty outline for a skin with nothing painted", () => {
     expect(outlineMarkup(skinOf([]))).toBe('<svg viewBox="0 0 16 16"></svg>');
+    expect(outlineMarkup(linesOf([]))).toBe('<svg viewBox="0 0 1024 1024"></svg>');
+  });
+
+  it("writes one path for each stroke of a skin drawn in lines, on the rig's canvas", () => {
+    const triangle = [100, 100, 900, 100, 500, 800];
+    const dash: Stroke = { kind: "line", colour: 1, width: 16, points: [10, 20, 30, 40] };
+    const dot: Stroke = { kind: "line", colour: 1, width: 64, points: [5, 6] };
+    const skin: RenderableLineSkin = {
+      ...linesOf([]),
+      parts: [
+        { slot: "body", strokes: [{ kind: "fill", colour: 2, points: triangle }] },
+        { slot: "face", strokes: [dash] },
+        { slot: "top", strokes: [dot] },
+      ],
+    };
+    // A fill is filled, with no outline. A line is stroked at its width, and not filled.
+    expect(outlineMarkup(skin)).toBe(
+      '<svg viewBox="0 0 1024 1024">' +
+        `<path d="${pathD(triangle, true)}"/>` +
+        '<path d="M10 20L30 40" fill="none" stroke="#000" stroke-width="16"/>' +
+        '<path d="M5 6l0.01 0" fill="none" stroke="#000" stroke-width="64"/>' +
+        "</svg>",
+    );
+  });
+
+  it("is the same for a skin drawn in lines of other colours", () => {
+    const inOne = linesOf([{ kind: "line", colour: 1, width: 16, points: [1, 2, 3, 4] }]);
+    const inTwo = linesOf([{ kind: "line", colour: 2, width: 16, points: [1, 2, 3, 4] }]);
+    expect(outlineMarkup(inTwo)).toBe(outlineMarkup(inOne));
   });
 
   it("cannot be made to write markup: what is not a number comes out as a numeral", () => {
@@ -186,13 +252,31 @@ describe("outlineMarkup", () => {
       { toString: () => "<b>" },
       1,
     ] as unknown as Rect;
-    const skin: RenderableSkin = {
+    const skin: RenderableDotSkin = {
       ...BALL,
       parts: [{ slot: "body", frames: [{ durationMs: 120, rects: [hostile] }] }],
     };
     expect(outlineMarkup(skin)).toBe(
       '<svg viewBox="0 0 16 16"><rect x="NaN" y="NaN" width="2" height="NaN"/></svg>',
     );
+  });
+});
+
+describe("outlineMarkup, handed strokes that lie about their type", () => {
+  it("still writes numerals and nothing else", () => {
+    const hostile = [
+      { kind: "line", colour: 1, width: '16"/><script>alert(1)</script>', points: [1, 2, 3, 4] },
+      { kind: "line", colour: 1, width: 16, points: ['1"/><image href="x"/>', "2", {}, null] },
+      { kind: "fill", colour: 1, points: ['"><b>', 1, 2, 3, 4, 5] },
+    ] as unknown as Stroke[];
+    const markup = outlineMarkup(linesOf(hostile));
+
+    expect(markup).not.toContain("script");
+    expect(markup).not.toContain("image");
+    // Three paths, and in each attribute only what a number can be written with.
+    const stroked = ' fill="none" stroke="#000" stroke-width="[A-Za-z0-9.+-]+"';
+    const path = `<path d="[A-Za-z0-9 .+-]*"(${stroked})?/>`;
+    expect(markup).toMatch(new RegExp(`^<svg viewBox="0 0 1024 1024">(${path}){3}</svg>$`));
   });
 });
 
@@ -250,6 +334,30 @@ describe("likenesses", () => {
   it("has no likeness for a skin with nothing painted: there is no shape to compare", () => {
     const withBlank = shapesOf(new Map([...SKINS, ["blank", skinOf([])]]));
     expect(idsOf(likenesses(withBlank, A_RING)).sort()).toEqual(["ball", "pole", "table"]);
+  });
+
+  it("compares a skin drawn in lines by its outline, as it does a dot skin", () => {
+    const drawn = shapesOf(
+      new Map<string, RenderableSkin>([
+        ["hoop", HOOP],
+        ["mast", MAST],
+        ["table", TABLE],
+      ]),
+    );
+    expect(idsOf(likenesses(drawn, A_RING))[0]).toBe("hoop");
+    expect(idsOf(likenesses(drawn, A_STROKE_DOWN))[0]).toBe("mast");
+    expect(idsOf(likenesses(drawn, A_TABLE))[0]).toBe("table");
+  });
+
+  it("takes a filled shape for its outline: a disc is as round as a ring", () => {
+    const drawn = shapesOf(
+      new Map<string, RenderableSkin>([
+        ["disc", DISC],
+        ["pole", POLE],
+        ["table", TABLE],
+      ]),
+    );
+    expect(idsOf(likenesses(drawn, A_RING))[0]).toBe("disc");
   });
 
   it("has nothing to say about an empty set of skins", () => {

@@ -1,5 +1,5 @@
 /**
- * The skin editor's state, and everything that can be done to it.
+ * The dot editor's state, and everything that can be done to it.
  *
  * Pure: every operation takes a state and returns a state, and none of them
  * touches the DOM or the network. The components only decide *when* to call
@@ -27,7 +27,14 @@ import {
   packFrame,
   toRenderable,
 } from "@mba/sprite";
-import type { PaletteEntry, PartSlot, RenderableSkin, Result, Skin, SkinError } from "@mba/sprite";
+import type {
+  DotSkin,
+  PaletteEntry,
+  PartSlot,
+  RenderableDotSkin,
+  Result,
+  SkinError,
+} from "@mba/sprite";
 
 /** One palette index per cell, row-major. 0 is transparent. Never mutated. */
 export type Grid = readonly number[];
@@ -302,7 +309,7 @@ export function recolour(state: EditorState, paletteIndex: number, hex: string):
 // ---------------------------------------------------------------------------
 
 /** What gets sent to the API. Every part gets every frame, run-length packed. */
-export function toSkin(state: EditorState): Skin {
+export function toSkin(state: EditorState): DotSkin {
   return {
     formatVersion: 1,
     name: state.name.trim(),
@@ -322,7 +329,7 @@ export function toSkin(state: EditorState): Skin {
  * of frames, so a shorter part is written out in full: frame for frame it
  * draws the same, it just stops relying on the loop.
  */
-export function fromSkin(skin: Skin): EditorState {
+export function fromSkin(skin: DotSkin): EditorState {
   const framesOf = (slot: PartSlot) => skin.parts.find((part) => part.slot === slot)?.frames ?? [];
   const count = Math.max(1, ...PART_SLOTS.map((slot) => framesOf(slot).length));
 
@@ -359,6 +366,6 @@ export function fromSkin(skin: Skin): EditorState {
  * the saved-skin view shows, though: that one is drawn from the server's
  * answer, which is the only evidence that a skin was really stored.
  */
-export function draw(state: EditorState): RenderableSkin {
+export function draw(state: EditorState): RenderableDotSkin {
   return toRenderable(toSkin(state));
 }

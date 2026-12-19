@@ -12,7 +12,7 @@ import {
   species,
   speciesMoves,
 } from "@mba/db";
-import type { RenderableSkin } from "@mba/sprite";
+import type { RenderableDotSkin } from "@mba/sprite";
 
 import { DEFAULT_SKIN_ID } from "./appearance.js";
 import { LOCAL_USER_ID } from "./auth.js";
@@ -47,7 +47,7 @@ describe("seed", () => {
       const skin = db.select().from(skins).where(eq(skins.id, kind.skinId)).get();
       expect(skin?.ownerId).toBeNull();
 
-      const renderable = JSON.parse(skin?.renderable ?? "null") as RenderableSkin;
+      const renderable = JSON.parse(skin?.renderable ?? "null") as RenderableDotSkin;
       const rects = renderable.parts.flatMap((part) => part.frames[0]?.rects ?? []);
       expect(rects.length).toBeGreaterThan(0);
     }
@@ -111,7 +111,7 @@ describe("seed", () => {
     expect(seed(db).ok).toBe(true);
     const skin = db.select().from(skins).where(eq(skins.id, DEFAULT_SKIN_ID)).get();
     expect(skin?.ownerId).toBeNull();
-    const renderable = JSON.parse(skin?.renderable ?? "null") as RenderableSkin;
+    const renderable = JSON.parse(skin?.renderable ?? "null") as RenderableDotSkin;
     for (const part of renderable.parts) expect(part.frames[0]?.rects.length).toBeGreaterThan(0);
   });
 

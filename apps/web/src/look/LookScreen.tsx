@@ -30,7 +30,7 @@ import { Playing } from "../Playing.js";
 import { hrefs } from "../route.js";
 import { fetchCloset } from "./load.js";
 import type { Closet } from "./load.js";
-import { colourWorn, dye, takePart, trimmed, undye, wear } from "./model.js";
+import { colourWorn, dye, fitting, swappable, takePart, trimmed, undye, wear } from "./model.js";
 import { SkinFinder } from "./SkinFinder.js";
 import { nameOf } from "./SkinShelf.js";
 
@@ -117,7 +117,11 @@ function Wardrobe({
   // anything to wait for, and there is nothing to fetch after the screen opens.
   const look = composeAppearance(appearance, drawings);
   const colours = look === undefined ? [] : coloursOf(look);
-  const toSend = look === undefined ? appearance : trimmed(appearance, look);
+  const fits = fitting(appearance, drawings);
+  const toSend = look === undefined ? fits : trimmed(fits, look);
+  // A skin drawn in lines is worn whole: there is no part of it to replace.
+  const wornWhole = drawings.get(appearance.skinId)?.formatVersion === 2;
+  const partSkins = swappable(skins, appearance.skinId, drawings);
 
   /** Every choice goes through here: what is on screen is no longer what was saved. */
   const choose = (next: Appearance) => {
@@ -190,31 +194,37 @@ function Wardrobe({
 
           <fieldset>
             <legend>パーツ</legend>
-            <div style={stack}>
-              {PART_SLOTS.map((slot) => (
-                <label key={slot}>
-                  {PART_NAMES[slot]}{" "}
-                  <select
-                    value={appearance.parts[slot] ?? ""}
-                    onChange={(event) =>
-                      choose(takePart(appearance, slot, event.target.value || null))
-                    }
-                  >
-                    <option value="">着ているスキンのもの</option>
-                    {skins
-                      .filter((skin) => skin.id !== appearance.skinId)
-                      .map((skin) => (
-                        <option key={skin.id} value={skin.id}>
-                          {nameOf(skin)}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-              ))}
-            </div>
-            <p style={{ margin: "0.25rem 0 0" }}>
-              どのスキンも同じ大きさのキャンバスに描いてあるので、どれと取り替えても位置が合う。
-            </p>
+            {wornWhole ? (
+              <p style={{ margin: 0 }}>
+                線で描いたスキンは、まるごと着る。パーツは取り替えられない。
+              </p>
+            ) : (
+              <>
+                <div style={stack}>
+                  {PART_SLOTS.map((slot) => (
+                    <label key={slot}>
+                      {PART_NAMES[slot]}{" "}
+                      <select
+                        value={appearance.parts[slot] ?? ""}
+                        onChange={(event) =>
+                          choose(takePart(appearance, slot, event.target.value || null))
+                        }
+                      >
+                        <option value="">着ているスキンのもの</option>
+                        {partSkins.map((skin) => (
+                          <option key={skin.id} value={skin.id}>
+                            {nameOf(skin)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+                <p style={{ margin: "0.25rem 0 0" }}>
+                  ドットのスキンは、どれも同じ大きさのキャンバスに描いてあるので、どれと取り替えても位置が合う。線で描いたスキンのパーツは、ここには出ない。
+                </p>
+              </>
+            )}
           </fieldset>
 
           <fieldset>
