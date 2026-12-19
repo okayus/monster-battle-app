@@ -1,6 +1,6 @@
-/** What the pen editor's parts, tools and colours are called on screen. */
+/** What the pen editor's parts, tools, colours and movements are called on screen. */
 
-import type { RigSlot } from "@mba/sprite";
+import type { ClipId, RigSlot } from "@mba/sprite";
 
 import type { Tool } from "./model.js";
 
@@ -20,6 +20,12 @@ export const TOOL_NAMES: Record<Tool, string> = {
   pen: "ペン",
   fill: "ぬる",
   eraser: "けしゴム",
+};
+
+/** A Record, so a clip added to the rigs cannot go unnamed. */
+export const CLIP_NAMES: Record<ClipId, string> = {
+  idle: "とまる",
+  walk: "あるく",
 };
 
 /** The colours of `PEN_PALETTE`, by id. */

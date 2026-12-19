@@ -15,8 +15,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 
-import { SKIN_SPEC } from "@mba/sprite";
-import { Sprite } from "@mba/sprite-react";
+import { CLIP_IDS, RIGS, SKIN_SPEC, phaseAt, poseAt } from "@mba/sprite";
+import type { ClipId, RenderableLineSkin } from "@mba/sprite";
+import { Sprite, useFrameTime } from "@mba/sprite-react";
 
 import { createSkin } from "../api.js";
 import type { ApiError } from "../api.js";
@@ -42,7 +43,7 @@ import {
   whyNotSaved,
 } from "./model.js";
 import type { PenState, Tool } from "./model.js";
-import { RIG_PART_NAMES, TOOL_NAMES, colourName } from "./names.js";
+import { CLIP_NAMES, RIG_PART_NAMES, TOOL_NAMES, colourName } from "./names.js";
 import { Sheet } from "./Sheet.js";
 
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "failed"; error: ApiError };
@@ -108,6 +109,20 @@ function nib(width: number): CSSProperties {
   };
 }
 
+/**
+ * The whole character, moving the way it will once it is saved, or still.
+ *
+ * The clock is in here, so that a frame going by redraws this and nothing
+ * else: not the sheet, and not the line under the pen.
+ */
+function Finished({ drawing, clip }: { drawing: RenderableLineSkin; clip: ClipId | null }) {
+  const nowMs = useFrameTime(clip !== null);
+  if (clip === null) return <Sprite skin={drawing} />;
+  const rig = RIGS[drawing.rig];
+  // The preview has nothing to walk on, so the walk goes by the clock here.
+  return <Sprite skin={drawing} pose={poseAt(rig, clip, phaseAt(rig.clips[clip], nowMs))} />;
+}
+
 export function PenEditor({
   state,
   onChange,
@@ -119,6 +134,8 @@ export function PenEditor({
   onSaved: (id: string) => void;
 }) {
   const [showOthers, setShowOthers] = useState(true);
+  /** The movement the finished picture is shown in, or null for none. It is not part of the drawing. */
+  const [clip, setClip] = useState<ClipId | null>("walk");
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   /** Starting over throws the drawing away, so it takes two presses. */
   const [confirmingReset, setConfirmingReset] = useState(false);
@@ -300,7 +317,28 @@ export function PenEditor({
           <div>
             <p style={{ margin: 0 }}>できあがり</p>
             <div style={previewBox} data-preview>
-              <Sprite skin={drawing} />
+              <Finished drawing={drawing} clip={clip} />
+            </div>
+            <div style={{ ...row, marginTop: "0.5rem" }} role="group" aria-label="うごき">
+              <button
+                type="button"
+                aria-pressed={clip === null}
+                style={choice(clip === null)}
+                onClick={() => setClip(null)}
+              >
+                うごかさない
+              </button>
+              {CLIP_IDS.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={clip === id}
+                  style={choice(clip === id)}
+                  onClick={() => setClip(id)}
+                >
+                  {CLIP_NAMES[id]}
+                </button>
+              ))}
             </div>
           </div>
 

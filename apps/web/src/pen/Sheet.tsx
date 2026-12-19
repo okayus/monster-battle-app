@@ -57,6 +57,9 @@ const ERASER_REACH_PX = 10;
 
 const GUIDE = "#e9edf0";
 const GUIDE_OF_THIS_PART = "#cfe1f5";
+const PIVOT = "#6f9fd8";
+/** How large the mark on a part's pivot is, in canvas units. */
+const PIVOT_RADIUS = 12;
 
 /** Where one part goes, as the shape the rig gives for it. */
 function Guide({ guide, paint }: { guide: RigGuide; paint: string }) {
@@ -242,6 +245,7 @@ export function Sheet({
   const current = { ...drawing, parts: drawing.parts.filter((part) => part.slot === slot) };
   // The guide of the part being drawn on goes last, on top of its neighbours'.
   const guides = [...rig.parts].sort((a, b) => Number(a.slot === slot) - Number(b.slot === slot));
+  const pivot = rig.parts.find((part) => part.slot === slot)?.pivot;
 
   return (
     <div style={frame}>
@@ -253,6 +257,18 @@ export function Sheet({
             paint={part.slot === slot ? GUIDE_OF_THIS_PART : GUIDE}
           />
         ))}
+        {/* Where the part being drawn on turns when the character moves. */}
+        {pivot !== undefined && (
+          <circle
+            data-pivot
+            cx={pivot[0]}
+            cy={pivot[1]}
+            r={PIVOT_RADIUS}
+            fill="none"
+            stroke={PIVOT}
+            strokeWidth={4}
+          />
+        )}
       </svg>
       {showOthers && (
         <div style={ghostLayer} data-ghost>

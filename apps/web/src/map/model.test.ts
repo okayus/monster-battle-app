@@ -4,6 +4,7 @@ import type { Direction, GameMap, Position } from "@mba/core";
 
 import type { ApiError } from "../api.js";
 import {
+  STRIDE_MS,
   arrived,
   canSearch,
   exitRefused,
@@ -12,6 +13,7 @@ import {
   isStored,
   leaving,
   onExit,
+  stanceAt,
   tileUnder,
   walk,
   wantsExit,
@@ -45,7 +47,13 @@ function at(x: number, y: number): Walk {
 }
 
 function stepped(state: Walk, ...dirs: Direction[]): Walk {
-  return dirs.reduce((now, dir) => walk(now, { kind: "stepped", dir }), state);
+  return dirs.reduce((now, dir) => walk(now, { kind: "stepped", dir, atMs: 0 }), state);
+}
+
+/** One step to the right or back to the left, whichever is free, at a time on the clock. */
+function steppedAt(state: Walk, atMs: number): Walk {
+  const dir = state.position.x === 0 ? "right" : "left";
+  return walk(state, { kind: "stepped", dir, atMs });
 }
 
 /** The save for the position on screen has come back. */
@@ -85,12 +93,13 @@ describe("stepping", () => {
 
   it("gives back the very state it was given when a tree or the edge is in the way", () => {
     const beside = at(1, 0);
-    expect(walk(beside, { kind: "stepped", dir: "right" })).toBe(beside); // (2,0) is a tree
-    expect(walk(beside, { kind: "stepped", dir: "up" })).toBe(beside); // off the top
+    // (2,0) is a tree, and up is off the top.
+    expect(walk(beside, { kind: "stepped", dir: "right", atMs: 0 })).toBe(beside);
+    expect(walk(beside, { kind: "stepped", dir: "up", atMs: 0 })).toBe(beside);
 
     const corner = at(3, 1);
-    expect(walk(corner, { kind: "stepped", dir: "right" })).toBe(corner);
-    expect(walk(corner, { kind: "stepped", dir: "down" })).toBe(corner);
+    expect(walk(corner, { kind: "stepped", dir: "right", atMs: 0 })).toBe(corner);
+    expect(walk(corner, { kind: "stepped", dir: "down", atMs: 0 })).toBe(corner);
   });
 
   it("does not change the state it was given", () => {
@@ -247,7 +256,7 @@ describe("going through an exit", () => {
     const going = walk(onTheExit(), { kind: "travel_started" });
     expect(leaving(going)).toBe(true);
     for (const dir of ["up", "down", "left", "right"] as const) {
-      expect(walk(going, { kind: "stepped", dir })).toBe(going);
+      expect(walk(going, { kind: "stepped", dir, atMs: 0 })).toBe(going);
     }
   });
 
@@ -293,5 +302,96 @@ describe("going through an exit", () => {
       expect(wantsExit(on)).toBe(false);
       expect(wantsExit(confirmed(on))).toBe(true);
     });
+  });
+});
+
+describe("what the figure is doing", () => {
+  // The clock does not start at nought, and nothing here may count on it.
+  const T = 5000;
+
+  it("stands until a step is taken", () => {
+    const state = at(0, 0);
+    expect(stanceAt(state, 0)).toEqual({ kind: "standing", forMs: 0 });
+    expect(stanceAt(state, T)).toEqual({ kind: "standing", forMs: T });
+  });
+
+  it("walks one stride for one step, from its start to its end", () => {
+    const state = steppedAt(at(0, 0), T);
+    expect(stanceAt(state, T)).toEqual({ kind: "walking", phase: 0 });
+    expect(stanceAt(state, T + STRIDE_MS / 4)).toEqual({ kind: "walking", phase: 0.25 });
+    expect(stanceAt(state, T + STRIDE_MS - 1).kind).toBe("walking");
+  });
+
+  it("stands again once the stride is over, and counts the standing from there", () => {
+    const state = steppedAt(at(0, 0), T);
+    expect(stanceAt(state, T + STRIDE_MS)).toEqual({ kind: "standing", forMs: 0 });
+    expect(stanceAt(state, T + STRIDE_MS + 700)).toEqual({ kind: "standing", forMs: 700 });
+  });
+
+  it("does not walk for a step that went nowhere", () => {
+    const beside = at(1, 0);
+    // (2,0) is a tree.
+    const blocked = walk(beside, { kind: "stepped", dir: "right", atMs: T });
+    expect(stanceAt(blocked, T + 10)).toEqual({ kind: "standing", forMs: T + 10 });
+  });
+
+  it("does not walk for a step taken while the server is taking the player through an exit", () => {
+    const going = walk(confirmed(stepped(at(0, 1), "right")), { kind: "travel_started" });
+    const after = walk(going, { kind: "stepped", dir: "right", atMs: T });
+    // Still standing, since the end of the stride that took it onto the exit.
+    expect(stanceAt(after, T + 10)).toEqual({ kind: "standing", forMs: T + 10 - STRIDE_MS });
+  });
+
+  it("keeps the swing it had when the next step comes before the stride is over", () => {
+    const first = steppedAt(at(0, 0), T);
+    const second = steppedAt(first, T + STRIDE_MS / 2);
+    // Half a stride in, and it goes on from there. It does not start again.
+    expect(stanceAt(second, T + STRIDE_MS / 2)).toEqual({ kind: "walking", phase: 0.5 });
+    expect(stanceAt(second, T + (STRIDE_MS * 3) / 4)).toEqual({ kind: "walking", phase: 0.75 });
+  });
+
+  it("finishes the stride its last step was taken in, and no more", () => {
+    const first = steppedAt(at(0, 0), T);
+    const second = steppedAt(first, T + STRIDE_MS / 2);
+    expect(stanceAt(second, T + STRIDE_MS - 1).kind).toBe("walking");
+    expect(stanceAt(second, T + STRIDE_MS)).toEqual({ kind: "standing", forMs: 0 });
+  });
+
+  it("walks on through stride after stride while the steps keep coming", () => {
+    let state = at(0, 0);
+    // A key held down: a step every tenth of a stride, for three and a half strides.
+    for (let i = 0; i <= 35; i++) state = steppedAt(state, T + (i * STRIDE_MS) / 10);
+    expect(stanceAt(state, T + STRIDE_MS * 3.5)).toEqual({ kind: "walking", phase: 0.5 });
+    // The last step was in the fourth stride, so the walk ends with that one.
+    expect(stanceAt(state, T + STRIDE_MS * 4 - 1).kind).toBe("walking");
+    expect(stanceAt(state, T + STRIDE_MS * 4)).toEqual({ kind: "standing", forMs: 0 });
+  });
+
+  it("starts a new stride, from its start, for a step taken after the walk is over", () => {
+    const first = steppedAt(at(0, 0), T);
+    const later = T + STRIDE_MS + 300;
+    const second = steppedAt(first, later);
+    expect(stanceAt(second, later)).toEqual({ kind: "walking", phase: 0 });
+    expect(stanceAt(second, later + STRIDE_MS / 4)).toEqual({ kind: "walking", phase: 0.25 });
+    expect(stanceAt(second, later + STRIDE_MS)).toEqual({ kind: "standing", forMs: 0 });
+  });
+
+  it("starts a new stride for a step taken at the very moment the last one ended", () => {
+    const first = steppedAt(at(0, 0), T);
+    const second = steppedAt(first, T + STRIDE_MS);
+    expect(stanceAt(second, T + STRIDE_MS)).toEqual({ kind: "walking", phase: 0 });
+    expect(stanceAt(second, T + STRIDE_MS * 2)).toEqual({ kind: "standing", forMs: 0 });
+  });
+
+  it("is at the start of the stride for a frame drawn by a time just before the step's own", () => {
+    const state = steppedAt(at(0, 0), T);
+    expect(stanceAt(state, T - 8)).toEqual({ kind: "walking", phase: 0 });
+  });
+
+  it("changes nothing in the state when a walk ends: only the time has passed", () => {
+    const state = steppedAt(at(0, 0), T);
+    const copy = structuredClone(state);
+    stanceAt(state, T + STRIDE_MS * 2);
+    expect(state).toEqual(copy);
   });
 });
