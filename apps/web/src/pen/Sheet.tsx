@@ -238,7 +238,7 @@ export function Sheet({
   onErase: (x: number, y: number, reach: number) => void;
 }) {
   const rig = RIGS[drawing.rig];
-  const others = { ...drawing, parts: drawing.parts.filter((part) => part.slot !== slot) };
+  const others = { ...drawing, parts: drawing.parts.filter((part) => part.slot !== slot || part.strokes.length > 0) };
   const current = { ...drawing, parts: drawing.parts.filter((part) => part.slot === slot) };
   // The guide of the part being drawn on goes last, on top of its neighbours'.
   const guides = [...rig.parts].sort((a, b) => Number(a.slot === slot) - Number(b.slot === slot));
@@ -254,7 +254,7 @@ export function Sheet({
           />
         ))}
       </svg>
-      {(showOthers || others.parts.length >= 0) && (
+      {showOthers && (
         <div style={ghostLayer} data-ghost>
           <Sprite skin={others} />
         </div>

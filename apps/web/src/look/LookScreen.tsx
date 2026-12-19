@@ -118,7 +118,7 @@ function Wardrobe({
   const look = composeAppearance(appearance, drawings);
   const colours = look === undefined ? [] : coloursOf(look);
   const fits = fitting(appearance, drawings);
-  const toSend = look === undefined ? fits : trimmed(fits, look);
+  const toSend = look === undefined ? fits : trimmed(appearance, look);
   // A skin drawn in lines is worn whole: there is no part of it to replace.
   const wornWhole = drawings.get(appearance.skinId)?.formatVersion === 2;
   const partSkins = swappable(skins, appearance.skinId, drawings);

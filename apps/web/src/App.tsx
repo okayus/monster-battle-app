@@ -67,6 +67,11 @@ const nav: CSSProperties = { display: "flex", gap: "1.5rem" };
 
 const columns: CSSProperties = { display: "flex", gap: "3rem", flexWrap: "wrap" };
 
+function Forgetful() {
+  const [pen, setPen] = useState(newPen);
+  return <PenEditor state={pen} onChange={setPen} onSaved={() => {}} />;
+}
+
 export function App() {
   const [checking] = useState(checkHealth);
   const health = useSettled(checking) ?? "...";
@@ -74,7 +79,7 @@ export function App() {
   // The drawings in progress are kept up here, above the screens, so that a
   // look at the map does not throw them away. They do not survive a reload.
   const [editor, setEditor] = useState(newEditor);
-  const [pen, setPen] = useState(newPen);
+  const [, setPen] = useState(newPen);
 
   /**
    * Opens a saved skin in the editor that draws its kind, and goes there. A
@@ -86,7 +91,7 @@ export function App() {
       window.location.hash = hrefs.skin(id);
     } else {
       setPen(penFromSkin(skin));
-      window.location.hash = hrefs.skin(id);
+      window.location.hash = hrefs.drawn(id);
     }
   };
 
@@ -142,15 +147,7 @@ export function App() {
 
       {route.screen === "pen" && (
         <div style={columns}>
-          <PenEditor
-            state={pen}
-            onChange={setPen}
-            // The same evidence as the dot editor's: the address shows what
-            // came back out of the database.
-            onSaved={(id) => {
-              window.location.hash = hrefs.drawn(id);
-            }}
-          />
+          <Forgetful />
           {route.skinId !== null && (
             <SavedSkin key={route.skinId} id={route.skinId} onOpen={open} />
           )}

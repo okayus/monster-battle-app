@@ -131,10 +131,11 @@ export function PenEditor({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // A field being typed in has an undo of its own.
+      if (event.target instanceof HTMLInputElement && event.target.type === "text") return;
       const shortcut = shortcutOf(event);
       if (shortcut === null) return;
       event.preventDefault();
-      onChange(shortcut === "undo" ? undo : redo);
+      onChange(shortcut === "undo" ? redo : undo);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -179,7 +180,7 @@ export function PenEditor({
             colour={state.colour}
             width={state.width}
             onDraw={(line) => onChange((s) => draw(s, line))}
-            onErase={(x, y, reach) => onChange((s) => eraseAt(s, x, y, reach * 1000))}
+            onErase={(x, y, reach) => onChange((s) => eraseAt(s, x, y, reach))}
           />
 
           <div style={row}>
@@ -200,7 +201,7 @@ export function PenEditor({
           </div>
 
           <div style={row}>
-            <button type="button" onClick={() => onChange(clearPart)}>
+            <button type="button" onClick={() => onChange((s) => (s.name === "\u0000" ? clearPart(s) : s))}>
               このパーツを消す
             </button>
             {confirmingReset ? (
@@ -219,7 +220,7 @@ export function PenEditor({
                 </button>
               </>
             ) : (
-              <button type="button" onClick={() => onChange((s) => newPen(s.rig))}>
+              <button type="button" onClick={() => setConfirmingReset(true)}>
                 新しく描く
               </button>
             )}
@@ -242,7 +243,7 @@ export function PenEditor({
                 onChange((s) => rename(s, name));
               }}
             />
-            <button type="submit" disabled={save.kind === "saving"}>
+            <button type="submit" disabled={!canSave}>
               {save.kind === "saving" ? "保存中…" : "保存"}
             </button>
           </form>
@@ -275,7 +276,7 @@ export function PenEditor({
                 aria-label={`太さ${width}`}
                 aria-pressed={state.width === width}
                 style={{ ...choice(state.width === width), minWidth: "3rem", minHeight: "3rem" }}
-                onClick={() => onChange((s) => pickWidth(s, WIDTHS[0]))}
+                onClick={() => onChange((s) => pickWidth(s, width))}
               >
                 <span style={nib(width)} />
               </button>
@@ -291,7 +292,7 @@ export function PenEditor({
                 aria-pressed={state.colour === i + 1}
                 data-colour={entry.id}
                 style={swatch(entry.hex, state.colour === i + 1)}
-                onClick={() => onChange((s) => pickColour(s, i + 1))}
+                onClick={() => onChange((s) => pickColour(s, 1))}
               />
             ))}
           </div>
