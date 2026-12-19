@@ -112,7 +112,6 @@ export function useFrameTime(running: boolean): number {
   useEffect(() => {
     if (!running) return;
     let frame = requestAnimationFrame(function tick(at) {
-      setNow(at);
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);
@@ -185,10 +184,9 @@ function LineSprite({
       viewBox={`0 0 ${size} ${size}`}
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
-      data-posed={pose === undefined ? undefined : "yes"}
     >
       {skin.parts.map((part) => {
-        const at = pose?.get(skin.parts[0]?.slot ?? part.slot);
+        const at = pose?.get(part.slot);
         return (
           <g
             key={part.slot}
@@ -224,7 +222,6 @@ export function Sprite({
       shapeRendering="crispEdges"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
-      data-posed={pose === undefined ? undefined : "yes"}
     >
       {skin.parts.map((part) => {
         const frames = part.frames;
