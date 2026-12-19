@@ -1,8 +1,14 @@
-/** What the pen editor's parts, tools, colours and movements are called on screen. */
+/** What the pen editor's rigs, parts, tools, colours and movements are called on screen. */
 
-import type { ClipId, RigSlot } from "@mba/sprite";
+import type { ClipId, RigId, RigSlot } from "@mba/sprite";
 
 import type { Tool } from "./model.js";
+
+/** A Record, so a rig added cannot go unnamed. */
+export const RIG_NAMES: Record<RigId, string> = {
+  humanoid: "ひとがた",
+  creature: "いきもの",
+};
 
 /** A Record, so a part added to a rig cannot go unnamed. */
 export const RIG_PART_NAMES: Record<RigSlot, string> = {

@@ -1,5 +1,6 @@
 /**
- * The pen editor: a character drawn in lines, one part of a rig at a time.
+ * The pen editor: a character or a monster drawn in lines, one part of a rig
+ * at a time.
  *
  * The state lives in the caller and everything done to it is a pure function
  * from `model.ts`; this component decides when to call them and what to draw.
@@ -16,7 +17,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 
 import { CLIP_IDS, RIGS, SKIN_SPEC, phaseAt, poseAt } from "@mba/sprite";
-import type { ClipId, RenderableLineSkin } from "@mba/sprite";
+import type { ClipId, RenderableLineSkin, RigId } from "@mba/sprite";
 import { Sprite, useFrameTime } from "@mba/sprite-react";
 
 import { createSkin } from "../api.js";
@@ -30,6 +31,7 @@ import {
   drawn,
   eraseAt,
   fullness,
+  isBlank,
   newPen,
   pickColour,
   pickTool,
@@ -43,12 +45,15 @@ import {
   whyNotSaved,
 } from "./model.js";
 import type { PenState, Tool } from "./model.js";
-import { CLIP_NAMES, RIG_PART_NAMES, TOOL_NAMES, colourName } from "./names.js";
+import { CLIP_NAMES, RIG_NAMES, RIG_PART_NAMES, TOOL_NAMES, colourName } from "./names.js";
 import { Sheet } from "./Sheet.js";
 
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "failed"; error: ApiError };
 
 const TOOLS: readonly Tool[] = ["pen", "fill", "eraser"];
+
+/** The rigs there are to draw to, in the order they are offered. */
+const RIG_CHOICES: readonly RigId[] = ["humanoid", "creature"];
 
 const columns: CSSProperties = {
   display: "flex",
@@ -137,8 +142,11 @@ export function PenEditor({
   /** The movement the finished picture is shown in, or null for none. It is not part of the drawing. */
   const [clip, setClip] = useState<ClipId | null>("walk");
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
-  /** Starting over throws the drawing away, so it takes two presses. */
-  const [confirmingReset, setConfirmingReset] = useState(false);
+  /**
+   * The rig a new drawing was asked for, while that waits to be asked again.
+   * Starting over throws the drawing away, so it takes two presses.
+   */
+  const [startingOver, setStartingOver] = useState<RigId | null>(null);
 
   const drawing = useMemo(() => drawn(state), [state]);
   const full = useMemo(() => fullness(state), [state]);
@@ -158,6 +166,16 @@ export function PenEditor({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onChange]);
 
+  /**
+   * Starts a new drawing to a rig. The parts of one rig are not the parts of
+   * another, so nothing drawn can be carried over.
+   */
+  const startOver = (rig: RigId) => {
+    // Nothing drawn is nothing to lose, and nothing to ask about.
+    if (isBlank(state)) onChange(() => newPen(rig));
+    else setStartingOver(rig);
+  };
+
   const onSave = async () => {
     setSave({ kind: "saving" });
     const result = await createSkin(toSkin(state));
@@ -175,6 +193,44 @@ export function PenEditor({
 
       <div style={columns}>
         <div style={stack}>
+          <div style={row}>
+            <div style={row} role="group" aria-label="かたち">
+              {RIG_CHOICES.map((rig) => (
+                <button
+                  key={rig}
+                  type="button"
+                  aria-pressed={state.rig === rig}
+                  style={choice(state.rig === rig)}
+                  onClick={() => {
+                    if (rig !== state.rig) startOver(rig);
+                  }}
+                >
+                  {RIG_NAMES[rig]}
+                </button>
+              ))}
+            </div>
+            {startingOver === null ? (
+              <button type="button" onClick={() => setStartingOver(state.rig)}>
+                新しく描く
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange(() => newPen(startingOver));
+                    setStartingOver(null);
+                  }}
+                >
+                  本当に全部消す
+                </button>
+                <button type="button" onClick={() => setStartingOver(null)}>
+                  やめる
+                </button>
+              </>
+            )}
+          </div>
+
           <div style={row} role="group" aria-label="パーツ">
             {state.parts.map(({ slot }) => (
               <button
@@ -221,26 +277,6 @@ export function PenEditor({
             <button type="button" onClick={() => onChange(clearPart)}>
               このパーツを消す
             </button>
-            {confirmingReset ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChange((s) => newPen(s.rig));
-                    setConfirmingReset(false);
-                  }}
-                >
-                  本当に全部消す
-                </button>
-                <button type="button" onClick={() => setConfirmingReset(false)}>
-                  やめる
-                </button>
-              </>
-            ) : (
-              <button type="button" onClick={() => setConfirmingReset(true)}>
-                新しく描く
-              </button>
-            )}
           </div>
 
           <form
