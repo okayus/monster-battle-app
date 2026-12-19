@@ -2,8 +2,8 @@
  * A skin or a look, moving.
  *
  * A skin drawn in dots moves if it has more than one frame anywhere. A skin
- * drawn in lines always moves: its rig gives it a way to stand and a way to
- * walk, and it breathes even when it stands.
+ * drawn in lines moves unless it is told it is down: its rig gives it a way
+ * to stand, to walk and to fight, and it breathes even when it stands.
  *
  * The clock lives in here, so that whatever is around the sprite does not
  * re-render every time a frame goes by.

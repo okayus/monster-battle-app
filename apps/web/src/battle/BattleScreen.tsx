@@ -11,6 +11,10 @@
  * this screen says "won", the monster already has its experience; by the time
  * it says "lost", the player has already been put back at the start. The
  * screen only says so.
+ *
+ * The two figures act out the turn the server played, one blow after another
+ * (`stanceOf`). The numbers do not wait for them: health is what the server
+ * said as soon as it said it.
  */
 
 import { useReducer, useState } from "react";
@@ -25,7 +29,8 @@ import { Loaded } from "../loaded.js";
 import { MonsterSprite } from "../MonsterSprite.js";
 import type { Picture } from "../MonsterSprite.js";
 import { hrefs } from "../route.js";
-import { fight, isBehind, isGoingOn, namesOf, opened } from "./model.js";
+import type { Stance } from "../stance.js";
+import { fight, isBehind, isGoingOn, namesOf, opened, stanceOf } from "./model.js";
 
 /** What opening a battle asks the server for. */
 interface Opening {
@@ -80,18 +85,23 @@ function Fighter({
   name,
   fighter,
   picture,
+  stanceAt,
+  mirrored,
 }: {
   label: string;
   name: string;
   fighter: CombatantView;
   picture: Picture;
+  stanceAt: (nowMs: number) => Stance;
+  /** Whether it stands on the right, and so faces left. */
+  mirrored?: boolean;
 }) {
   return (
     <div style={card} role="group" aria-label={label}>
       <span>
         <strong>{name}</strong> <span data-level>Lv {fighter.level}</span>
       </span>
-      <MonsterSprite picture={picture} />
+      <MonsterSprite picture={picture} stanceAt={stanceAt} mirrored={mirrored} />
       <progress value={fighter.hp} max={fighter.maxHp} aria-label={`${label}の HP`} />
       <span>
         HP {fighter.hp} / {fighter.maxHp}
@@ -109,7 +119,7 @@ function Battle({ initial, pictures }: { initial: BattleView; pictures: Record<S
     dispatch({ kind: "move_sent" });
     const result = await playTurn(battle.id, moveId, battle.turn);
     if (result.ok) {
-      dispatch({ kind: "turn_played", outcome: result.value });
+      dispatch({ kind: "turn_played", outcome: result.value, atMs: performance.now() });
       return;
     }
 
@@ -132,12 +142,15 @@ function Battle({ initial, pictures }: { initial: BattleView; pictures: Record<S
           name={names.player}
           fighter={battle.player}
           picture={pictures.player}
+          stanceAt={(nowMs) => stanceOf(state, "player", nowMs)}
         />
         <Fighter
           label="あいて"
           name={names.enemy}
           fighter={battle.enemy}
           picture={pictures.enemy}
+          stanceAt={(nowMs) => stanceOf(state, "enemy", nowMs)}
+          mirrored
         />
       </div>
 

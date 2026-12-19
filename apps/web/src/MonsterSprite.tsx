@@ -19,16 +19,50 @@ import { Sprite } from "@mba/sprite-react";
 
 import type { ApiError } from "./api.js";
 import { useSettled } from "./loaded.js";
+import { Playing } from "./Playing.js";
+import type { Stance } from "./stance.js";
 
 /** A skin's drawing, on its way or already here: what `fetchSkin` returns. */
 export type Picture = Promise<Result<RenderableSkin, ApiError>>;
 
 // The <svg> has a viewBox and no size of its own, so it fills this box.
-function box(size: string): CSSProperties {
-  return { width: size, height: size, border: "1px solid #888", lineHeight: 0, flex: "none" };
+function box(size: string, mirrored: boolean): CSSProperties {
+  return {
+    width: size,
+    height: size,
+    border: "1px solid #888",
+    lineHeight: 0,
+    flex: "none",
+    transform: mirrored ? "scaleX(-1)" : undefined,
+  };
 }
 
-export function MonsterSprite({ picture, size = "8rem" }: { picture: Picture; size?: string }) {
+export function MonsterSprite({
+  picture,
+  size = "8rem",
+  stanceAt,
+  mirrored = false,
+}: {
+  picture: Picture;
+  size?: string;
+  /**
+   * What the monster is doing at a time (see `<Playing stanceAt>`). Left out,
+   * the picture is still: a list of monsters does not move.
+   */
+  stanceAt?: (nowMs: number) => Stance;
+  /**
+   * Turns the whole box over, left to right: the picture, and with it every
+   * movement. A figure strikes towards its right (see `Rig`), so the one on
+   * the right of a fight is shown this way.
+   */
+  mirrored?: boolean;
+}) {
   const skin = useSettled(picture);
-  return <div style={box(size)}>{skin?.ok && <Sprite skin={skin.value} />}</div>;
+  const moving = stanceAt !== undefined;
+  return (
+    <div style={box(size, mirrored)}>
+      {skin?.ok && !moving && <Sprite skin={skin.value} />}
+      {skin?.ok && moving && <Playing skin={skin.value} stanceAt={stanceAt} />}
+    </div>
+  );
 }

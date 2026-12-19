@@ -8,8 +8,8 @@ import { poseIn } from "./stance.js";
 const RIG = RIGS.humanoid;
 
 /** A pose as something two of can be compared: every part and its six numbers. */
-function parts(pose: Pose): [string, readonly number[]][] {
-  return [...pose].sort(([a], [b]) => a.localeCompare(b));
+function parts(pose: Pose | undefined): [string, readonly number[]][] {
+  return [...(pose ?? [])].sort(([a], [b]) => a.localeCompare(b));
 }
 
 describe("poseIn", () => {
@@ -37,5 +37,22 @@ describe("poseIn", () => {
     const rest = parts(poseAt(RIG, "idle", 0));
     expect(parts(poseIn(RIG, { kind: "standing", forMs: 0 }))).toEqual(rest);
     expect(parts(poseIn(RIG, { kind: "walking", phase: 0 }))).toEqual(rest);
+  });
+
+  it("is as far through a blow as the one striking it has got", () => {
+    const pose = poseIn(RIG, { kind: "striking", phase: 0.45 });
+    expect(parts(pose)).toEqual(parts(poseAt(RIG, "attack", 0.45)));
+    expect(parts(pose)).not.toEqual(parts(poseAt(RIG, "hurt", 0.45)));
+  });
+
+  it("is as far through a blow as the one taking it has got", () => {
+    const pose = poseIn(RIG, { kind: "flinching", phase: 0.15 });
+    expect(parts(pose)).toEqual(parts(poseAt(RIG, "hurt", 0.15)));
+    expect(parts(pose)).not.toEqual(parts(poseAt(RIG, "attack", 0.15)));
+  });
+
+  it("has no pose for a figure that is down, which is not the same as standing at rest", () => {
+    expect(poseIn(RIG, { kind: "down" })).toBeUndefined();
+    expect(poseIn(RIG, { kind: "standing", forMs: 0 })).toBeDefined();
   });
 });
