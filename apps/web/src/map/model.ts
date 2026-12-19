@@ -108,7 +108,9 @@ export function walk(state: Walk, event: WalkEvent): Walk {
       // A step taken now would be a save on a map they are about to have left.
       if (leaving(state)) return state;
       const position = step(state.position, event.dir, state.map);
-      if (position === state.position) return state;
+      if (position === state.position) {
+        return { ...state, strideStartedMs: strideAfter(state, event.atMs) };
+      }
       return { ...state, position, strideStartedMs: strideAfter(state, event.atMs) };
     }
     case "save_reported":
@@ -157,7 +159,7 @@ export function stanceAt(state: Walk, nowMs: number): Stance {
   const startedMs = state.strideStartedMs;
   if (startedMs === null) return { kind: "standing", forMs: nowMs };
   const sinceEnd = nowMs - (startedMs + STRIDE_MS);
-  if (sinceEnd >= 0) return { kind: "walking", phase: 0.8 };
+  if (sinceEnd >= 0) return { kind: "standing", forMs: sinceEnd };
   // A frame can be drawn by a time from just before the step's own: the
   // frame's time is when it began, and the key was pressed during it.
   return { kind: "walking", phase: Math.max(0, nowMs - startedMs) / STRIDE_MS };

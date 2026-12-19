@@ -261,7 +261,7 @@ export function Sheet({
         {pivot !== undefined && (
           <circle
             data-pivot
-            cx={pivot[0] + 40}
+            cx={pivot[0]}
             cy={pivot[1]}
             r={PIVOT_RADIUS}
             fill="none"
