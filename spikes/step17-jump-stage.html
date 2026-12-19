@@ -1,0 +1,3677 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>描いたキャラで遊ぶ試作</title>
+<meta name="claude:search" content="自分で描いたキャラクターが、横スクロールのジャンプゲームの中を走って跳ぶ試作ページ。キャラクターを部位ごとに線で描き、マップのタイルを置き替え、ともだちとの会話の台本を書き替えて、そのまま遊べる。ほしを集め、てきを踏み、かぎをもらってとびらを開け、ゴールの旗まで進む。画面は canvas を使わず DOM と SVG だけで組み、同時に動かせる数とフレームの間隔を確かめる。プラットフォーマー、ゲームを作るツール、お絵描き、会話スクリプトのエディタ。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Zen+Maru+Gothic:wght@500;700&display=swap">
+<style>
+  /* =====================================================================
+     Step 17・18 のスパイク（docs/05-roadmap.md）。使い捨て。アプリの一部ではない。
+     横スクロールの 1 面と会話を、DOM だけで組んで、形式を決める前に数を取る。
+
+     場面は 5 つ（あそぶ・かく・マップ・おはなし・データ）。出すのは、いつも 1 つ。
+     1 画面版（.fit）は舞台を 1600〜1920 × 860 で組んで transform で合わせる。
+     狭い画面は縦に並べる。
+     ===================================================================== */
+
+  :root {
+    --desk: #EEF2F4;
+    --panel: #FBFCFD;
+    --inset: #E3E9EC;
+    --ink: #17212A;
+    --ink-mid: #3F4E5A;
+    --ink-dim: #687783;
+    --rule: #C7D0D6;
+    --rule-soft: #DCE3E7;
+    --guide: #5FA8E0;
+    --mark: #D8452C;
+    --ok: #1F7F56;
+    --paper: #FFFFFF;
+    --shade: rgba(23, 33, 42, 0.09);
+    --sans: "Zen Maru Gothic", "Hiragino Maru Gothic ProN", "BIZ UDPGothic", "Noto Sans JP", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --s: 1;
+    --W: 1600px;
+    --H: 860px;
+    --ox: 0px;
+    /* 面の色。暗い画面でも、面は昼のまま */
+    --tile: 56px;
+    --sky-1: #A9D8F3;
+    --sky-2: #DDF1FB;
+    --hill-far: #BFE0C6;
+    --hill-mid: #9FD0AB;
+    --soil: #9A7653;
+    --grass: #5FAE5A;
+    --stone: #C9C2B4;
+    --ink-on-sky: #17212A;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --desk: #0F151A;
+      --panel: #172028;
+      --inset: #1F2A33;
+      --ink: #E3E9ED;
+      --ink-mid: #B3BFC8;
+      --ink-dim: #8493A0;
+      --rule: #33414D;
+      --rule-soft: #24303A;
+      --guide: #4F9AD6;
+      --mark: #F0694F;
+      --ok: #4FBF8C;
+      --paper: #F1F4F5;
+      --shade: rgba(0, 0, 0, 0.4);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --desk: #0F151A;
+    --panel: #172028;
+    --inset: #1F2A33;
+    --ink: #E3E9ED;
+    --ink-mid: #B3BFC8;
+    --ink-dim: #8493A0;
+    --rule: #33414D;
+    --rule-soft: #24303A;
+    --guide: #4F9AD6;
+    --mark: #F0694F;
+    --ok: #4FBF8C;
+    --paper: #F1F4F5;
+    --shade: rgba(0, 0, 0, 0.4);
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  body {
+    margin: 0;
+    background: var(--desk);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-weight: 500;
+    font-size: 15px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, p { margin: 0; }
+  :focus-visible { outline: 2px solid var(--guide); outline-offset: 2px; }
+
+  /* ---------- 並べ方 ---------- */
+
+  .app {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    max-width: 720px;
+    margin-inline: auto;
+    padding: 10px 16px 40px;
+  }
+
+  .fit, .fit body { height: 100%; overflow: hidden; }
+  .fit body { position: relative; }
+  .fit .app {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--W);
+    height: var(--H);
+    max-width: none;
+    margin: 0;
+    transform-origin: 0 0;
+    transform: translateX(var(--ox)) scale(var(--s));
+    grid-template-rows: 50px minmax(0, 1fr);
+    gap: 10px;
+    padding: 0 28px 16px;
+  }
+
+  .scene { display: none; min-width: 0; }
+  .scene.on { display: grid; gap: 14px; align-content: start; }
+  .fit .scene.on { gap: 20px; }
+
+  /* ---------- 上の帯 ---------- */
+
+  .jb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; border-bottom: 1px solid var(--rule); padding-bottom: 6px; }
+  .fit .jb-bar { padding-bottom: 0; }
+  h1 { font-size: 19px; font-weight: 700; line-height: 1.3; }
+  .jb-eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em; color: var(--ink-dim); margin-left: auto; }
+  .jb-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+  .jb-tab {
+    font: inherit;
+    font-size: 14px;
+    color: var(--ink-mid);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    padding: 3px 14px;
+    cursor: pointer;
+  }
+  .jb-tab:hover { border-color: var(--rule); }
+  .jb-tab[aria-current="page"] { color: var(--ink); font-weight: 700; border-color: var(--mark); box-shadow: inset 0 0 0 1px var(--mark); }
+
+  /* ---------- 共通の部品 ---------- */
+
+  h2 { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: var(--ink-dim); }
+  .jb-note { font-size: 12px; line-height: 1.55; color: var(--ink-dim); }
+  .jb-readout { font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--ink-mid); }
+  .jb-say { font-size: 12px; color: var(--ink-mid); min-height: 1.6em; }
+
+  .jb-btn {
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 5px 10px;
+    cursor: pointer;
+    min-width: 0;
+  }
+  .jb-btn:hover:not(:disabled) { border-color: var(--ink-dim); }
+  .jb-btn:disabled { opacity: 0.4; cursor: default; }
+  .jb-btn[aria-pressed="true"] { border-color: var(--mark); box-shadow: inset 0 0 0 1px var(--mark); font-weight: 700; }
+  .jb-btn small { font-family: var(--mono); font-weight: 400; font-size: 11px; color: var(--ink-dim); margin-left: 4px; }
+  .jb-btn.go { background: var(--ink); color: var(--desk); border-color: var(--ink); font-weight: 700; }
+
+  .jb-seg { display: flex; flex-wrap: wrap; gap: 4px; }
+  .jb-seg .jb-btn { flex: 1 1 auto; }
+  .jb-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+
+  .jb-panel {
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 9px 12px 11px;
+    display: grid;
+    gap: 7px;
+    min-width: 0;
+    align-content: start;
+  }
+  .jb-panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+  .jb-checks { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--ink-mid); }
+  .jb-checks label { display: inline-flex; align-items: center; gap: 5px; }
+
+  .jb-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .jb-table th { text-align: left; font-weight: 500; color: var(--ink-mid); padding: 3px 10px 3px 0; white-space: nowrap; }
+  .jb-table td { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; padding: 3px 0; }
+  .jb-table tr + tr > * { border-top: 1px solid var(--rule-soft); }
+  .jb-table kbd { font-family: var(--mono); font-size: 11.5px; border: 1px solid var(--rule); border-radius: 4px; padding: 0 5px; background: var(--inset); }
+
+  .jb-io { width: 100%; height: 120px; resize: none; font-family: var(--mono); font-size: 11px; line-height: 1.4; color: var(--ink); background: var(--inset); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 6px; }
+
+  .jb-figure svg { width: 100%; height: 100%; display: block; }
+
+  /* =====================================================================
+     あそぶ
+     ===================================================================== */
+
+  .fit .pl-scene.on { grid-template-columns: minmax(0, 1fr) 330px; }
+  .pl-main { display: grid; gap: 8px; min-width: 0; align-content: start; }
+  .pl-side { display: grid; gap: 10px; align-content: start; min-width: 0; }
+
+  .pl-view {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--sky-2);
+    box-shadow: 0 1px 0 var(--shade), 0 10px 26px var(--shade);
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    outline: none;
+  }
+  .pl-stage {
+    position: absolute;
+    left: 0;
+    top: 0;
+    height: calc(var(--tile) * 12);
+    transform-origin: 0 0;
+    overflow: hidden;
+    background: linear-gradient(var(--sky-1) 0%, var(--sky-2) 72%, #EEF8EE 100%);
+  }
+  .pl-sky { position: absolute; left: 0; bottom: 0; width: 4200px; height: 100%; pointer-events: none; will-change: transform; background-repeat: repeat-x; }
+  .pl-clouds { background-image: radial-gradient(ellipse at 50% 50%, #fff 0 58%, transparent 60%); background-size: 460px 74px; background-position: 60px 70px; opacity: 0.9; }
+  .pl-far { background-image: radial-gradient(ellipse at 50% 100%, var(--hill-far) 0 69%, transparent 70%); background-size: 560px 330px; background-position: 0 100%; }
+  .pl-mid { background-image: radial-gradient(ellipse at 50% 100%, var(--hill-mid) 0 69%, transparent 70%); background-size: 380px 210px; background-position: 120px 100%; }
+  .pl-world { position: absolute; left: 0; top: 0; will-change: transform; }
+
+  .pl-solid, .pl-grass, .pl-item, .pl-actor { position: absolute; left: 0; top: 0; }
+  .pl-soil { background: var(--soil); box-shadow: inset 0 -5px 0 rgba(0, 0, 0, 0.1); }
+  .pl-grass { height: 13px; background: var(--grass); border-radius: 6px 6px 3px 3px; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.12); }
+  .pl-block {
+    background-color: var(--stone);
+    background-image: linear-gradient(90deg, rgba(0, 0, 0, 0.16) 2px, transparent 2px), linear-gradient(rgba(0, 0, 0, 0.16) 2px, transparent 2px);
+    background-size: var(--tile) var(--tile);
+    box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.16), inset 0 5px 0 rgba(255, 255, 255, 0.3);
+  }
+  .pl-door {
+    background: #7B4F2E;
+    box-shadow: inset 0 0 0 4px #4F3320;
+    transition: opacity 0.35s, transform 0.35s;
+  }
+  .pl-door::after { content: ""; position: absolute; left: 50%; top: 50%; width: 10px; height: 16px; margin: -8px 0 0 -5px; border-radius: 5px 5px 2px 2px; background: #F4C531; }
+  .pl-door.open { opacity: 0; transform: translateY(-30%); }
+  .pl-star {
+    width: 30px;
+    height: 30px;
+    background: #F4C531;
+    clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  }
+  .pl-star.got { display: none; }
+  .pl-spike { height: calc(var(--tile) * 0.5); background: #5C6770; clip-path: polygon(0 100%, 16.6% 0, 33.3% 100%, 50% 0, 66.6% 100%, 83.3% 0, 100% 100%); }
+  .pl-goal { width: var(--tile); height: calc(var(--tile) * 2); }
+  .pl-goal::before { content: ""; position: absolute; left: 12px; top: 0; bottom: 0; width: 6px; border-radius: 3px; background: #6B7680; }
+  .pl-goal::after { content: ""; position: absolute; left: 18px; top: 4px; width: 34px; height: 30px; background: var(--mark); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+  .pl-actor { will-change: transform; line-height: 0; }
+  .pl-actor svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  .pl-prompt {
+    position: absolute;
+    left: 0;
+    top: 0;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--ink-on-sky);
+    background: #fff;
+    border: 2px solid var(--ink-on-sky);
+    border-radius: 999px;
+    padding: 2px 12px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .pl-shadow { fill: #17212A; opacity: 0.16; }
+
+  .pl-hud { position: absolute; left: 12px; top: 8px; display: flex; gap: 16px; font-family: var(--mono); font-weight: 600; font-size: 17px; color: var(--ink-on-sky); text-shadow: 0 1px 0 rgba(255, 255, 255, 0.8); pointer-events: none; }
+  .pl-hearts { color: var(--mark); letter-spacing: 2px; }
+  .pl-hearts i { font-style: normal; color: rgba(23, 33, 42, 0.25); }
+
+  .pl-dialog {
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    width: min(660px, calc(100% - 20px));
+    transform: translateX(-50%);
+    background: rgba(255, 255, 255, 0.97);
+    color: #17212A;
+    border: 2px solid #17212A;
+    border-radius: 12px;
+    padding: 8px 40px 10px 14px;
+    display: grid;
+    gap: 2px;
+    cursor: pointer;
+  }
+  .pl-who { font-size: 12px; font-weight: 700; color: #D8452C; }
+  .pl-text { font-size: 17px; line-height: 1.55; min-height: 3.1em; overflow-wrap: anywhere; }
+  .pl-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pl-choices button { font: inherit; font-size: 15px; font-weight: 700; color: #17212A; background: #fff; border: 2px solid #C7D0D6; border-radius: 8px; padding: 2px 14px; cursor: pointer; }
+  .pl-choices button[aria-pressed="true"] { border-color: #D8452C; background: #FFF3F0; }
+  .pl-next { position: absolute; right: 10px; bottom: 8px; font: inherit; font-size: 13px; color: #D8452C; background: none; border: 0; padding: 4px; cursor: pointer; }
+
+  .pl-banner {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 6px;
+    background: rgba(255, 255, 255, 0.72);
+    color: #17212A;
+    text-align: center;
+  }
+  .pl-banner-title { font-size: 34px; font-weight: 700; line-height: 1.3; }
+  .pl-banner-sub { font-family: var(--mono); font-size: 14px; }
+  .pl-banner .jb-btn { background: #17212A; color: #fff; border-color: #17212A; font-weight: 700; font-size: 15px; padding: 6px 22px; margin-top: 6px; }
+
+  .pl-pad { display: none; justify-content: space-between; gap: 10px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .pl-pad div { display: flex; gap: 8px; }
+  .pl-pad button {
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    min-width: 64px;
+    height: 56px;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    padding: 0 12px;
+    touch-action: none;
+    -webkit-touch-callout: none;
+  }
+  .pl-pad button.down { background: var(--inset); border-color: var(--mark); }
+  .pl-pad button:disabled { opacity: 0.35; }
+  @media (hover: none), (max-width: 900px) { .pl-pad { display: flex; } }
+  .pl-hint { font-size: 12.5px; color: var(--ink-mid); min-height: 1.6em; }
+
+  .pl-big { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; font-family: var(--mono); font-weight: 600; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .pl-big small { font-family: var(--sans); font-weight: 500; font-size: 11px; color: var(--ink-dim); margin-right: 6px; }
+
+  /* =====================================================================
+     かく
+     ===================================================================== */
+
+  .dr-scene.on { grid-template-columns: minmax(0, 1fr); }
+  .fit .dr-scene.on { grid-template-columns: 236px 640px minmax(0, 1fr); gap: 26px; }
+  .dr-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 14px; align-content: start; order: 2; }
+  .dr-stage { display: grid; gap: 6px; align-content: start; order: 1; }
+  .dr-side { display: grid; gap: 10px; align-content: start; min-width: 0; order: 3; }
+  .fit .dr-tools { display: flex; flex-direction: column; gap: 11px; order: 0; }
+  .fit .dr-stage, .fit .dr-side { order: 0; }
+  .dr-group { display: grid; gap: 5px; align-content: start; }
+  .dr-wide { grid-column: 1 / -1; }
+
+  .dr-widths { display: flex; gap: 4px; }
+  .dr-widths .jb-btn { flex: 1 1 0; height: 34px; display: grid; place-items: center; padding: 0; }
+  .dr-widths i { display: block; border-radius: 50%; background: var(--ink); }
+  .dr-swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+  .dr-sw { height: 28px; border: 1px solid var(--rule); border-radius: 6px; padding: 0; cursor: pointer; background: var(--sw); }
+  .dr-sw[aria-pressed="true"] { border-color: var(--mark); box-shadow: 0 0 0 2px var(--mark); }
+  .dr-recolour { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-mid); }
+  .dr-recolour input { width: 34px; height: 24px; padding: 0; border: 1px solid var(--rule); border-radius: 4px; background: none; }
+
+  .dr-sheet {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    box-shadow: 0 1px 0 var(--shade), 0 10px 26px var(--shade);
+    cursor: crosshair;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .dr-guide { fill: var(--guide); opacity: 0.13; }
+  .dr-guide.on { opacity: 0.32; }
+  .dr-ground { stroke: var(--guide); opacity: 0.5; fill: none; vector-effect: non-scaling-stroke; stroke-width: 1px; stroke-dasharray: 6 6; }
+  .dr-others { opacity: 0.3; }
+  .dr-pivot { stroke: var(--mark); fill: none; vector-effect: non-scaling-stroke; stroke-width: 2px; }
+  .dr-pivot-dot { fill: var(--mark); opacity: 0.35; }
+  .dr-status { font-size: 12px; color: var(--ink-mid); min-height: 1.6em; }
+  .dr-status b { color: var(--mark); font-weight: 700; }
+
+  .dr-preview { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px; }
+  .dr-big { width: 220px; height: 220px; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; line-height: 0; }
+  .dr-preview-side { display: grid; gap: 8px; align-content: start; min-width: 0; }
+  .dr-io { height: 54px; }
+  @media (max-width: 460px) {
+    .dr-preview { grid-template-columns: minmax(0, 1fr); }
+    .dr-big { width: 100%; height: auto; aspect-ratio: 1; max-width: 240px; }
+  }
+
+  /* =====================================================================
+     マップ
+     ===================================================================== */
+
+  .mp-scroll { overflow-x: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--sky-2); }
+  .mp-grid {
+    display: grid;
+    grid-template-columns: repeat(64, minmax(0, 1fr));
+    aspect-ratio: 64 / 12;
+    min-width: 960px;
+    cursor: crosshair;
+    touch-action: pan-x;
+    user-select: none;
+    -webkit-user-select: none;
+    background: linear-gradient(var(--sky-1), var(--sky-2));
+  }
+  html:not(.fit) .mp-grid { min-width: 1536px; }
+  .mp-c { box-shadow: inset 0 0 0 0.5px rgba(23, 33, 42, 0.1); display: grid; place-items: center; font-size: 11px; font-weight: 700; line-height: 1; color: #17212A; overflow: hidden; }
+  .mp-c[data-k="#"] { background: var(--soil); }
+  .mp-c[data-k="B"] { background: var(--stone); box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, 0.2); }
+  .mp-c[data-k="o"]::after { content: ""; width: 62%; height: 62%; background: #F4C531; clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
+  .mp-c[data-k="^"]::after { content: ""; width: 100%; height: 50%; align-self: end; background: #5C6770; clip-path: polygon(0 100%, 16.6% 0, 33.3% 100%, 50% 0, 66.6% 100%, 83.3% 0, 100% 100%); }
+  .mp-c[data-k="D"] { background: #7B4F2E; box-shadow: inset 0 0 0 2px #4F3320; }
+  .mp-c[data-k="E"] { background: #F2C230; border-radius: 50%; }
+  .mp-c[data-k="N"] { background: #8A63C9; color: #fff; border-radius: 40% 40% 20% 20%; }
+  .mp-c[data-k="S"] { background: #3F7BD6; color: #fff; border-radius: 40% 40% 20% 20%; }
+  .mp-c[data-k="G"] { background: var(--mark); color: #fff; clip-path: polygon(15% 0, 100% 30%, 30% 60%, 30% 100%, 15% 100%); }
+
+  .mp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; }
+  .mp-palette { display: flex; flex-wrap: wrap; gap: 4px; }
+  .mp-palette .jb-btn { display: inline-flex; align-items: center; gap: 6px; }
+  .mp-palette i { width: 16px; height: 16px; display: grid; }
+  .mp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .mp-rules { display: grid; gap: 4px; }
+  .fit .mp-rules { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 28px; }
+
+  /* =====================================================================
+     おはなし
+     ===================================================================== */
+
+  .fit .tk-scene.on { grid-template-columns: minmax(0, 1fr) 430px; }
+  .tk-edit { display: grid; gap: 8px; align-content: start; min-width: 0; }
+  .tk-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+  .tk-tree { display: grid; gap: 6px; align-content: start; }
+  .fit .tk-tree { max-height: 690px; overflow-y: auto; padding-right: 4px; }
+  .tk-block { display: grid; gap: 5px; align-content: start; }
+  .tk-block .tk-block { margin-left: 16px; padding-left: 10px; border-left: 2px solid var(--rule); }
+  .tk-row { display: grid; gap: 5px; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 6px 8px; }
+  .tk-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .tk-kind { font-size: 11px; font-weight: 700; color: var(--ink-dim); min-width: 4.2em; }
+  .tk-row select, .tk-row input[type="text"] { font: inherit; font-size: 13.5px; color: var(--ink); background: var(--inset); border: 1px solid var(--rule); border-radius: 6px; padding: 3px 6px; min-width: 0; }
+  .tk-row input[type="text"] { flex: 1 1 180px; }
+  .tk-mini { font: inherit; font-size: 12px; line-height: 1; color: var(--ink-mid); background: none; border: 1px solid var(--rule); border-radius: 6px; padding: 5px 7px; cursor: pointer; }
+  .tk-mini:hover:not(:disabled) { border-color: var(--ink-dim); }
+  .tk-mini:disabled { opacity: 0.3; cursor: default; }
+  .tk-label { font-size: 11.5px; color: var(--ink-dim); }
+  .tk-add { display: flex; flex-wrap: wrap; gap: 4px; }
+  .tk-add .tk-mini { border-style: dashed; }
+
+  .tk-side { display: grid; gap: 10px; align-content: start; min-width: 0; }
+  .tk-try { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: start; }
+  .tk-face { width: 96px; height: 96px; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; line-height: 0; }
+  .tk-box { background: #fff; color: #17212A; border: 2px solid #17212A; border-radius: 10px; padding: 6px 10px 8px; display: grid; gap: 2px; min-height: 96px; align-content: start; }
+  .tk-box .pl-text { font-size: 15px; min-height: 3.1em; }
+  .tk-box .pl-choices button { font-size: 13.5px; }
+
+  /* =====================================================================
+     データ
+     ===================================================================== */
+
+  .fit .dt-scene.on { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dt-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+  .dt-list li { font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--ink-mid); overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<script>
+  /* 画面が十分に大きいときは 1 画面版にして、舞台を画面に合わせる。 */
+  (function () {
+    var root = document.documentElement;
+    var MIN_W = 1600, MAX_W = 1920, BASE_H = 860, MIN_S = 0.76;
+    var mq = window.matchMedia('(min-width: ' + Math.ceil(MIN_W * MIN_S) + 'px) and (min-height: ' + Math.ceil(BASE_H * MIN_S) + 'px)');
+    function fit() {
+      var on = mq.matches;
+      root.classList.toggle('fit', on);
+      if (!on) return false;
+      var b = document.body;
+      var vw = b.clientWidth, vh = b.clientHeight;
+      var s = Math.min(vh / BASE_H, vw / MIN_W);
+      var w = Math.min(MAX_W, vw / s);
+      root.style.setProperty('--s', s.toFixed(5));
+      root.style.setProperty('--W', w.toFixed(2) + 'px');
+      root.style.setProperty('--H', (vh / s).toFixed(2) + 'px');
+      root.style.setProperty('--ox', ((vw - w * s) / 2).toFixed(2) + 'px');
+      return true;
+    }
+    window.addEventListener('resize', fit);
+    fit();
+  })();
+</script>
+
+<div class="app" id="app">
+
+  <header class="jb-bar">
+    <h1>描いたキャラで遊ぶ</h1>
+    <nav class="jb-tabs" id="jb-tabs" aria-label="場面">
+      <button type="button" class="jb-tab" data-go="play">あそぶ</button>
+      <button type="button" class="jb-tab" data-go="draw">かく</button>
+      <button type="button" class="jb-tab" data-go="map">マップ</button>
+      <button type="button" class="jb-tab" data-go="talk">おはなし</button>
+      <button type="button" class="jb-tab" data-go="data">データ</button>
+    </nav>
+    <p class="jb-eyebrow">STEP 17・18 スパイク</p>
+  </header>
+
+  <!-- ================= あそぶ ================= -->
+  <section class="scene pl-scene" id="s-play" aria-label="あそぶ">
+    <div class="pl-main">
+      <div class="pl-view" id="pl-view" tabindex="-1">
+        <div class="pl-stage" id="pl-stage">
+          <div class="pl-sky pl-clouds" id="pl-clouds"></div>
+          <div class="pl-sky pl-far" id="pl-far"></div>
+          <div class="pl-sky pl-mid" id="pl-mid"></div>
+          <div class="pl-world" id="pl-world">
+            <div id="pl-tiles"></div>
+            <div id="pl-items"></div>
+            <div id="pl-actors"></div>
+            <button type="button" class="pl-prompt" id="pl-prompt" hidden>はなす</button>
+          </div>
+        </div>
+        <div class="pl-hud" aria-hidden="true">
+          <span class="pl-hearts" id="pl-hearts"></span>
+          <span id="pl-stars"></span>
+          <span id="pl-time"></span>
+        </div>
+        <div class="pl-dialog" id="pl-dialog" hidden>
+          <p class="pl-who" id="pl-who"></p>
+          <p class="pl-text" id="pl-text"></p>
+          <div class="pl-choices" id="pl-choices"></div>
+          <button type="button" class="pl-next" id="pl-next" aria-label="つぎへ">▼</button>
+        </div>
+        <div class="pl-banner" id="pl-banner" hidden>
+          <p class="pl-banner-title" id="pl-banner-title"></p>
+          <p class="pl-banner-sub" id="pl-banner-sub"></p>
+          <button type="button" class="jb-btn" id="pl-again">もういちど</button>
+        </div>
+      </div>
+      <div class="pl-pad" id="pl-pad">
+        <div>
+          <button type="button" data-pad="left" aria-label="ひだり">←</button>
+          <button type="button" data-pad="right" aria-label="みぎ">→</button>
+        </div>
+        <div>
+          <button type="button" data-pad="talk" id="pl-pad-talk" disabled>はなす</button>
+          <button type="button" data-pad="jump">ジャンプ</button>
+        </div>
+      </div>
+      <p class="pl-hint" id="pl-hint" role="status"></p>
+    </div>
+
+    <aside class="pl-side">
+      <div class="jb-panel">
+        <div class="jb-panel-head">
+          <h2>ようす</h2>
+          <button type="button" class="jb-btn" id="pl-restart" style="padding: 1px 10px; font-size: 12px">さいしょから</button>
+        </div>
+        <div class="pl-big">
+          <span><small>ほし</small><span id="pl-s-stars">0</span></span>
+          <span><small>のこり</small><span id="pl-s-hearts">3</span></span>
+          <span><small>じかん</small><span id="pl-s-time">0:00</span></span>
+        </div>
+      </div>
+      <div class="jb-panel">
+        <h2>そうさ</h2>
+        <table class="jb-table">
+          <tbody>
+            <tr><th>あるく</th><td><kbd>←</kbd> <kbd>→</kbd> ／ <kbd>A</kbd> <kbd>D</kbd></td></tr>
+            <tr><th>ジャンプ（長く押すと高い）</th><td><kbd>Space</kbd> ／ <kbd>↑</kbd> <kbd>W</kbd></td></tr>
+            <tr><th>はなす・つぎへ</th><td><kbd>E</kbd> ／ <kbd>Enter</kbd></td></tr>
+            <tr><th>さいしょから</th><td><kbd>R</kbd></td></tr>
+          </tbody>
+        </table>
+        <p class="jb-note">てき は、上から ふむ。よこ から さわると いたい。</p>
+      </div>
+      <div class="jb-panel">
+        <div class="jb-panel-head">
+          <h2>数値</h2>
+          <span class="jb-note">DOM で動かせる数を見る</span>
+        </div>
+        <p class="jb-readout" id="pl-meter" style="white-space: pre-line">–</p>
+        <div class="jb-panel-head">
+          <span class="jb-note">てき の 数</span>
+          <div class="jb-seg" id="pl-crowd" role="group" aria-label="てきの数"></div>
+        </div>
+        <div class="jb-checks">
+          <label><input type="checkbox" id="pl-cull">画面の外は動かさない</label>
+          <label><input type="checkbox" id="pl-flip">向きで絵を裏返す</label>
+        </div>
+        <p class="jb-note">数をふやしている間は、さわっても いたくない。</p>
+      </div>
+    </aside>
+  </section>
+
+  <!-- ================= かく ================= -->
+  <section class="scene dr-scene" id="s-draw" aria-label="かく">
+    <div class="dr-tools">
+      <div class="dr-group dr-wide">
+        <h2>だれを かく</h2>
+        <div class="jb-seg" id="dr-cast" role="group" aria-label="だれをかく"></div>
+      </div>
+      <div class="dr-group dr-wide">
+        <h2>ぶい</h2>
+        <div class="jb-two" id="dr-parts" role="group" aria-label="ぶい"></div>
+      </div>
+      <div class="dr-group">
+        <h2>どうぐ</h2>
+        <div class="jb-two" id="dr-toolset" role="group" aria-label="どうぐ">
+          <button type="button" class="jb-btn" data-tool="pen">ペン</button>
+          <button type="button" class="jb-btn" data-tool="fill" title="かこんだ中をぬる">ぬり</button>
+          <button type="button" class="jb-btn" data-tool="eraser" title="さわった線を消す">けしゴム</button>
+          <button type="button" class="jb-btn" data-tool="pivot" title="この部位が回る中心を動かす">じく</button>
+        </div>
+      </div>
+      <div class="dr-group">
+        <h2>ふとさ</h2>
+        <div class="dr-widths" id="dr-widths" role="group" aria-label="ふとさ"></div>
+      </div>
+      <div class="dr-group dr-wide">
+        <h2>いろ</h2>
+        <div class="dr-swatches" id="dr-swatches" role="group" aria-label="いろ"></div>
+        <label class="dr-recolour"><input type="color" id="dr-recolour" value="#000000"><span>えらんだ色を作り直す</span></label>
+      </div>
+      <div class="dr-group dr-wide">
+        <div class="jb-two">
+          <button type="button" class="jb-btn" id="dr-undo">もどす</button>
+          <button type="button" class="jb-btn" id="dr-redo">やりなおす</button>
+          <button type="button" class="jb-btn" id="dr-clear-part">この部位を消す</button>
+          <button type="button" class="jb-btn" id="dr-clear-all">ぜんぶ消す</button>
+        </div>
+        <button type="button" class="jb-btn" id="dr-sample">みほんにもどす</button>
+      </div>
+    </div>
+
+    <div class="dr-stage">
+      <svg class="dr-sheet" id="dr-sheet" role="img" aria-label="描く紙" xmlns="http://www.w3.org/2000/svg"></svg>
+      <p class="dr-status" id="dr-status" role="status"></p>
+    </div>
+
+    <aside class="dr-side">
+      <div class="jb-panel">
+        <div class="jb-panel-head">
+          <h2>うごき</h2>
+          <span class="jb-note">描くそばから、あそぶ場面にも出る</span>
+        </div>
+        <div class="dr-preview">
+          <div class="dr-big jb-figure" id="dr-big"></div>
+          <div class="dr-preview-side">
+            <div class="jb-seg" id="dr-clips" role="group" aria-label="うごきの種類"></div>
+            <button type="button" class="jb-btn go" id="dr-play">この絵で あそぶ</button>
+          </div>
+        </div>
+      </div>
+      <div class="jb-panel">
+        <div class="jb-panel-head">
+          <h2>ステップ 15 のページの絵を使う</h2>
+          <span class="jb-say" id="dr-say" role="status"></span>
+        </div>
+        <p class="jb-note">むこうのページの「絵をコピー」で出した中身を貼って、いま えらんでいる キャラに読みこむ。かた（ひとがた・いきもの）が同じ絵だけ。</p>
+        <textarea class="jb-io dr-io" id="dr-io" aria-label="ステップ 15 のページでコピーした絵を貼る" placeholder="ここに貼る" spellcheck="false"></textarea>
+        <button type="button" class="jb-btn" id="dr-load">貼った絵を読みこむ</button>
+      </div>
+    </aside>
+  </section>
+
+  <!-- ================= マップ ================= -->
+  <section class="scene mp-scene" id="s-map" aria-label="マップ">
+    <div class="jb-panel-head">
+      <h2>マップ（よこ 64 ます、たて 12 ます）</h2>
+      <span class="jb-say" id="mp-say" role="status"></span>
+    </div>
+    <div class="mp-scroll"><div class="mp-grid" id="mp-grid" role="img" aria-label="マップのます目"></div></div>
+    <div class="mp-tools">
+      <div class="mp-palette" id="mp-palette" role="group" aria-label="置くもの"></div>
+      <div class="mp-actions">
+        <button type="button" class="jb-btn go" id="mp-play">このマップで あそぶ</button>
+        <button type="button" class="jb-btn" id="mp-sample">みほんにもどす</button>
+        <span class="jb-readout" id="mp-count"></span>
+      </div>
+    </div>
+    <div class="jb-panel mp-rules">
+      <p class="jb-note">置くものを えらんで、ます を なぞる。指のときは、1 ますずつ おす。</p>
+      <p class="jb-note">スタート・ゴール・ともだち は、1 つずつ。新しく置くと、前のは消える。</p>
+      <p class="jb-note">ジャンプで とどくのは、高さ 3 ます、はば 5 ます くらいまで。</p>
+      <p class="jb-note">とびら は、「おはなし」で かぎ を もらうと あく。</p>
+    </div>
+  </section>
+
+  <!-- ================= おはなし ================= -->
+  <section class="scene tk-scene" id="s-talk" aria-label="おはなし">
+    <div class="tk-edit">
+      <div class="tk-head">
+        <h2>ともだち に はなしかけた とき の おはなし</h2>
+        <span class="jb-readout" id="tk-count"></span>
+      </div>
+      <div class="tk-tree" id="tk-tree"></div>
+    </div>
+    <aside class="tk-side">
+      <div class="jb-panel">
+        <div class="jb-panel-head">
+          <h2>ためす</h2>
+          <button type="button" class="jb-btn" id="tk-again" style="padding: 1px 10px; font-size: 12px">はじめから</button>
+        </div>
+        <div class="tk-try">
+          <div class="tk-face jb-figure" id="tk-face"></div>
+          <div class="tk-box" id="tk-box">
+            <p class="pl-who" id="tk-who"></p>
+            <p class="pl-text" id="tk-text"></p>
+            <div class="pl-choices" id="tk-choices"></div>
+          </div>
+        </div>
+        <button type="button" class="jb-btn" id="tk-next">つぎへ</button>
+        <div class="jb-checks" id="tk-flags"></div>
+        <p class="jb-note">しるし は、「もっていたら」の わかれ道 に使う。ここで つけたり はずしたり して、ためせる。</p>
+      </div>
+      <div class="jb-panel">
+        <h2>行の種類</h2>
+        <table class="jb-table">
+          <tbody>
+            <tr><th>せりふ</th><td style="font-family: var(--sans); text-align: left">だれかが 1 つ 話す</td></tr>
+            <tr><th>しつもん</th><td style="font-family: var(--sans); text-align: left">こたえ を えらぶと、その下の行に進む</td></tr>
+            <tr><th>わたす</th><td style="font-family: var(--sans); text-align: left">かぎ や しるし を もたせる</td></tr>
+            <tr><th>もし</th><td style="font-family: var(--sans); text-align: left">もっているか どうかで、行が わかれる</td></tr>
+          </tbody>
+        </table>
+        <button type="button" class="jb-btn" id="tk-sample">みほんにもどす</button>
+      </div>
+    </aside>
+  </section>
+
+  <!-- ================= データ ================= -->
+  <section class="scene dt-scene" id="s-data" aria-label="データ">
+    <div class="jb-panel">
+      <div class="jb-panel-head">
+        <h2>作品（絵・マップ・おはなし）</h2>
+        <span class="jb-say" id="dt-say" role="status"></span>
+      </div>
+      <div class="jb-seg">
+        <button type="button" class="jb-btn" id="dt-copy">作品をコピー</button>
+        <button type="button" class="jb-btn" id="dt-load">貼った作品を読みこむ</button>
+        <button type="button" class="jb-btn" id="dt-reset">ぜんぶ みほんにもどす</button>
+      </div>
+      <textarea class="jb-io" id="dt-io" aria-label="コピーした中身。読みこむときは、ここに貼る" placeholder="コピーした中身がここに出る。読みこむときは、ここに貼る" spellcheck="false"></textarea>
+      <p class="jb-note">入っているのは、数と、決まった形の文字と、せりふの文だけ。絵は線の座標で、画像でも SVG でもない。</p>
+    </div>
+    <div class="jb-panel">
+      <h2>大きさ</h2>
+      <table class="jb-table">
+        <tbody id="dt-sizes"></tbody>
+      </table>
+    </div>
+    <div class="jb-panel">
+      <div class="jb-panel-head">
+        <h2>測ったこと</h2>
+        <button type="button" class="jb-btn" id="dt-report" style="padding: 1px 10px; font-size: 12px">結果をコピー</button>
+      </div>
+      <p class="jb-note">「あそぶ」で てき の数を切り替えると、そのときのフレームの間隔が、ここに残る。</p>
+      <ul class="dt-list" id="dt-measures"></ul>
+    </div>
+  </section>
+</div>
+
+<script>
+/* =====================================================================
+   1. 決まりと、純粋な関数。DOM に触らない。
+      アプリに持っていくときは、絵と姿勢は @mba/sprite、物理と会話は @mba/core に入る形
+   ===================================================================== */
+(() => {
+  'use strict';
+  const JB = (window.JB = {});
+
+  /** 描いた点を覚えておく細かさ。 */
+  const RAW = 4096;
+  /** キャンバスの細かさと、点の間引き。Step 15 の表が埋まるまでの仮の値。 */
+  const R = 1024;
+  const RDP_EPS = 1;
+  const WIDTHS = [8, 16, 32, 64];
+  const ID_PATTERN = /^[a-z0-9-]{1,32}$/;
+  const HEX_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+  const PALETTE = [
+    { id: 'line', label: 'せん', hex: '#26323b' },
+    { id: 'skin', label: 'はだ', hex: '#f2c9a5' },
+    { id: 'hair', label: 'かみ', hex: '#7a4b2a' },
+    { id: 'shirt', label: 'ふく', hex: '#3f7bd6' },
+    { id: 'pants', label: 'ズボン', hex: '#36425e' },
+    { id: 'shoes', label: 'くつ', hex: '#8a5a3c' },
+    { id: 'white', label: 'しろ', hex: '#ffffff' },
+    { id: 'color-1', label: 'あか', hex: '#e2553f' },
+    { id: 'color-2', label: 'きいろ', hex: '#f2c230' },
+    { id: 'color-3', label: 'みどり', hex: '#4caf6a' },
+    { id: 'color-4', label: 'むらさき', hex: '#8a63c9' },
+    { id: 'color-5', label: 'ももいろ', hex: '#f08fb0' },
+  ];
+  const COLOUR_LABEL = Object.fromEntries(PALETTE.map((e) => [e.id, e.label]));
+
+  /*
+   * リグのテンプレート。step15-pen-rig.html と同じもの（そちらに説明がある）。足したのは 3 つ。
+   *
+   *   ground  足の裏の高さ。キャンバスに対する割合。ここを地面に合わせて置く
+   *   tiles   面に出すときの 1 辺。タイルの数
+   *   box     当たりの箱。半分の幅と高さ。タイルの数
+   *
+   * 動きの air は、時刻ではなく速さで引く（0 は上がりはじめ、0.5 は頂点、1 は落ちている）。
+   * jump は体ごと跳ぶので、見せるだけの場面で使う。物理が体を動かすときは air を使う。
+   */
+  const RIGS = {
+    humanoid: {
+      label: 'ひとがた',
+      ground: 0.93,
+      tiles: 2,
+      box: { hw: 0.3, h: 1.6 },
+      list: ['head', 'body', 'arm-l', 'arm-r', 'leg-l', 'leg-r'],
+      slots: [
+        { id: 'leg-l', label: 'あし（左）', parent: 'body', pivot: [0.445, 0.665], guide: ['capsule', 0.445, 0.69, 0.435, 0.9, 0.046] },
+        { id: 'leg-r', label: 'あし（右）', parent: 'body', pivot: [0.555, 0.665], guide: ['capsule', 0.555, 0.69, 0.565, 0.9, 0.046] },
+        { id: 'body', label: 'からだ', parent: null, pivot: [0.5, 0.66], guide: ['rect', 0.38, 0.405, 0.24, 0.275, 0.05] },
+        { id: 'arm-l', label: 'うで（左）', parent: 'body', pivot: [0.385, 0.445], guide: ['capsule', 0.375, 0.455, 0.295, 0.63, 0.036] },
+        { id: 'arm-r', label: 'うで（右）', parent: 'body', pivot: [0.615, 0.445], guide: ['capsule', 0.625, 0.455, 0.705, 0.63, 0.036] },
+        { id: 'head', label: 'あたま', parent: 'body', pivot: [0.5, 0.4], guide: ['ellipse', 0.5, 0.245, 0.16, 0.155] },
+      ],
+      clips: {
+        idle: {
+          label: 'とまる', ms: 1800,
+          tracks: {
+            body: { dy: [[0, 0], [0.5, 0.006], [1, 0]] },
+            head: { rot: [[0, -1.2], [0.5, 1.2], [1, -1.2]] },
+            'arm-l': { rot: [[0, 1.5], [0.5, -1.5], [1, 1.5]] },
+            'arm-r': { rot: [[0, -1.5], [0.5, 1.5], [1, -1.5]] },
+          },
+        },
+        walk: {
+          label: 'あるく', ms: 640,
+          tracks: {
+            body: { dy: [[0, 0], [0.25, -0.012], [0.5, 0], [0.75, -0.012], [1, 0]], rot: [[0, -1.5], [0.5, 1.5], [1, -1.5]] },
+            head: { rot: [[0, 2], [0.5, -2], [1, 2]] },
+            'leg-l': { rot: [[0, 22], [0.5, -22], [1, 22]] },
+            'leg-r': { rot: [[0, -22], [0.5, 22], [1, -22]] },
+            'arm-l': { rot: [[0, -18], [0.5, 18], [1, -18]] },
+            'arm-r': { rot: [[0, 18], [0.5, -18], [1, 18]] },
+          },
+        },
+        jump: {
+          label: 'ジャンプ', ms: 900,
+          tracks: {
+            body: {
+              dy: [[0, 0], [0.15, 0.03], [0.45, -0.15], [0.8, 0.02], [1, 0]],
+              sy: [[0, 1], [0.15, 0.92], [0.3, 1.06], [0.8, 0.94], [1, 1]],
+            },
+            'arm-l': { rot: [[0, 0], [0.15, -15], [0.45, 130], [0.8, 20], [1, 0]] },
+            'arm-r': { rot: [[0, 0], [0.15, 15], [0.45, -130], [0.8, -20], [1, 0]] },
+            'leg-l': { rot: [[0, 0], [0.45, 14], [0.8, 0], [1, 0]] },
+            'leg-r': { rot: [[0, 0], [0.45, -14], [0.8, 0], [1, 0]] },
+          },
+        },
+        attack: {
+          label: 'こうげき', ms: 560,
+          tracks: {
+            body: { dx: [[0, 0], [0.2, -0.02], [0.45, 0.06], [0.7, 0.02], [1, 0]], rot: [[0, 0], [0.2, -6], [0.45, 10], [1, 0]] },
+            head: { rot: [[0, 0], [0.2, -5], [0.45, 6], [1, 0]] },
+            'arm-r': { rot: [[0, 0], [0.2, -150], [0.45, -40], [0.7, -20], [1, 0]] },
+            'arm-l': { rot: [[0, 0], [0.45, 25], [1, 0]] },
+          },
+        },
+        hurt: {
+          label: 'やられ', ms: 520,
+          tracks: {
+            body: { dx: [[0, 0], [0.15, -0.035], [0.35, 0.02], [0.55, -0.012], [1, 0]], rot: [[0, 0], [0.15, -9], [0.5, 3], [1, 0]] },
+            head: { rot: [[0, 0], [0.15, 12], [0.5, -4], [1, 0]] },
+            'arm-l': { rot: [[0, 0], [0.15, 35], [1, 0]] },
+            'arm-r': { rot: [[0, 0], [0.15, -35], [1, 0]] },
+          },
+        },
+        air: {
+          label: 'くうちゅう', ms: 0,
+          tracks: {
+            body: { sy: [[0, 1.06], [0.5, 1], [1, 0.97]] },
+            head: { rot: [[0, -3], [0.5, 0], [1, 4]] },
+            'arm-l': { rot: [[0, 150], [0.5, 115], [1, 62]] },
+            'arm-r': { rot: [[0, -150], [0.5, -115], [1, -62]] },
+            'leg-l': { rot: [[0, 6], [0.5, 12], [1, 24]] },
+            'leg-r': { rot: [[0, -6], [0.5, -12], [1, -24]] },
+          },
+        },
+        talk: {
+          label: 'はなす', ms: 700,
+          tracks: {
+            head: { rot: [[0, -3], [0.5, 4], [1, -3]] },
+            'arm-r': { rot: [[0, 0], [0.5, -34], [1, 0]] },
+          },
+        },
+      },
+    },
+    creature: {
+      label: 'いきもの',
+      ground: 0.9,
+      tiles: 1.5,
+      box: { hw: 0.4, h: 0.8 },
+      list: ['body', 'face', 'top'],
+      slots: [
+        { id: 'body', label: 'からだ', parent: null, pivot: [0.5, 0.9], guide: ['ellipse', 0.5, 0.63, 0.3, 0.27] },
+        { id: 'face', label: 'かお', parent: 'body', pivot: [0.5, 0.62], guide: ['ellipse', 0.5, 0.62, 0.17, 0.11] },
+        { id: 'top', label: 'つの・みみ', parent: 'body', pivot: [0.5, 0.38], guide: ['capsule', 0.5, 0.34, 0.5, 0.22, 0.075] },
+      ],
+      clips: {
+        idle: {
+          label: 'とまる', ms: 1600,
+          tracks: {
+            body: { sy: [[0, 1], [0.5, 0.955], [1, 1]], sx: [[0, 1], [0.5, 1.03], [1, 1]] },
+            face: { dy: [[0, 0], [0.5, 0.006], [1, 0]] },
+            top: { rot: [[0, -4], [0.5, 4], [1, -4]] },
+          },
+        },
+        walk: {
+          label: 'あるく', ms: 560,
+          tracks: {
+            body: {
+              dy: [[0, 0], [0.35, -0.07], [0.7, 0], [1, 0]],
+              sy: [[0, 0.92], [0.2, 1.08], [0.35, 1.04], [0.7, 0.9], [1, 0.92]],
+              sx: [[0, 1.06], [0.2, 0.95], [0.7, 1.08], [1, 1.06]],
+              rot: [[0, 0], [0.35, 5], [0.7, 0], [1, 0]],
+            },
+            top: { rot: [[0, 6], [0.35, -10], [0.7, 8], [1, 6]] },
+          },
+        },
+        jump: {
+          label: 'ジャンプ', ms: 900,
+          tracks: {
+            body: {
+              dy: [[0, 0], [0.15, 0.02], [0.45, -0.2], [0.8, 0], [1, 0]],
+              sy: [[0, 1], [0.15, 0.82], [0.3, 1.15], [0.45, 1.05], [0.8, 0.85], [1, 1]],
+              sx: [[0, 1], [0.15, 1.12], [0.3, 0.9], [0.45, 0.97], [0.8, 1.1], [1, 1]],
+            },
+            top: { rot: [[0, 0], [0.3, -12], [0.6, 12], [1, 0]] },
+          },
+        },
+        attack: {
+          label: 'こうげき', ms: 520,
+          tracks: {
+            body: {
+              dx: [[0, 0], [0.2, -0.03], [0.45, 0.09], [1, 0]],
+              sx: [[0, 1], [0.2, 0.92], [0.45, 1.15], [1, 1]],
+              sy: [[0, 1], [0.2, 1.06], [0.45, 0.9], [1, 1]],
+            },
+            face: { dx: [[0, 0], [0.45, 0.02], [1, 0]] },
+            top: { rot: [[0, 0], [0.2, -14], [0.45, 16], [1, 0]] },
+          },
+        },
+        hurt: {
+          label: 'やられ', ms: 520,
+          tracks: {
+            body: { dx: [[0, 0], [0.15, -0.04], [0.35, 0.025], [0.55, -0.012], [1, 0]], rot: [[0, 0], [0.15, -10], [0.5, 4], [1, 0]], sy: [[0, 1], [0.15, 0.93], [1, 1]] },
+            top: { rot: [[0, 0], [0.15, 18], [0.5, -8], [1, 0]] },
+          },
+        },
+        air: {
+          label: 'くうちゅう', ms: 0,
+          tracks: {
+            body: { sy: [[0, 1.15], [0.5, 1.02], [1, 0.94]], sx: [[0, 0.9], [0.5, 0.99], [1, 1.05]] },
+            top: { rot: [[0, -10], [0.5, 0], [1, 12]] },
+          },
+        },
+      },
+    },
+  };
+  for (const rig of Object.values(RIGS)) rig.byId = Object.fromEntries(rig.slots.map((slot) => [slot.id, slot]));
+  /** 「かく」で見せる動き。 */
+  const CLIPS = ['idle', 'walk', 'jump', 'attack', 'hurt'];
+
+  /** 出てくるキャラクター。絵は 1 人に 1 つ。 */
+  const CAST = {
+    me: { label: 'じぶん', rig: 'humanoid' },
+    npc: { label: 'ともだち', rig: 'humanoid' },
+    enemy: { label: 'てき', rig: 'creature' },
+  };
+
+  /* ---------- 絵と姿勢 ---------- */
+
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const r2 = (v) => Math.round(v * 100) / 100;
+
+  function quantize(raw, res) {
+    const k = res / RAW;
+    const out = [];
+    const P = raw.pts;
+    for (let i = 0; i + 2 < P.length; i += 3) {
+      const x = Math.round(P[i] * k);
+      const y = Math.round(P[i + 1] * k);
+      const last = out[out.length - 1];
+      if (last && last[0] === x && last[1] === y) continue;
+      out.push([x, y]);
+    }
+    return out;
+  }
+
+  /** 点の間引き（Ramer–Douglas–Peucker）。 */
+  function rdp(points, eps) {
+    const n = points.length;
+    if (n <= 2 || !(eps > 0)) return points.slice();
+    const keep = new Uint8Array(n);
+    keep[0] = keep[n - 1] = 1;
+    const stack = [[0, n - 1]];
+    while (stack.length) {
+      const [a, b] = stack.pop();
+      const [ax, ay] = points[a];
+      const [bx, by] = points[b];
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len = Math.hypot(dx, dy);
+      let far = -1;
+      let most = eps;
+      for (let i = a + 1; i < b; i++) {
+        const [px, py] = points[i];
+        const d = len === 0 ? Math.hypot(px - ax, py - ay) : Math.abs(dy * (px - ax) - dx * (py - ay)) / len;
+        if (d > most) {
+          most = d;
+          far = i;
+        }
+      }
+      if (far !== -1) {
+        keep[far] = 1;
+        stack.push([a, far], [far, b]);
+      }
+    }
+    return points.filter((_, i) => keep[i] === 1);
+  }
+
+  /** 保存する形の候補の、線 1 本。 */
+  function candidateStroke(raw) {
+    const stroke = { colour: raw.c, width: Math.max(1, Math.round((WIDTHS[raw.w] * R) / 1024)), fill: raw.fill, points: [] };
+    for (const [x, y] of rdp(quantize(raw, R), RDP_EPS)) stroke.points.push(x, y);
+    return stroke;
+  }
+
+  /** 点の並びを path の d にする。入るのは数だけ。点を通る曲線でつなぐ。 */
+  function pathD(P, closed) {
+    const n = P.length >> 1;
+    if (n === 0) return '';
+    if (n === 1) return `M${Number(P[0])} ${Number(P[1])}l0.01 0`;
+    let d = `M${Number(P[0])} ${Number(P[1])}`;
+    if (n === 2) return `${d}L${Number(P[2])} ${Number(P[3])}`;
+    const at = (i) => {
+      const j = closed ? ((i % n) + n) % n : clamp(i, 0, n - 1);
+      return [P[2 * j], P[2 * j + 1]];
+    };
+    const segments = closed ? n : n - 1;
+    for (let i = 0; i < segments; i++) {
+      const [x0, y0] = at(i - 1);
+      const [x1, y1] = at(i);
+      const [x2, y2] = at(i + 1);
+      const [x3, y3] = at(i + 2);
+      d += `C${r2(x1 + (x2 - x0) / 6)} ${r2(y1 + (y2 - y0) / 6)} ${r2(x2 - (x3 - x1) / 6)} ${r2(y2 - (y3 - y1) / 6)} ${Number(x2)} ${Number(y2)}`;
+    }
+    return closed ? d + 'Z' : d;
+  }
+
+  /** 2 次元のアフィン変換。[a, b, c, d, e, f] は SVG の matrix() と同じ並び。 */
+  function mul(m, n) {
+    return [
+      m[0] * n[0] + m[2] * n[1],
+      m[1] * n[0] + m[3] * n[1],
+      m[0] * n[2] + m[2] * n[3],
+      m[1] * n[2] + m[3] * n[3],
+      m[0] * n[4] + m[2] * n[5] + m[4],
+      m[1] * n[4] + m[3] * n[5] + m[5],
+    ];
+  }
+
+  /** (px, py) を中心に、拡大して、回して、(dx, dy) だけ動かす変換。 */
+  function about(px, py, dx, dy, rotDeg, sx, sy) {
+    const t = (rotDeg * Math.PI) / 180;
+    const cos = Math.cos(t);
+    const sin = Math.sin(t);
+    const a = cos * sx;
+    const b = sin * sx;
+    const c = -sin * sy;
+    const d = cos * sy;
+    return [a, b, c, d, px + dx - (a * px + c * py), py + dy - (b * px + d * py)];
+  }
+
+  function sample(keys, u) {
+    if (u <= keys[0][0]) return keys[0][1];
+    for (let i = 1; i < keys.length; i++) {
+      const [t1, v1] = keys[i];
+      if (u <= t1) {
+        const [t0, v0] = keys[i - 1];
+        const f = t1 === t0 ? 1 : (u - t0) / (t1 - t0);
+        return v0 + (v1 - v0) * ((1 - Math.cos(Math.PI * f)) / 2);
+      }
+    }
+    return keys[keys.length - 1][1];
+  }
+
+  /** 時刻を、動きの 1 周の中の位置（0〜1）にする。 */
+  const phaseOf = (clip, ms) => (clip.ms > 0 && Number.isFinite(ms) ? (((ms % clip.ms) + clip.ms) % clip.ms) / clip.ms : 0);
+
+  /**
+   * 姿勢。部位ごとの変換を返す。引くのは時刻ではなく、1 周の中の位置 u（0〜1）。
+   * u を時刻から作るか、進んだ距離から作るか、速さから作るかは、呼ぶ側が決める。
+   *
+   * whole は、体ぜんたいに掛ける変形（かたむき・つぶれ）。足の裏を中心にする。
+   */
+  function poseAt(rig, clipId, u, pivots, whole) {
+    const clip = rig.clips[clipId];
+    const pre = whole ? about(0.5 * R, rig.ground * R, 0, 0, whole.lean || 0, whole.sx || 1, whole.sy || 1) : null;
+    const world = {};
+    const solve = (slot) => {
+      if (world[slot.id]) return world[slot.id];
+      const track = clip.tracks[slot.id] || {};
+      const v = (key, rest) => (track[key] ? sample(track[key], u) : rest);
+      const [px, py] = (pivots && pivots[slot.id]) || slot.pivot;
+      const local = about(px * R, py * R, v('dx', 0) * R, v('dy', 0) * R, v('rot', 0), v('sx', 1), v('sy', 1));
+      const parent = slot.parent ? rig.byId[slot.parent] : null;
+      const base = parent ? solve(parent) : pre;
+      return (world[slot.id] = base ? mul(base, local) : local);
+    };
+    for (const slot of rig.slots) solve(slot);
+    return world;
+  }
+
+  const matrixAttr = (m) => `matrix(${m.map((v) => Math.round(v * 1e4) / 1e4).join(' ')})`;
+
+  /* ---------- 面と物理 ---------- */
+
+  const COLS = 64;
+  const ROWS = 12;
+  /** 1 タイルの画面上の大きさ。CSS の --tile と同じ値。 */
+  const TILE = 56;
+  /** 物理の 1 歩。画面のコマとは別に、いつもこの刻みで進める。 */
+  const DT = 1 / 120;
+  const SKIN = 1e-4;
+
+  const TILES = [
+    { k: '.', label: 'けす' },
+    { k: '#', label: 'じめん' },
+    { k: 'B', label: 'ブロック' },
+    { k: 'o', label: 'ほし' },
+    { k: '^', label: 'とげ' },
+    { k: 'E', label: 'てき' },
+    { k: 'D', label: 'とびら' },
+    { k: 'N', label: 'ともだち', one: true },
+    { k: 'S', label: 'スタート', one: true },
+    { k: 'G', label: 'ゴール', one: true },
+  ];
+  const TILE_SET = new Set(TILES.map((t) => t.k));
+
+  /** 速さはタイル毎秒、加速はタイル毎秒毎秒。跳べる高さは jump² / (2 × gravity) で 3.3 タイル。 */
+  const PHYS = {
+    run: 7.5, accel: 55, airAccel: 34, friction: 60,
+    gravity: 56, jump: 19.2, cut: 7, maxFall: 24, coyote: 0.1, buffer: 0.12,
+    enemy: 1.7, bounce: 14.4, hurtVx: 6.5, hurtVy: 11, hurtLock: 0.3, invincible: 1.3,
+    stride: 3.2,
+  };
+
+  function readLevel(rows) {
+    const found = { start: null, goal: null, npc: null, enemies: [], stars: 0 };
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const k = rows[r][c];
+        if (k === 'S' && !found.start) found.start = { c, r };
+        else if (k === 'G' && !found.goal) found.goal = { c, r };
+        else if (k === 'N' && !found.npc) found.npc = { c, r };
+        else if (k === 'E') found.enemies.push({ c, r });
+        else if (k === 'o') found.stars += 1;
+      }
+    }
+    // スタートの無いマップでも、落ちるところから始まる
+    if (!found.start) found.start = { c: 1, r: 0 };
+    return found;
+  }
+
+  /** 通れないますか。左右の外は壁、上と下の外は空。とびらは、かぎがあれば通れる。 */
+  function solidAt(rows, flags, c, r) {
+    if (c < 0 || c >= COLS) return true;
+    if (r < 0 || r >= ROWS) return false;
+    const k = rows[r][c];
+    return k === '#' || k === 'B' || (k === 'D' && !flags.key);
+  }
+
+  /** そのますに置いたものが、立つ高さ。下へたどって、最初の地面の上。 */
+  function restY(rows, c, r) {
+    for (let rr = r + 1; rr < ROWS; rr++) if (solidAt(rows, {}, c, rr)) return rr;
+    return r + 1;
+  }
+
+  /** 体を 1 歩ぶん動かして、地面と壁で止める。横の壁に当たったら true。 */
+  function moveBody(b, dt, rows, flags) {
+    let hit = false;
+    if (b.vx !== 0) {
+      b.x += b.vx * dt;
+      const r0 = Math.floor(b.y - b.h + SKIN);
+      const r1 = Math.floor(b.y - SKIN);
+      const c = b.vx > 0 ? Math.floor(b.x + b.hw) : Math.floor(b.x - b.hw);
+      for (let r = r0; r <= r1; r++) {
+        if (!solidAt(rows, flags, c, r)) continue;
+        b.x = b.vx > 0 ? c - b.hw - SKIN : c + 1 + b.hw + SKIN;
+        b.vx = 0;
+        hit = true;
+        break;
+      }
+    }
+    b.y += b.vy * dt;
+    b.ground = false;
+    const c0 = Math.floor(b.x - b.hw + SKIN);
+    const c1 = Math.floor(b.x + b.hw - SKIN);
+    const r = b.vy >= 0 ? Math.floor(b.y) : Math.floor(b.y - b.h);
+    for (let c = c0; c <= c1; c++) {
+      if (!solidAt(rows, flags, c, r)) continue;
+      if (b.vy >= 0) {
+        b.y = r;
+        b.ground = true;
+      } else {
+        b.y = r + 1 + b.h + SKIN;
+      }
+      b.vy = 0;
+      break;
+    }
+    return hit;
+  }
+
+  const newBody = (x, y, box) => ({ x, y, vx: 0, vy: 0, hw: box.hw, h: box.h, ground: false });
+
+  /** 面のはじまりの状態。enemies は、てきを置くます。ghost は、さわっても痛くない。 */
+  function newWorld(rows, enemies, ghost) {
+    const level = readLevel(rows);
+    const player = Object.assign(newBody(level.start.c + 0.5, level.start.r + 1, RIGS.humanoid.box), {
+      facing: 1, coyote: 0, buffer: 0, held: false, inv: 0, hurt: 0, land: 0, walk: 0,
+    });
+    return {
+      t: 0,
+      state: 'play',
+      hearts: 3,
+      stars: 0,
+      got: {},
+      flags: {},
+      ghost: Boolean(ghost),
+      player,
+      safe: { x: player.x, y: player.y },
+      enemies: enemies.map((e, i) =>
+        Object.assign(newBody(e.c + 0.5, e.r + 1, RIGS.creature.box), { dir: i % 2 ? 1 : -1, dead: -1, phase: (i * 0.37) % 1 }),
+      ),
+    };
+  }
+
+  function hurtPlayer(w, P, dir, events) {
+    const p = w.player;
+    if (p.inv > 0 || w.ghost || w.state !== 'play') return;
+    w.hearts -= 1;
+    p.inv = P.invincible;
+    p.hurt = P.hurtLock + 0.15;
+    p.vx = dir * P.hurtVx;
+    p.vy = -P.hurtVy;
+    p.ground = false;
+    events.push(['hurt']);
+    if (w.hearts <= 0) {
+      w.state = 'over';
+      events.push(['over']);
+    }
+  }
+
+  /**
+   * 面を 1 歩（DT 秒）進める。w を書き換えて、起きたことの一覧を返す。
+   * 入力と前の状態だけで決まる。時計も乱数も見ない。同じ入力を同じ順に渡せば、同じ結果になる。
+   */
+  function stepWorld(w, input, rows, P) {
+    const events = [];
+    if (w.state !== 'play') return events;
+    const dt = DT;
+    const p = w.player;
+    // やられた直後は、少しの間、操作がきかない
+    const locked = p.hurt > 0.15;
+    const want = locked ? 0 : (input.right ? 1 : 0) - (input.left ? 1 : 0);
+
+    if (want !== 0) {
+      const turning = p.ground && p.vx * want < 0;
+      const a = (p.ground ? P.accel : P.airAccel) + (turning ? P.friction : 0);
+      p.vx = clamp(p.vx + want * a * dt, -P.run, P.run);
+      p.facing = want;
+    } else if (p.ground) {
+      const f = P.friction * dt;
+      p.vx = Math.abs(p.vx) <= f ? 0 : p.vx - Math.sign(p.vx) * f;
+    }
+
+    // 足場を離れた直後と、着地の少し前に押したジャンプも、受け付ける
+    p.coyote = p.ground ? P.coyote : Math.max(0, p.coyote - dt);
+    p.buffer = input.jump && !p.held ? P.buffer : Math.max(0, p.buffer - dt);
+    p.held = Boolean(input.jump);
+    if (p.buffer > 0 && p.coyote > 0 && !locked) {
+      p.vy = -P.jump;
+      p.buffer = 0;
+      p.coyote = 0;
+      p.ground = false;
+      events.push(['jump']);
+    }
+    // 上がっている途中でボタンを離すと、そこで勢いを切る
+    if (!input.jump && !locked && p.vy < -P.cut) p.vy = -P.cut;
+    p.vy = Math.min(P.maxFall, p.vy + P.gravity * dt);
+
+    const wasGround = p.ground;
+    const fall = p.vy;
+    const feet = p.y;
+    moveBody(p, dt, rows, w.flags);
+    if (p.ground && !wasGround && fall > 9) {
+      p.land = 0.14;
+      events.push(['land']);
+    }
+    p.land = Math.max(0, p.land - dt);
+    p.inv = Math.max(0, p.inv - dt);
+    p.hurt = Math.max(0, p.hurt - dt);
+    if (p.ground) {
+      p.walk = (p.walk + (Math.abs(p.vx) * dt) / P.stride) % 1;
+      // 落ちたときに戻る場所。足の真下が地面で、とげの上でないところだけ
+      const c = Math.floor(p.x);
+      const r = Math.floor(p.y + SKIN);
+      if (p.inv <= 0 && solidAt(rows, w.flags, c, r) && c >= 0 && c < COLS && r >= 1 && rows[r - 1][c] !== '^') {
+        w.safe = { x: c + 0.5, y: p.y };
+      }
+    }
+
+    // 体が重なっているます
+    const c0 = Math.max(0, Math.floor(p.x - p.hw));
+    const c1 = Math.min(COLS - 1, Math.floor(p.x + p.hw));
+    const r0 = Math.max(0, Math.floor(p.y - p.h));
+    const r1 = Math.min(ROWS - 1, Math.floor(p.y - SKIN));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const k = rows[r][c];
+        if (k === 'o') {
+          const i = r * COLS + c;
+          if (!w.got[i]) {
+            w.got[i] = true;
+            w.stars += 1;
+            events.push(['star', i]);
+          }
+        } else if (k === 'G') {
+          if (w.state === 'play') {
+            w.state = 'clear';
+            events.push(['clear']);
+          }
+        } else if (k === '^') {
+          // とげが痛いのは、ますの下半分
+          if (p.x + p.hw > c + 0.12 && p.x - p.hw < c + 0.88 && p.y > r + 0.5) {
+            hurtPlayer(w, P, p.vx > 0 ? -1 : p.vx < 0 ? 1 : -p.facing, events);
+          }
+        }
+      }
+    }
+
+    for (const e of w.enemies) {
+      if (e.dead >= 0) {
+        e.dead += dt;
+        continue;
+      }
+      e.vx = e.dir * P.enemy;
+      e.vy = Math.min(P.maxFall, e.vy + P.gravity * dt);
+      if (moveBody(e, dt, rows, w.flags)) {
+        e.dir = -e.dir;
+      } else if (e.ground) {
+        // 足場の端と、とげの手前で引き返す
+        const ahead = Math.floor(e.x + e.dir * (e.hw + 0.05));
+        const under = Math.floor(e.y + SKIN);
+        const spike = under >= 1 && under <= ROWS && ahead >= 0 && ahead < COLS && rows[under - 1][ahead] === '^';
+        if (spike || !solidAt(rows, w.flags, ahead, under)) e.dir = -e.dir;
+      }
+      e.phase = (e.phase + dt / 0.56) % 1;
+      if (e.y - e.h > ROWS + 2) {
+        e.dead = 9;
+        continue;
+      }
+      if (Math.abs(p.x - e.x) < p.hw + e.hw && p.y > e.y - e.h && p.y - p.h < e.y) {
+        // 落ちてきて、足が てき の真ん中より上にあったなら、ふんだ
+        if (fall > 0 && feet <= e.y - e.h * 0.5) {
+          e.dead = 0;
+          p.vy = -P.bounce;
+          p.ground = false;
+          p.coyote = 0;
+          events.push(['stomp']);
+        } else {
+          hurtPlayer(w, P, p.x < e.x ? -1 : 1, events);
+        }
+      }
+    }
+
+    if (w.state === 'play' && p.y - p.h > ROWS + 1) {
+      events.push(['fall']);
+      if (!w.ghost) w.hearts -= 1;
+      if (w.hearts <= 0) {
+        w.state = 'over';
+        events.push(['over']);
+      } else {
+        p.x = w.safe.x;
+        p.y = w.safe.y;
+        p.vx = 0;
+        p.vy = 0;
+        p.hurt = 0;
+        p.inv = P.invincible;
+      }
+    }
+
+    w.t += dt;
+    return events;
+  }
+
+  /** 何かが立てるます。空いていて、下が地面。スタートの近くは外す。 */
+  function standable(rows) {
+    const start = readLevel(rows).start;
+    const cells = [];
+    for (let c = 0; c < COLS; c++) {
+      if (Math.abs(c - start.c) < 5) continue;
+      for (let r = 0; r < ROWS - 1; r++) {
+        const below = rows[r + 1][c];
+        if (rows[r][c] === '.' && (below === '#' || below === 'B')) cells.push({ c, r });
+      }
+    }
+    return cells;
+  }
+
+  /** てきを n 体、面ぜんたいに散らして置く。数を見るためのもの。 */
+  function crowdOf(rows, n) {
+    const cells = standable(rows);
+    if (cells.length === 0) return [];
+    return Array.from({ length: n }, (_, i) => cells[Math.floor((i * cells.length) / n)]);
+  }
+
+  /* ---------- 会話 ---------- */
+
+  const FLAGS = [
+    { id: 'key', label: 'かぎ' },
+    { id: 'flag-1', label: 'しるし 1' },
+    { id: 'flag-2', label: 'しるし 2' },
+  ];
+  const FLAG_LABEL = Object.fromEntries(FLAGS.map((f) => [f.id, f.label]));
+  const SPEAKERS = ['npc', 'me'];
+  const TALK = { text: 60, lines: 60, depth: 3, minOptions: 2, maxOptions: 3 };
+
+  /*
+   * 台本は、行の並び。行は 4 種類で、入れ子になる。飛び先の番号は、書く人には見せない。
+   *
+   *   { t: 'say', who, text }
+   *   { t: 'ask', who, text, options: [{ text, then: [行…] }, …] }
+   *   { t: 'give', flag }
+   *   { t: 'if', flag, then: [行…], else: [行…] }
+   *
+   * 読む前に、まっすぐな命令の並びに直す。読む側が覚えるのは、何番目にいるか（pc）だけになる。
+   */
+  function compileTalk(lines) {
+    const ops = [];
+    const block = (list) => {
+      for (const line of list) {
+        if (line.t === 'say') {
+          ops.push({ op: 'say', who: line.who, text: line.text });
+        } else if (line.t === 'give') {
+          ops.push({ op: 'give', flag: line.flag });
+        } else if (line.t === 'ask') {
+          const ask = { op: 'ask', who: line.who, text: line.text, options: [] };
+          ops.push(ask);
+          const exits = [];
+          for (const option of line.options) {
+            ask.options.push({ text: option.text, to: ops.length });
+            block(option.then);
+            const jump = { op: 'jump', to: -1 };
+            ops.push(jump);
+            exits.push(jump);
+          }
+          for (const jump of exits) jump.to = ops.length;
+        } else if (line.t === 'if') {
+          const test = { op: 'if', flag: line.flag, otherwise: -1 };
+          ops.push(test);
+          block(line.then);
+          const jump = { op: 'jump', to: -1 };
+          ops.push(jump);
+          test.otherwise = ops.length;
+          block(line.else);
+          jump.to = ops.length;
+        }
+      }
+    };
+    block(lines);
+    ops.push({ op: 'end' });
+    return ops;
+  }
+
+  /**
+   * pc から、次に見せるものまで進める。命令の並び・位置・しるしから、次の位置・しるし・見せるものを返す。
+   * 見せるものが null なら、会話は終わり。しつもんでは、pc はその行に止まる（talkAnswer で先へ進む）。
+   */
+  function talkRun(ops, pc, flags) {
+    const now = { ...flags };
+    let at = pc;
+    for (let guard = 0; guard < 2000; guard++) {
+      const op = at >= 0 ? ops[at] : undefined;
+      if (!op || op.op === 'end') break;
+      if (op.op === 'say') return { pc: at + 1, flags: now, show: { kind: 'say', who: op.who, text: op.text } };
+      if (op.op === 'ask') return { pc: at, flags: now, show: { kind: 'ask', who: op.who, text: op.text, options: op.options.map((o) => o.text) } };
+      if (op.op === 'give') {
+        now[op.flag] = true;
+        return { pc: at + 1, flags: now, show: { kind: 'got', flag: op.flag } };
+      }
+      if (op.op === 'if') at = now[op.flag] ? at + 1 : op.otherwise;
+      else at = op.to;
+    }
+    return { pc: -1, flags: now, show: null };
+  }
+
+  /** しつもんに答えたときの、次の位置。 */
+  function talkAnswer(ops, pc, index) {
+    const op = ops[pc];
+    return op && op.op === 'ask' && op.options[index] ? op.options[index].to : -1;
+  }
+
+  const countLines = (lines) =>
+    lines.reduce((n, line) => {
+      if (line.t === 'ask') return n + 1 + line.options.reduce((m, o) => m + countLines(o.then), 0);
+      if (line.t === 'if') return n + 1 + countLines(line.then) + countLines(line.else);
+      return n + 1;
+    }, 0);
+
+  /* ---------- みほん。コードで作ったもので、人が作ったものではない ---------- */
+
+  const P_MID = 128;
+  const TAU = Math.PI * 2;
+  const rawOf = (fx, fy) => [Math.round(clamp(fx, 0, 1) * RAW), Math.round(clamp(fy, 0, 1) * RAW), P_MID];
+  function arc(cx, cy, rx, ry, from, to, n) {
+    const pts = [];
+    for (let i = 0; i <= n; i++) {
+      const t = from + ((to - from) * i) / n;
+      pts.push(...rawOf(cx + rx * Math.cos(t), cy + ry * Math.sin(t)));
+    }
+    return pts;
+  }
+  function line(x1, y1, x2, y2, n) {
+    const pts = [];
+    for (let i = 0; i <= n; i++) pts.push(...rawOf(x1 + ((x2 - x1) * i) / n, y1 + ((y2 - y1) * i) / n));
+    return pts;
+  }
+  function roundRect(x, y, w, h, r, n) {
+    const q = Math.PI / 2;
+    return [
+      ...arc(x + w - r, y + r, r, r, -q, 0, n),
+      ...arc(x + w - r, y + h - r, r, r, 0, q, n),
+      ...arc(x + r, y + h - r, r, r, q, 2 * q, n),
+      ...arc(x + r, y + r, r, r, 2 * q, 3 * q, n),
+    ];
+  }
+  const stroke = (c, w, fill, pts) => ({ c, w, fill, pts });
+  const C = Object.fromEntries(PALETTE.map((e, i) => [e.id, i + 1]));
+
+  function humanoidParts(look) {
+    return {
+      head: [
+        stroke(C.skin, 1, true, arc(0.5, 0.245, 0.15, 0.145, 0, TAU, 40)),
+        stroke(look.hair, 1, true, [...arc(0.5, 0.245, 0.156, 0.152, 1.04 * Math.PI, 1.96 * Math.PI, 22), ...arc(0.5, 0.2, 0.15, 0.045, 0, Math.PI, 12)]),
+        stroke(C.line, 0, false, arc(0.5, 0.245, 0.15, 0.145, 0, TAU, 40)),
+        stroke(C.line, 2, false, rawOf(0.445, 0.262)),
+        stroke(C.line, 2, false, rawOf(0.555, 0.262)),
+        stroke(C.line, 0, false, arc(0.5, 0.305, 0.042, 0.026, 0.14 * Math.PI, 0.86 * Math.PI, 8)),
+      ],
+      body: [
+        stroke(look.shirt, 1, true, roundRect(0.385, 0.41, 0.23, 0.265, 0.045, 6)),
+        stroke(C.line, 0, false, [...roundRect(0.385, 0.41, 0.23, 0.265, 0.045, 6), ...rawOf(0.57, 0.41)]),
+      ],
+      'arm-l': [stroke(C.skin, 3, false, line(0.378, 0.46, 0.3, 0.62, 10))],
+      'arm-r': [stroke(C.skin, 3, false, line(0.622, 0.46, 0.7, 0.62, 10))],
+      'leg-l': [
+        stroke(look.pants, 3, false, line(0.445, 0.69, 0.437, 0.865, 10)),
+        stroke(look.shoes, 3, false, line(0.435, 0.9, 0.412, 0.903, 3)),
+      ],
+      'leg-r': [
+        stroke(look.pants, 3, false, line(0.555, 0.69, 0.563, 0.865, 10)),
+        stroke(look.shoes, 3, false, line(0.565, 0.9, 0.588, 0.903, 3)),
+      ],
+    };
+  }
+
+  function creatureParts() {
+    return {
+      body: [
+        stroke(C['color-2'], 1, true, arc(0.5, 0.635, 0.285, 0.26, 0, TAU, 44)),
+        stroke(C.line, 1, false, arc(0.5, 0.635, 0.285, 0.26, 0, TAU, 44)),
+      ],
+      face: [
+        stroke(C.white, 1, true, arc(0.42, 0.59, 0.045, 0.055, 0, TAU, 18)),
+        stroke(C.white, 1, true, arc(0.58, 0.59, 0.045, 0.055, 0, TAU, 18)),
+        stroke(C.line, 2, false, rawOf(0.425, 0.6)),
+        stroke(C.line, 2, false, rawOf(0.575, 0.6)),
+        stroke(C.line, 1, false, arc(0.5, 0.67, 0.05, 0.03, 0.12 * Math.PI, 0.88 * Math.PI, 10)),
+      ],
+      top: [
+        stroke(C['color-1'], 2, false, line(0.43, 0.385, 0.385, 0.25, 8)),
+        stroke(C['color-1'], 2, false, line(0.57, 0.385, 0.615, 0.25, 8)),
+      ],
+    };
+  }
+
+  function sampleDrawing(who) {
+    const made =
+      who === 'enemy'
+        ? creatureParts()
+        : who === 'npc'
+          ? humanoidParts({ hair: C['color-4'], shirt: C['color-3'], pants: C.shoes, shoes: C.line })
+          : humanoidParts({ hair: C.hair, shirt: C.shirt, pants: C.pants, shoes: C.shoes });
+    const parts = {};
+    for (const slot of RIGS[CAST[who].rig].slots) parts[slot.id] = made[slot.id] || [];
+    return { palette: PALETTE.map(({ id, hex }) => ({ id, hex })), parts, pivots: {}, sample: true };
+  }
+
+  function sampleLevel() {
+    const g = Array.from({ length: ROWS }, () => Array(COLS).fill('.'));
+    const put = (c0, c1, r0, r1, k) => {
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) g[r][c] = k;
+    };
+    put(0, 63, 10, 11, '#');
+    put(2, 2, 9, 9, 'S');
+    put(5, 7, 8, 8, 'o');
+    put(10, 12, 9, 9, 'B'); // ひくい台
+    put(10, 12, 7, 7, 'o');
+    put(15, 16, 10, 11, '.'); // あな
+    put(20, 20, 9, 9, 'E');
+    put(22, 24, 7, 7, 'B'); // うかぶ台。下をくぐれる
+    put(22, 24, 6, 6, 'o');
+    put(27, 29, 10, 11, '.'); // あな
+    put(33, 34, 9, 9, '^');
+    put(36, 36, 9, 9, 'E');
+    put(39, 39, 9, 9, '#'); // かいだん
+    put(40, 40, 8, 9, '#');
+    put(41, 46, 7, 9, '#'); // 台地
+    put(43, 43, 6, 6, 'E');
+    put(42, 45, 4, 4, 'o');
+    put(49, 49, 9, 9, 'N');
+    put(53, 53, 0, 7, 'B'); // かべ
+    put(53, 53, 8, 9, 'D'); // とびら
+    put(56, 58, 8, 8, 'o');
+    put(60, 60, 9, 9, 'G');
+    return g.map((row) => row.join(''));
+  }
+
+  function sampleScript() {
+    return [
+      {
+        t: 'if',
+        flag: 'key',
+        then: [{ t: 'say', who: 'npc', text: 'かぎは もう わたしたよ。とびらは あいているはず。' }],
+        else: [
+          { t: 'say', who: 'npc', text: 'やあ。この さきの とびらは、かぎが ないと あかないんだ。' },
+          {
+            t: 'ask',
+            who: 'npc',
+            text: 'かぎが ほしい？',
+            options: [
+              {
+                text: 'ほしい',
+                then: [
+                  { t: 'say', who: 'npc', text: 'はい、どうぞ。' },
+                  { t: 'give', flag: 'key' },
+                  { t: 'say', who: 'me', text: 'ありがとう！' },
+                ],
+              },
+              { text: 'いらない', then: [{ t: 'say', who: 'npc', text: 'そう？ ほしくなったら、また きてね。' }] },
+            ],
+          },
+        ],
+      },
+    ];
+  }
+
+  /* ---------- 読みこんだものの検査。数と、決まった形の文字列と、長さを限った文しか通さない ---------- */
+
+  const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+  const isInt = (v) => typeof v === 'number' && Number.isInteger(v);
+  const bad = (at) => ({ ok: false, at });
+
+  function parsePalette(input, at) {
+    if (!Array.isArray(input) || input.length === 0 || input.length > 32) return bad(at);
+    const palette = [];
+    const seen = new Set();
+    for (let i = 0; i < input.length; i++) {
+      const entry = input[i];
+      if (!isObject(entry) || typeof entry.id !== 'string' || typeof entry.hex !== 'string') return bad(`${at}[${i}]`);
+      if (!ID_PATTERN.test(entry.id) || seen.has(entry.id) || !HEX_PATTERN.test(entry.hex)) return bad(`${at}[${i}]`);
+      seen.add(entry.id);
+      palette.push({ id: entry.id, hex: entry.hex.toLowerCase() });
+    }
+    return { ok: true, value: palette };
+  }
+
+  function parseStroke(input, colours, at) {
+    if (!isObject(input)) return bad(at);
+    const { c, w, fill, pts } = input;
+    if (!isInt(c) || c < 1 || c > colours) return bad(`${at}.c`);
+    if (!isInt(w) || w < 0 || w >= WIDTHS.length) return bad(`${at}.w`);
+    if (typeof fill !== 'boolean') return bad(`${at}.fill`);
+    if (!Array.isArray(pts) || pts.length === 0 || pts.length % 3 !== 0 || pts.length > 60000) return bad(`${at}.pts`);
+    const out = [];
+    for (let i = 0; i < pts.length; i += 3) {
+      const [x, y, p] = [pts[i], pts[i + 1], pts[i + 2]];
+      if (!isInt(x) || !isInt(y) || !isInt(p) || x < 0 || y < 0 || x > RAW || y > RAW || p < 0 || p > 255) return bad(`${at}.pts[${i}]`);
+      out.push(x, y, p);
+    }
+    return { ok: true, value: { c, w, fill, pts: out } };
+  }
+
+  /** 1 人ぶんの絵。部位は、その かた のものだけ。検査した項目だけを拾って組み直す。 */
+  function parseDrawing(input, rigId, at) {
+    const rig = RIGS[rigId];
+    if (!isObject(input) || !isObject(input.parts)) return bad(at);
+    const palette = parsePalette(input.palette, `${at}.palette`);
+    if (!palette.ok) return palette;
+    for (const key of Object.keys(input.parts)) if (!rig.byId[key]) return bad(`${at}.parts.${key}`);
+    const parts = {};
+    for (const slot of rig.slots) {
+      const list = input.parts[slot.id] === undefined ? [] : input.parts[slot.id];
+      if (!Array.isArray(list) || list.length > 4000) return bad(`${at}.parts.${slot.id}`);
+      parts[slot.id] = [];
+      for (let i = 0; i < list.length; i++) {
+        const parsed = parseStroke(list[i], palette.value.length, `${at}.parts.${slot.id}[${i}]`);
+        if (!parsed.ok) return parsed;
+        parts[slot.id].push(parsed.value);
+      }
+    }
+    const pivots = {};
+    if (input.pivots !== undefined) {
+      if (!isObject(input.pivots)) return bad(`${at}.pivots`);
+      for (const slot of rig.slots) {
+        const pivot = input.pivots[slot.id];
+        if (pivot === undefined) continue;
+        if (!Array.isArray(pivot) || pivot.length !== 2 || !pivot.every((v) => typeof v === 'number' && v >= 0 && v <= 1)) {
+          return bad(`${at}.pivots.${slot.id}`);
+        }
+        pivots[slot.id] = [pivot[0], pivot[1]];
+      }
+    }
+    return { ok: true, value: { palette: palette.value, parts, pivots, sample: input.sample === true } };
+  }
+
+  function parseLevel(input, at) {
+    if (!Array.isArray(input) || input.length !== ROWS) return bad(at);
+    const rows = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = input[r];
+      if (typeof row !== 'string' || row.length !== COLS) return bad(`${at}[${r}]`);
+      for (const k of row) if (!TILE_SET.has(k)) return bad(`${at}[${r}]`);
+      rows.push(row);
+    }
+    return { ok: true, value: rows };
+  }
+
+  function parseTalk(input, at) {
+    let count = 0;
+    const text = (v) => typeof v === 'string' && v.length <= TALK.text;
+    const block = (list, depth, here) => {
+      if (!Array.isArray(list) || depth > TALK.depth) return bad(here);
+      const out = [];
+      for (let i = 0; i < list.length; i++) {
+        const line = list[i];
+        const where = `${here}[${i}]`;
+        if (!isObject(line) || ++count > TALK.lines) return bad(where);
+        if (line.t === 'say') {
+          if (!SPEAKERS.includes(line.who) || !text(line.text)) return bad(where);
+          out.push({ t: 'say', who: line.who, text: line.text });
+        } else if (line.t === 'give') {
+          if (!Object.hasOwn(FLAG_LABEL, line.flag)) return bad(where);
+          out.push({ t: 'give', flag: line.flag });
+        } else if (line.t === 'ask') {
+          if (!SPEAKERS.includes(line.who) || !text(line.text) || !Array.isArray(line.options)) return bad(where);
+          if (line.options.length < TALK.minOptions || line.options.length > TALK.maxOptions) return bad(`${where}.options`);
+          const options = [];
+          for (let j = 0; j < line.options.length; j++) {
+            const option = line.options[j];
+            if (!isObject(option) || !text(option.text)) return bad(`${where}.options[${j}]`);
+            const then = block(option.then, depth + 1, `${where}.options[${j}].then`);
+            if (!then.ok) return then;
+            options.push({ text: option.text, then: then.value });
+          }
+          out.push({ t: 'ask', who: line.who, text: line.text, options });
+        } else if (line.t === 'if') {
+          if (!Object.hasOwn(FLAG_LABEL, line.flag)) return bad(where);
+          const then = block(line.then, depth + 1, `${where}.then`);
+          if (!then.ok) return then;
+          const otherwise = block(line.else, depth + 1, `${where}.else`);
+          if (!otherwise.ok) return otherwise;
+          out.push({ t: 'if', flag: line.flag, then: then.value, else: otherwise.value });
+        } else {
+          return bad(`${where}.t`);
+        }
+      }
+      return { ok: true, value: out };
+    };
+    return block(input, 0, at);
+  }
+
+  /** 作品ぜんたい。「作品をコピー」で出したもの。 */
+  function parseWork(text) {
+    let input;
+    try {
+      input = JSON.parse(text);
+    } catch {
+      return bad('JSON ではない');
+    }
+    if (!isObject(input) || input.kind !== 'step17-spike-work' || !isObject(input.drawings)) return bad('kind');
+    const drawings = {};
+    for (const who of Object.keys(CAST)) {
+      const parsed = parseDrawing(input.drawings[who], CAST[who].rig, `drawings.${who}`);
+      if (!parsed.ok) return parsed;
+      drawings[who] = parsed.value;
+    }
+    const level = parseLevel(input.level, 'level');
+    if (!level.ok) return level;
+    const script = parseTalk(input.script, 'script');
+    if (!script.ok) return script;
+    return { ok: true, value: { drawings, level: level.value, script: script.value } };
+  }
+
+  /** step15-pen-rig.html の「絵をコピー」で出したもの。 */
+  function parseStep15(text, rigId) {
+    let input;
+    try {
+      input = JSON.parse(text);
+    } catch {
+      return bad('JSON ではない');
+    }
+    if (!isObject(input) || input.kind !== 'step15-spike-drawing') return bad('kind');
+    if (input.rig !== rigId) return bad('かたが違う');
+    const parsed = parseDrawing(input, rigId, '$');
+    return parsed.ok ? { ok: true, value: { ...parsed.value, sample: false } } : parsed;
+  }
+
+  Object.assign(JB, {
+    RAW, R, WIDTHS, HEX_PATTERN, PALETTE, COLOUR_LABEL, RIGS, CLIPS, CAST, P_MID,
+    COLS, ROWS, TILE, DT, TILES, PHYS, FLAGS, FLAG_LABEL, SPEAKERS, TALK,
+    clamp, r2, candidateStroke, pathD, mul, about, sample, phaseOf, poseAt, matrixAttr,
+    readLevel, solidAt, restY, moveBody, newWorld, stepWorld, standable, crowdOf,
+    compileTalk, talkRun, talkAnswer, countLines,
+    sampleDrawing, sampleLevel, sampleScript,
+    isObject, isInt, parseDrawing, parseLevel, parseTalk, parseWork, parseStep15,
+  });
+})();
+</script>
+
+<script>
+/* =====================================================================
+   2. 状態と、絵を DOM にするところ
+   ===================================================================== */
+(() => {
+  'use strict';
+  const JB = window.JB;
+  const { R, RIGS, CAST, WIDTHS } = JB;
+  const NS = 'http://www.w3.org/2000/svg';
+  const STORE_KEY = 'mba-step17-jump-stage:v1';
+  const SCENES = ['play', 'draw', 'map', 'talk', 'data'];
+  const $ = (selector) => document.querySelector(selector);
+
+  /* DOM は、数と textContent から組む。文字列をマークアップとして読ませるところは無い。 */
+  function svg(name, attrs, children) {
+    const node = document.createElementNS(NS, name);
+    if (attrs) for (const key of Object.keys(attrs)) node.setAttribute(key, String(attrs[key]));
+    if (children) node.append(...children);
+    return node;
+  }
+
+  function el(name, props, children) {
+    const node = document.createElement(name);
+    if (props) {
+      for (const key of Object.keys(props)) {
+        if (key === 'class') node.className = props[key];
+        else if (key === 'text') node.textContent = props[key];
+        else node.setAttribute(key, String(props[key]));
+      }
+    }
+    if (children) node.append(...children);
+    return node;
+  }
+
+  const button = (text, props) => el('button', { type: 'button', class: 'jb-btn', text, ...props });
+
+  function pressed(container, isOn) {
+    for (const node of container.children) node.setAttribute('aria-pressed', String(isOn(node)));
+  }
+
+  const state = {
+    scene: 'play',
+    drawings: { me: JB.sampleDrawing('me'), npc: JB.sampleDrawing('npc'), enemy: JB.sampleDrawing('enemy') },
+    level: JB.sampleLevel(),
+    script: JB.sampleScript(),
+    ui: {
+      who: 'me',
+      slot: { me: 'head', npc: 'head', enemy: 'body' },
+      tool: 'pen',
+      width: 1,
+      brush: 1,
+      clip: 'walk',
+      tile: '#',
+      crowd: 0,
+      cull: true,
+      flip: true,
+    },
+  };
+
+  /* ---------- 知らせ合い ---------- */
+
+  const listeners = {};
+  const on = (what, fn) => (listeners[what] ||= []).push(fn);
+  const emit = (what, detail) => {
+    for (const fn of listeners[what] || []) fn(detail);
+  };
+
+  /** 毎コマ呼ぶもの。場面ごとに、自分が出ているときだけ動く。 */
+  const frames = [];
+  const onFrame = (fn) => frames.push(fn);
+  let lastFrame = 0;
+  function tick(now) {
+    const dt = lastFrame > 0 ? Math.min(0.1, (now - lastFrame) / 1000) : 0;
+    lastFrame = now;
+    for (const fn of frames) fn(now, dt);
+    requestAnimationFrame(tick);
+  }
+
+  /* ---------- 絵 ---------- */
+
+  const rigOf = (who) => RIGS[CAST[who].rig];
+  /** だれの、どの部位に、どんな線があるか。保存する形の候補にしたもの。 */
+  const derived = {};
+  /** 線の要素のひな形。動く絵は、これを写して持つ。 */
+  const protos = {};
+  /** いま画面にある、動く絵。絵を描き替えたら、全部を作り直す。 */
+  const figures = { me: new Set(), npc: new Set(), enemy: new Set() };
+
+  /** 色番号を塗りにする。<Sprite> と同じで、CSS 変数を、描いた色を控えにして指す。 */
+  function paintOf(who, index) {
+    const entry = state.drawings[who].palette[index - 1];
+    return entry ? `var(--c-${entry.id}, ${entry.hex})` : 'magenta';
+  }
+
+  function strokeNode(who, s) {
+    const paint = paintOf(who, s.colour);
+    if (s.fill && s.points.length >= 6) return svg('path', { d: JB.pathD(s.points, true), fill: paint });
+    return svg('path', {
+      d: JB.pathD(s.points, false),
+      fill: 'none',
+      stroke: paint,
+      'stroke-width': s.width,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    });
+  }
+
+  /** 色は、絵ごとの CSS 変数。色を作り直しても、線の要素は作り直さない。 */
+  function applyPalette(who, root) {
+    for (const { id, hex } of state.drawings[who].palette) root.style.setProperty(`--c-${id}`, hex);
+  }
+
+  function fillFigure(figure) {
+    applyPalette(figure.who, figure.root);
+    for (const slot of figure.rig.slots) {
+      figure.groups[slot.id].replaceChildren(...protos[figure.who][slot.id].map((node) => node.cloneNode(true)));
+    }
+  }
+
+  /** 動く絵を 1 つ作る。svg と、部位ごとの <g>。要らなくなったら dropFigure で外す。 */
+  function makeFigure(who, shadow) {
+    const rig = rigOf(who);
+    const root = svg('svg', { viewBox: `0 0 ${R} ${R}`, 'aria-hidden': 'true' });
+    if (shadow) root.append(svg('ellipse', { class: 'pl-shadow', cx: 0.5 * R, cy: (rig.ground + 0.005) * R, rx: 0.2 * R, ry: 0.022 * R }));
+    const groups = {};
+    for (const slot of rig.slots) {
+      groups[slot.id] = svg('g', { 'data-part': slot.id });
+      root.append(groups[slot.id]);
+    }
+    const figure = { who, rig, root, groups };
+    figures[who].add(figure);
+    fillFigure(figure);
+    return figure;
+  }
+
+  const dropFigure = (figure) => figures[figure.who].delete(figure);
+
+  function poseFigure(figure, world) {
+    for (const slot of figure.rig.slots) figure.groups[slot.id].setAttribute('transform', JB.matrixAttr(world[slot.id]));
+  }
+
+  /** 絵が変わった。候補の線を作り直して、画面にある絵を全部描き直す。 */
+  function refreshWho(who) {
+    const drawing = state.drawings[who];
+    derived[who] = {};
+    protos[who] = {};
+    for (const slot of rigOf(who).slots) {
+      derived[who][slot.id] = drawing.parts[slot.id].map(JB.candidateStroke);
+      protos[who][slot.id] = derived[who][slot.id].map((s) => strokeNode(who, s));
+    }
+    for (const figure of figures[who]) fillFigure(figure);
+  }
+
+  function recolourWho(who) {
+    for (const figure of figures[who]) applyPalette(who, figure.root);
+  }
+
+  /** 保存する形の候補。formatVersion 2 のスキン 1 つ。 */
+  function candidateSkin(who) {
+    const drawing = state.drawings[who];
+    const skin = {
+      formatVersion: 2,
+      name: who,
+      rig: CAST[who].rig,
+      palette: drawing.palette.map(({ id, hex }) => ({ id, hex })),
+      parts: rigOf(who).slots.map((slot) => ({ slot: slot.id, strokes: derived[who][slot.id] })),
+    };
+    const moved = Object.keys(drawing.pivots);
+    if (moved.length > 0) skin.pivots = Object.fromEntries(moved.map((id) => [id, drawing.pivots[id].map((v) => Math.round(v * R))]));
+    return skin;
+  }
+
+  /* ---------- 場面 ---------- */
+
+  function go(scene) {
+    const next = SCENES.includes(scene) ? scene : 'play';
+    state.scene = next;
+    for (const id of SCENES) $(`#s-${id}`).classList.toggle('on', id === next);
+    for (const tab of $('#jb-tabs').children) {
+      if (tab.dataset.go === next) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    }
+    try {
+      history.replaceState(null, '', `#${next}`);
+    } catch {
+      // 住所を書き換えられないところでも、場面は替わる
+    }
+    emit('scene', next);
+    save();
+  }
+
+  /* ---------- 覚えておく ---------- */
+
+  const persisted = () => ({ v: 1, scene: state.scene, drawings: state.drawings, level: state.level, script: state.script, ui: state.ui });
+
+  let saving = 0;
+  function save() {
+    clearTimeout(saving);
+    saving = setTimeout(() => {
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify(persisted()));
+      } catch {
+        // 覚えておけなくても、遊ぶことはできる
+      }
+    }, 400);
+  }
+
+  /** 覚えておいたものを戻す。読みこむ作品と同じ検査を通す。通らなければ、何もしない。 */
+  function restore(saved) {
+    if (!JB.isObject(saved) || saved.v !== 1 || !JB.isObject(saved.drawings)) return false;
+    const drawings = {};
+    for (const who of Object.keys(CAST)) {
+      const parsed = JB.parseDrawing(saved.drawings[who], CAST[who].rig, who);
+      if (!parsed.ok) return false;
+      drawings[who] = parsed.value;
+    }
+    const level = JB.parseLevel(saved.level, 'level');
+    const script = JB.parseTalk(saved.script, 'script');
+    if (!level.ok || !script.ok) return false;
+    state.drawings = drawings;
+    state.level = level.value;
+    state.script = script.value;
+
+    const ui = JB.isObject(saved.ui) ? saved.ui : {};
+    if (Object.hasOwn(CAST, ui.who)) state.ui.who = ui.who;
+    if (JB.isObject(ui.slot)) {
+      for (const who of Object.keys(CAST)) if (rigOf(who).byId[ui.slot[who]]) state.ui.slot[who] = ui.slot[who];
+    }
+    if (['pen', 'fill', 'eraser', 'pivot'].includes(ui.tool)) state.ui.tool = ui.tool;
+    if (JB.isInt(ui.width) && ui.width >= 0 && ui.width < WIDTHS.length) state.ui.width = ui.width;
+    if (JB.isInt(ui.brush) && ui.brush >= 1 && ui.brush <= 32) state.ui.brush = ui.brush;
+    if ([...JB.CLIPS, 'air', 'talk'].includes(ui.clip)) state.ui.clip = ui.clip;
+    if (JB.TILES.some((t) => t.k === ui.tile)) state.ui.tile = ui.tile;
+    for (const key of ['cull', 'flip']) if (typeof ui[key] === 'boolean') state.ui[key] = ui[key];
+    if (SCENES.includes(saved.scene)) state.scene = saved.scene;
+    return true;
+  }
+
+  /** コピーする。できなければ、欄に出して選んでおく。押したときにだけ呼ぶ。 */
+  function copyText(text, box, say, what) {
+    box.value = text;
+    const fallback = () => {
+      box.focus();
+      box.select();
+      say(`コピーできなかった。下の欄からコピーする（${what}）。`);
+    };
+    try {
+      navigator.clipboard.writeText(text).then(() => say(`${what}をコピーした（${text.length.toLocaleString('ja-JP')} 文字）。`), fallback);
+    } catch {
+      fallback();
+    }
+  }
+
+  const utf8 = new TextEncoder();
+  const bytesOf = (value) => utf8.encode(JSON.stringify(value)).length;
+
+  /** 測ったこと。「あそぶ」が書いて、「データ」が読む。 */
+  const measures = {};
+  /** 場面ごとの始め方。順に呼ぶ。 */
+  const inits = [];
+
+  Object.assign(JB, {
+    STORE_KEY, SCENES, $, svg, el, button, pressed, state, on, emit, onFrame, tick,
+    rigOf, derived, paintOf, strokeNode, applyPalette, makeFigure, dropFigure, poseFigure, refreshWho, recolourWho, candidateSkin,
+    go, persisted, save, restore, copyText, bytesOf, measures, inits,
+  });
+})();
+</script>
+
+<script>
+/* =====================================================================
+   3. あそぶ。面を DOM で組んで、物理を回して、姿勢を当てる
+   ===================================================================== */
+(() => {
+  'use strict';
+  const JB = window.JB;
+  const { state, $, el, TILE, COLS, ROWS, DT, PHYS, RIGS, CAST } = JB;
+
+  const view = $('#pl-view');
+  const stage = $('#pl-stage');
+  const worldEl = $('#pl-world');
+  const layer = { tiles: $('#pl-tiles'), items: $('#pl-items'), actors: $('#pl-actors'), far: $('#pl-far'), mid: $('#pl-mid'), clouds: $('#pl-clouds') };
+  const prompt = $('#pl-prompt');
+  const dialog = { box: $('#pl-dialog'), who: $('#pl-who'), text: $('#pl-text'), choices: $('#pl-choices'), next: $('#pl-next') };
+  const banner = { box: $('#pl-banner'), title: $('#pl-banner-title'), sub: $('#pl-banner-sub') };
+
+  /** 画面に出す最小のタイル数（横）。これより狭いときは、面ぜんたいを縮める。 */
+  const MIN_TILES = 15;
+
+  let level = null;
+  let world = null;
+  let actors = { me: null, npc: null, enemies: [] };
+  let npcAt = null;
+  let starEls = {};
+  let doorEls = [];
+  /** 'play' 動いている / 'talk' 話している / 'end' 終わった */
+  let mode = 'play';
+  let talk = null;
+  let cam = 0;
+  let viewW = MIN_TILES * TILE;
+  let acc = 0;
+  let clock = 0;
+  let hudKey = '';
+  let nodes = 0;
+  const input = { left: false, right: false, jump: false };
+
+  const px = (v) => `${v}px`;
+  const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+
+  /* ---------- 面を組む ---------- */
+
+  function box(cls, c, r, w, h) {
+    const node = el('div', { class: cls });
+    node.style.left = px(c * TILE);
+    node.style.top = px(r * TILE);
+    node.style.width = px(w * TILE);
+    node.style.height = px(h * TILE);
+    return node;
+  }
+
+  function buildWorld() {
+    const rows = state.level;
+    level = JB.readLevel(rows);
+    worldEl.style.width = px(COLS * TILE);
+    worldEl.style.height = px(ROWS * TILE);
+    const tiles = [];
+    const items = [];
+    starEls = {};
+    doorEls = [];
+    for (let r = 0; r < ROWS; r++) {
+      let c = 0;
+      while (c < COLS) {
+        const k = rows[r][c];
+        if (k === '#' || k === 'B') {
+          // 同じ種類が横に続くところは、1 つの要素にまとめる
+          let n = 1;
+          while (c + n < COLS && rows[r][c + n] === k) n++;
+          tiles.push(box(k === '#' ? 'pl-solid pl-soil' : 'pl-solid pl-block', c, r, n, 1));
+          c += n;
+          continue;
+        }
+        if (k === 'o') {
+          const node = el('div', { class: 'pl-item pl-star' });
+          node.style.left = px(c * TILE + (TILE - 30) / 2);
+          node.style.top = px(r * TILE + (TILE - 30) / 2);
+          starEls[r * COLS + c] = node;
+          items.push(node);
+        } else if (k === '^') {
+          items.push(box('pl-item pl-spike', c, r + 0.5, 1, 0.5));
+        } else if (k === 'D') {
+          const node = box('pl-item pl-door', c, r, 1, 1);
+          doorEls.push(node);
+          items.push(node);
+        } else if (k === 'G') {
+          items.push(box('pl-item pl-goal', c, r - 1, 1, 2));
+        }
+        c++;
+      }
+    }
+    // 草。じめんの、上が空いているところ
+    for (let r = 0; r < ROWS; r++) {
+      const top = (c) => rows[r][c] === '#' && (r === 0 || (rows[r - 1][c] !== '#' && rows[r - 1][c] !== 'B' && rows[r - 1][c] !== 'D'));
+      let c = 0;
+      while (c < COLS) {
+        if (!top(c)) {
+          c++;
+          continue;
+        }
+        let n = 1;
+        while (c + n < COLS && top(c + n)) n++;
+        const node = el('div', { class: 'pl-grass' });
+        node.style.left = px(c * TILE - 2);
+        node.style.top = px(r * TILE - 3);
+        node.style.width = px(n * TILE + 4);
+        tiles.push(node);
+        c += n;
+      }
+    }
+    layer.tiles.replaceChildren(...tiles);
+    layer.items.replaceChildren(...items);
+    restart();
+  }
+
+  function makeActor(who) {
+    const figure = JB.makeFigure(who, false);
+    const size = figure.rig.tiles * TILE;
+    const node = el('div', { class: 'pl-actor' });
+    node.style.width = px(size);
+    node.style.height = px(size);
+    node.append(figure.root);
+    layer.actors.append(node);
+    return { node, figure, size, shown: true, flip: 1, fade: 1 };
+  }
+
+  function restart() {
+    const rows = state.level;
+    const crowd = state.ui.crowd;
+    world = JB.newWorld(rows, crowd > 0 ? JB.crowdOf(rows, crowd) : level.enemies, crowd > 0);
+
+    for (const actor of [actors.me, actors.npc, ...actors.enemies]) if (actor) JB.dropFigure(actor.figure);
+    layer.actors.replaceChildren();
+    actors = {
+      enemies: world.enemies.map(() => makeActor('enemy')),
+      npc: level.npc ? makeActor('npc') : null,
+      me: makeActor('me'),
+    };
+    npcAt = level.npc ? { x: level.npc.c + 0.5, y: JB.restY(rows, level.npc.c, level.npc.r) } : null;
+    if (npcAt) {
+      prompt.style.left = px(npcAt.x * TILE);
+      prompt.style.top = px((npcAt.y - 2.15) * TILE);
+      prompt.style.transform = 'translateX(-50%)';
+    }
+    for (const node of Object.values(starEls)) node.classList.remove('got');
+    syncDoors();
+    mode = 'play';
+    talk = null;
+    acc = 0;
+    input.left = input.right = input.jump = false;
+    dialog.box.hidden = true;
+    banner.box.hidden = true;
+    meter.gaps.length = 0;
+    meter.work.length = 0;
+    nodes = worldEl.querySelectorAll('*').length;
+    cam = clampCam(world.player.x * TILE - viewW * 0.42);
+    hudKey = '';
+    draw(0);
+  }
+
+  function syncDoors() {
+    const open = Boolean(world.flags.key);
+    for (const node of doorEls) node.classList.toggle('open', open);
+  }
+
+  /* ---------- 大きさ ---------- */
+
+  function resize() {
+    const w = view.clientWidth;
+    if (w === 0) return; // 隠れている
+    const scale = Math.min(1, w / (MIN_TILES * TILE));
+    viewW = w / scale;
+    stage.style.width = px(viewW);
+    stage.style.transform = scale === 1 ? '' : `scale(${scale})`;
+    view.style.height = px(ROWS * TILE * scale);
+    if (world) {
+      cam = clampCam(world.player.x * TILE - viewW * 0.42);
+      draw(0);
+    }
+  }
+
+  function clampCam(x) {
+    const max = COLS * TILE - viewW;
+    return max <= 0 ? max / 2 : JB.clamp(x, 0, max);
+  }
+
+  /* ---------- 姿勢を選ぶ ---------- */
+
+  /** 物理の状態から、動きと、その中の位置を決める。ここが、物理と絵のつなぎ目。 */
+  function playerPose(p) {
+    const rig = RIGS.humanoid;
+    let clip = 'idle';
+    let u = JB.phaseOf(rig.clips.idle, clock);
+    if (p.hurt > 0) {
+      clip = 'hurt';
+      u = 1 - p.hurt / (PHYS.hurtLock + 0.15);
+    } else if (!p.ground) {
+      // 空中は、時刻ではなく速さで引く。上がっている間は 0〜0.5、落ちている間は 0.5〜1
+      clip = 'air';
+      u = p.vy < 0 ? 0.5 * (1 + p.vy / PHYS.jump) : 0.5 * (1 + p.vy / PHYS.maxFall);
+    } else if (Math.abs(p.vx) > 0.4) {
+      // 歩きは、進んだ距離で引く。足がすべらない
+      clip = 'walk';
+      u = p.walk;
+    }
+    const speed = JB.clamp(p.vx / PHYS.run, -1, 1);
+    const land = p.land / 0.14;
+    const whole = {
+      // 絵を裏返しているときは、傾きはいつも前。裏返さないときは、進む向きへ
+      lean: (state.ui.flip ? Math.abs(speed) : speed) * 7,
+      sy: 1 - 0.14 * land,
+      sx: 1 + 0.08 * land,
+    };
+    return JB.poseAt(rig, clip, JB.clamp(u, 0, 1), state.drawings.me.pivots, whole);
+  }
+
+  /** 置く。画面の外なら、隠して、姿勢も計算しない。 */
+  function place(actor, x, y, facing) {
+    const size = actor.size;
+    const left = x * TILE - size / 2;
+    const top = y * TILE - actor.figure.rig.ground * size;
+    const visible = !state.ui.cull || (left + size > cam - TILE && left < cam + viewW + TILE);
+    if (visible !== actor.shown) {
+      actor.node.style.display = visible ? '' : 'none';
+      actor.shown = visible;
+    }
+    if (!visible) return false;
+    actor.node.style.transform = `translate3d(${left.toFixed(1)}px,${top.toFixed(1)}px,0)`;
+    const flip = state.ui.flip && facing < 0 ? -1 : 1;
+    if (flip !== actor.flip) {
+      actor.figure.root.style.transform = flip < 0 ? 'scaleX(-1)' : '';
+      actor.flip = flip;
+    }
+    return true;
+  }
+
+  function fade(actor, value) {
+    if (value === actor.fade) return;
+    actor.node.style.opacity = String(value);
+    actor.fade = value;
+  }
+
+  const canTalk = () => {
+    if (mode !== 'play' || !npcAt || world.state !== 'play') return false;
+    const p = world.player;
+    return p.ground && Math.abs(p.x - npcAt.x) < 1.7 && Math.abs(p.y - npcAt.y) < 1.2;
+  };
+
+  /* ---------- 描く ---------- */
+
+  function draw(dt) {
+    const p = world.player;
+    const target = clampCam(p.x * TILE - viewW * 0.42 + p.facing * 40);
+    cam = dt > 0 ? cam + (target - cam) * Math.min(1, dt * 7) : target;
+    worldEl.style.transform = `translate3d(${-Math.round(cam)}px,0,0)`;
+    layer.far.style.transform = `translate3d(${-Math.round(cam * 0.2)}px,0,0)`;
+    layer.mid.style.transform = `translate3d(${-Math.round(cam * 0.4)}px,0,0)`;
+    layer.clouds.style.transform = `translate3d(${-Math.round(cam * 0.1)}px,0,0)`;
+
+    let moving = 0;
+    const enemyPivots = state.drawings.enemy.pivots;
+    for (let i = 0; i < world.enemies.length; i++) {
+      const e = world.enemies[i];
+      const actor = actors.enemies[i];
+      if (e.dead > 0.5) {
+        if (actor.shown) {
+          actor.node.style.display = 'none';
+          actor.shown = false;
+        }
+        continue;
+      }
+      if (!place(actor, e.x, e.y, e.dir)) continue;
+      moving++;
+      // ふまれたら、つぶれて消える
+      const whole = e.dead >= 0 ? { sy: Math.max(0.2, 1 - e.dead * 8), sx: 1.15 } : null;
+      JB.poseFigure(actor.figure, JB.poseAt(RIGS.creature, 'walk', e.phase, enemyPivots, whole));
+      fade(actor, e.dead >= 0 ? Math.max(0, 1 - e.dead / 0.5) : 1);
+    }
+
+    if (actors.npc && place(actors.npc, npcAt.x, npcAt.y, p.x < npcAt.x ? -1 : 1)) {
+      moving++;
+      const clip = mode === 'talk' && talk && talk.show.who === 'npc' ? 'talk' : 'idle';
+      JB.poseFigure(actors.npc.figure, JB.poseAt(RIGS.humanoid, clip, JB.phaseOf(RIGS.humanoid.clips[clip], clock), state.drawings.npc.pivots, null));
+    }
+
+    place(actors.me, p.x, p.y, p.facing);
+    moving++;
+    JB.poseFigure(actors.me.figure, playerPose(p));
+    fade(actors.me, p.inv > 0 && world.state === 'play' && Math.floor(world.t * 20) % 2 ? 0.35 : 1);
+    meter.moving = moving;
+
+    const near = canTalk();
+    if (prompt.hidden === near) {
+      prompt.hidden = !near;
+      $('#pl-pad-talk').disabled = !near && mode !== 'talk';
+      hint();
+    }
+
+    const key = `${world.hearts}/${world.stars}/${Math.floor(world.t)}`;
+    if (key !== hudKey) {
+      hudKey = key;
+      const hearts = Math.max(0, world.hearts);
+      $('#pl-hearts').replaceChildren('♥'.repeat(hearts), el('i', { text: '♥'.repeat(3 - hearts) }));
+      $('#pl-stars').textContent = `★ ${world.stars}/${level.stars}`;
+      $('#pl-time').textContent = mmss(world.t);
+      $('#pl-s-stars').textContent = `${world.stars}/${level.stars}`;
+      $('#pl-s-hearts').textContent = String(hearts);
+      $('#pl-s-time').textContent = mmss(world.t);
+    }
+  }
+
+  /** キーを受け取れるのは、このページが選ばれている間だけ。指のボタンは、いつでも効く。 */
+  const needsClick = () => !document.hasFocus() && !window.matchMedia('(hover: none)').matches;
+
+  function hint() {
+    if (!world) return;
+    const text = needsClick()
+      ? 'キーで あそぶ ときは、まず この面を クリックする。'
+      : mode === 'talk'
+        ? 'Space か Enter、または ふきだし を おすと、つぎへ。'
+        : mode === 'end'
+          ? 'R か Enter で、もういちど。'
+          : canTalk()
+            ? 'ともだち が いる。E か「はなす」で、はなしかける。'
+            : world.ghost
+              ? 'てき を ふやしている間は、さわっても いたくない。'
+              : level.goal
+                ? 'はた の ある ところ まで すすむ。'
+                : 'この マップ には、ゴール が ない。「マップ」で 置ける。';
+    $('#pl-hint').textContent = text;
+  }
+
+  /* ---------- 会話 ---------- */
+
+  const lineText = (show) => (show.kind === 'got' ? `${JB.FLAG_LABEL[show.flag]} を てにいれた！` : show.text);
+  const lineWho = (show) => (show.kind === 'got' ? '' : CAST[show.who].label);
+
+  function showLine() {
+    const done = talk.typed >= talk.chars.length;
+    dialog.who.textContent = lineWho(talk.show);
+    dialog.text.textContent = talk.chars.slice(0, Math.floor(talk.typed)).join('');
+    const asking = done && talk.show.kind === 'ask';
+    dialog.next.hidden = !done || asking;
+    if (!asking) {
+      dialog.choices.replaceChildren();
+      return;
+    }
+    dialog.choices.replaceChildren(
+      ...talk.show.options.map((text, i) => {
+        const node = el('button', { type: 'button', text, 'data-choice': i, 'aria-pressed': String(i === talk.choice) });
+        return node;
+      }),
+    );
+  }
+
+  /** pc から、次に見せる行まで進める。終わったら、遊びに戻る。 */
+  function nextLine(pc) {
+    const s = JB.talkRun(talk.ops, pc, world.flags);
+    world.flags = s.flags;
+    syncDoors();
+    if (!s.show) {
+      talk = null;
+      mode = 'play';
+      dialog.box.hidden = true;
+      hint();
+      return;
+    }
+    talk.pc = s.pc;
+    talk.show = s.show;
+    talk.chars = [...lineText(s.show)];
+    talk.typed = 0;
+    talk.choice = 0;
+    talk.shown = -1;
+    showLine();
+  }
+
+  function tryTalk() {
+    if (!canTalk()) return;
+    mode = 'talk';
+    input.left = input.right = input.jump = false;
+    world.player.vx = 0;
+    talk = { ops: JB.compileTalk(state.script), pc: 0, show: null, chars: [], typed: 0, choice: 0, shown: -1 };
+    dialog.box.hidden = false;
+    prompt.hidden = true;
+    nextLine(0);
+    hint();
+  }
+
+  function advanceTalk(choice) {
+    if (!talk) return;
+    if (talk.typed < talk.chars.length) {
+      // 途中で押したら、まず文を出し切る
+      talk.typed = talk.shown = talk.chars.length;
+      showLine();
+      return;
+    }
+    if (talk.show.kind === 'ask') nextLine(JB.talkAnswer(talk.ops, talk.pc, choice === undefined ? talk.choice : choice));
+    else nextLine(talk.pc);
+  }
+
+  function moveChoice(by) {
+    if (!talk || talk.show.kind !== 'ask') return;
+    talk.choice = JB.clamp(talk.choice + by, 0, talk.show.options.length - 1);
+    showLine();
+  }
+
+  /* ---------- 終わり ---------- */
+
+  function finish(kind) {
+    mode = 'end';
+    banner.title.textContent = kind === 'clear' ? 'クリア！' : 'やられた…';
+    banner.sub.textContent = `★ ${world.stars}/${level.stars}　じかん ${mmss(world.t)}`;
+    banner.box.hidden = false;
+    hint();
+  }
+
+  /* ---------- まわす ---------- */
+
+  const meter = { gaps: [], work: [], moving: 0 };
+  const mean = (list) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : 0);
+
+  JB.onFrame((now, dt) => {
+    if (state.scene !== 'play' || document.hidden || !world) return;
+    clock = now;
+    const started = performance.now();
+    if (mode === 'play') {
+      // 画面のコマがいくつ落ちても、物理は決まった刻みで進める
+      acc += dt;
+      let steps = 0;
+      while (acc >= DT && steps < 12) {
+        for (const [type, arg] of JB.stepWorld(world, input, state.level, PHYS)) {
+          if (type === 'star' && starEls[arg]) starEls[arg].classList.add('got');
+          else if (type === 'clear' || type === 'over') finish(type);
+        }
+        acc -= DT;
+        steps++;
+        if (mode !== 'play') break;
+      }
+      if (steps === 12) acc = 0;
+    } else if (mode === 'talk' && talk && talk.typed < talk.chars.length) {
+      // 出し切ったら、もう作り直さない。こたえ のボタンが、押している間に入れ替わらないように
+      talk.typed = Math.min(talk.chars.length, talk.typed + dt * 42);
+      if (Math.floor(talk.typed) !== talk.shown) {
+        talk.shown = Math.floor(talk.typed);
+        showLine();
+      }
+    }
+    draw(dt);
+    meter.work.push(performance.now() - started);
+    if (dt > 0) meter.gaps.push(dt * 1000);
+    if (meter.gaps.length > 120) meter.gaps.shift();
+    if (meter.work.length > 120) meter.work.shift();
+  });
+
+  function meterText() {
+    if (meter.gaps.length < 20) return '計っている…';
+    const gap = mean(meter.gaps);
+    return [
+      `フレーム間隔  平均 ${gap.toFixed(1)}ms・最大 ${Math.max(...meter.gaps).toFixed(1)}ms（${(1000 / gap).toFixed(0)}fps）`,
+      `1 コマの仕事  ${mean(meter.work).toFixed(2)}ms`,
+      `動かしている絵  ${meter.moving}/${world.enemies.length + (actors.npc ? 2 : 1)} 体`,
+      `面の DOM 要素  ${nodes.toLocaleString('ja-JP')}`,
+    ].join('\n');
+  }
+
+  setInterval(() => {
+    if (state.scene !== 'play' || !world) return;
+    $('#pl-meter').textContent = meterText();
+    if (meter.gaps.length < 60) return;
+    const name = `てき ${world.enemies.length} 体・${state.ui.cull ? '画面の外は止める' : '全部動かす'}`;
+    JB.measures[name] = `フレーム間隔 平均 ${mean(meter.gaps).toFixed(1)}ms・最大 ${Math.max(...meter.gaps).toFixed(1)}ms、1 コマの仕事 ${mean(meter.work).toFixed(2)}ms、動かしている絵 ${meter.moving} 体、DOM 要素 ${nodes}`;
+  }, 500);
+
+  /* ---------- 入力 ---------- */
+
+  const KEYS = {
+    ArrowLeft: 'left', a: 'left', A: 'left',
+    ArrowRight: 'right', d: 'right', D: 'right',
+    ' ': 'jump', ArrowUp: 'jump', w: 'jump', W: 'jump', z: 'jump', Z: 'jump',
+  };
+  const typing = (target) => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
+
+  window.addEventListener('keydown', (event) => {
+    if (state.scene !== 'play' || typing(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
+    const k = event.key;
+    const onButton = event.target instanceof HTMLButtonElement;
+    if (mode === 'talk') {
+      if (k === ' ' || k === 'e' || k === 'E' || (k === 'Enter' && !onButton)) advanceTalk();
+      else if (k === 'ArrowUp' || k === 'ArrowLeft') moveChoice(-1);
+      else if (k === 'ArrowDown' || k === 'ArrowRight') moveChoice(1);
+      else return;
+      event.preventDefault();
+      return;
+    }
+    if (mode === 'end') {
+      if (k === ' ' || k === 'r' || k === 'R' || (k === 'Enter' && !onButton)) {
+        restart();
+        event.preventDefault();
+      }
+      return;
+    }
+    if (KEYS[k]) {
+      input[KEYS[k]] = true;
+      event.preventDefault();
+    } else if (k === 'e' || k === 'E' || (k === 'Enter' && !onButton)) {
+      tryTalk();
+      event.preventDefault();
+    } else if (k === 'r' || k === 'R') {
+      restart();
+    }
+  });
+  window.addEventListener('keyup', (event) => {
+    if (KEYS[event.key]) input[KEYS[event.key]] = false;
+  });
+  window.addEventListener('blur', () => {
+    input.left = input.right = input.jump = false;
+    hint();
+  });
+  window.addEventListener('focus', hint);
+
+  // 画面のボタン。指を置いている間だけ、押している
+  const pad = $('#pl-pad');
+  const padDown = (event) => {
+    const node = event.target.closest('[data-pad]');
+    if (!node || node.disabled) return;
+    event.preventDefault();
+    const name = node.dataset.pad;
+    if (name === 'talk') {
+      if (mode === 'talk') advanceTalk();
+      else tryTalk();
+      return;
+    }
+    if (mode === 'end') {
+      if (name === 'jump') restart();
+      return;
+    }
+    if (mode === 'talk') {
+      if (name === 'jump') advanceTalk();
+      else moveChoice(name === 'left' ? -1 : 1);
+      return;
+    }
+    node.setPointerCapture(event.pointerId);
+    node.classList.add('down');
+    input[name] = true;
+  };
+  const padUp = (event) => {
+    const node = event.target.closest('[data-pad]');
+    if (!node) return;
+    node.classList.remove('down');
+    const name = node.dataset.pad;
+    if (name !== 'talk') input[name] = false;
+  };
+  pad.addEventListener('pointerdown', padDown);
+  pad.addEventListener('pointerup', padUp);
+  pad.addEventListener('pointercancel', padUp);
+  pad.addEventListener('contextmenu', (event) => event.preventDefault());
+
+  prompt.addEventListener('click', tryTalk);
+  dialog.box.addEventListener('click', (event) => {
+    const choice = event.target.closest('[data-choice]');
+    advanceTalk(choice ? Number(choice.dataset.choice) : undefined);
+  });
+  $('#pl-again').addEventListener('click', () => {
+    restart();
+    view.focus();
+  });
+  $('#pl-restart').addEventListener('click', () => {
+    restart();
+    view.focus();
+  });
+
+  /* ---------- 数値の欄 ---------- */
+
+  const CROWDS = [
+    [0, 'そのまま'],
+    [30, '30'],
+    [100, '100'],
+  ];
+
+  function showControls() {
+    JB.pressed($('#pl-crowd'), (node) => Number(node.dataset.crowd) === state.ui.crowd);
+    $('#pl-cull').checked = state.ui.cull;
+    $('#pl-flip').checked = state.ui.flip;
+  }
+
+  JB.inits.push(() => {
+    const crowd = $('#pl-crowd');
+    for (const [n, label] of CROWDS) crowd.append(JB.button(label, { 'data-crowd': n, style: 'padding: 1px 10px; font-size: 12px' }));
+    crowd.addEventListener('click', (event) => {
+      const n = event.target.closest('[data-crowd]')?.dataset.crowd;
+      if (n === undefined) return;
+      state.ui.crowd = Number(n);
+      restart();
+      showControls();
+      hint();
+      view.focus();
+    });
+    $('#pl-cull').addEventListener('change', (event) => {
+      state.ui.cull = event.target.checked;
+      meter.gaps.length = 0;
+      meter.work.length = 0;
+      JB.save();
+      view.focus({ preventScroll: true });
+    });
+    $('#pl-flip').addEventListener('change', (event) => {
+      state.ui.flip = event.target.checked;
+      JB.save();
+      view.focus({ preventScroll: true });
+    });
+    new ResizeObserver(resize).observe(view);
+    buildWorld();
+    showControls();
+    hint();
+  });
+
+  JB.on('level', buildWorld);
+  JB.on('all', () => {
+    buildWorld();
+    showControls();
+  });
+  JB.on('scene', (scene) => {
+    input.left = input.right = input.jump = false;
+    if (scene !== 'play') return;
+    resize();
+    // 押したボタンに残った焦点で、Space が「もう一度押す」にならないように
+    view.focus({ preventScroll: true });
+  });
+
+  // 確かめるための入口
+  JB.play = {
+    get world() { return world; },
+    get mode() { return mode; },
+    get talk() { return talk; },
+    get cam() { return cam; },
+    get viewW() { return viewW; },
+    get npcAt() { return npcAt; },
+    get actors() { return actors; },
+    input, meter, restart, tryTalk, advanceTalk,
+  };
+})();
+</script>
+
+<script>
+/* =====================================================================
+   4. かく。部位ごとに線を引く。step15-pen-rig.html のエディタから、測るための欄を外したもの
+   ===================================================================== */
+(() => {
+  'use strict';
+  const JB = window.JB;
+  const { state, $, el, svg, button, RAW, R, WIDTHS, CAST, P_MID } = JB;
+
+  const who = () => state.ui.who;
+  const rig = () => JB.rigOf(who());
+  const drawing = () => state.drawings[who()];
+  const slotId = () => state.ui.slot[who()];
+  const pivotOf = (slot) => drawing().pivots[slot.id] || slot.pivot;
+  const brush = () => Math.min(state.ui.brush, drawing().palette.length);
+
+  const history = Object.fromEntries(Object.keys(CAST).map((id) => [id, { undo: [], redo: [] }]));
+  let sawPen = false;
+
+  /** 線は書き換えないので、覚えておくのは配列の写しだけで済む。 */
+  function snapshot() {
+    const d = drawing();
+    return {
+      palette: d.palette.map((entry) => ({ ...entry })),
+      parts: Object.fromEntries(Object.entries(d.parts).map(([id, list]) => [id, list.slice()])),
+      pivots: { ...d.pivots },
+      sample: d.sample,
+    };
+  }
+
+  function change(mutate) {
+    const h = history[who()];
+    h.undo.push(snapshot());
+    if (h.undo.length > 300) h.undo.shift();
+    h.redo.length = 0;
+    mutate(drawing());
+    drawing().sample = false;
+    refresh();
+  }
+
+  function undo() {
+    const h = history[who()];
+    if (h.undo.length === 0) return;
+    h.redo.push(snapshot());
+    state.drawings[who()] = h.undo.pop();
+    refresh();
+  }
+
+  function redo() {
+    const h = history[who()];
+    if (h.redo.length === 0) return;
+    h.undo.push(snapshot());
+    state.drawings[who()] = h.redo.pop();
+    refresh();
+  }
+
+  /* ---------- 紙 ---------- */
+
+  const sheet = $('#dr-sheet');
+  sheet.setAttribute('viewBox', `0 0 ${R} ${R}`);
+  const layer = {
+    guides: svg('g'),
+    others: svg('g', { class: 'dr-others' }),
+    current: svg('g'),
+    live: svg('path', { fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+    pivots: svg('g'),
+  };
+  sheet.append(layer.guides, layer.others, layer.current, layer.live, layer.pivots);
+
+  function guideNode(guide, on) {
+    const cls = on ? 'dr-guide on' : 'dr-guide';
+    const [kind, a, b, c, d, e] = guide;
+    if (kind === 'ellipse') return svg('ellipse', { class: cls, cx: a * R, cy: b * R, rx: c * R, ry: d * R });
+    if (kind === 'rect') return svg('rect', { class: cls, x: a * R, y: b * R, width: c * R, height: d * R, rx: e * R });
+    return svg('line', {
+      class: cls, x1: a * R, y1: b * R, x2: c * R, y2: d * R,
+      style: `stroke: var(--guide); stroke-width: ${2 * e * R}; stroke-linecap: round; fill: none`,
+    });
+  }
+
+  function drawSheet() {
+    const now = slotId();
+    const strokes = JB.derived[who()];
+    const ground = rig().ground * R;
+    JB.applyPalette(who(), sheet);
+    layer.guides.replaceChildren(
+      ...rig().slots.map((slot) => guideNode(slot.guide, slot.id === now)),
+      svg('line', { class: 'dr-ground', x1: 0.06 * R, y1: ground, x2: 0.94 * R, y2: ground }),
+    );
+    layer.others.replaceChildren(
+      ...rig().slots.filter((slot) => slot.id !== now).map((slot) => svg('g', null, strokes[slot.id].map((s) => JB.strokeNode(who(), s)))),
+    );
+    layer.current.replaceChildren(...strokes[now].map((s) => JB.strokeNode(who(), s)));
+
+    const marks = [];
+    for (const slot of rig().slots) {
+      const [px, py] = pivotOf(slot);
+      if (slot.id === now) {
+        const r = 0.017 * R;
+        marks.push(
+          svg('circle', { class: 'dr-pivot', cx: px * R, cy: py * R, r }),
+          svg('path', { class: 'dr-pivot', d: `M${px * R - r * 1.7} ${py * R}h${r * 3.4}M${px * R} ${py * R - r * 1.7}v${r * 3.4}` }),
+        );
+      } else {
+        marks.push(svg('circle', { class: 'dr-pivot-dot', cx: px * R, cy: py * R, r: 0.007 * R }));
+      }
+    }
+    layer.pivots.replaceChildren(...marks);
+  }
+
+  /* ---------- 紙に描く ---------- */
+
+  let live = null;
+  let pointer = null;
+  let pivotBefore = null;
+
+  function rawPoint(event) {
+    const b = sheet.getBoundingClientRect();
+    const x = Math.round(JB.clamp((event.clientX - b.left) / b.width, 0, 1) * RAW);
+    const y = Math.round(JB.clamp((event.clientY - b.top) / b.height, 0, 1) * RAW);
+    const none = event.pointerType === 'mouse' || (event.pointerType !== 'pen' && event.pressure === 0);
+    return [x, y, none ? P_MID : Math.round(JB.clamp(event.pressure, 0, 1) * 255)];
+  }
+
+  function drawLive() {
+    if (live === null) {
+      layer.live.setAttribute('d', '');
+      return;
+    }
+    const k = R / RAW;
+    const points = [];
+    for (let i = 0; i < live.pts.length; i += 3) points.push(JB.r2(live.pts[i] * k), JB.r2(live.pts[i + 1] * k));
+    let d = points.length >= 2 ? `M${points[0]} ${points[1]}` : '';
+    for (let i = 2; i < points.length; i += 2) d += `L${points[i]} ${points[i + 1]}`;
+    if (points.length === 2) d += 'l0.01 0';
+    const paint = JB.paintOf(who(), live.c);
+    layer.live.setAttribute('d', d);
+    layer.live.setAttribute('stroke', paint);
+    layer.live.setAttribute('stroke-width', live.fill ? 2 : WIDTHS[live.w]);
+    layer.live.setAttribute('fill', live.fill ? paint : 'none');
+    layer.live.setAttribute('fill-opacity', live.fill ? 0.45 : 1);
+  }
+
+  function segmentDistance(x, y, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 === 0 ? 0 : JB.clamp(((x - ax) * dx + (y - ay) * dy) / len2, 0, 1);
+    return Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+  }
+
+  function inside(P, x, y) {
+    let hit = false;
+    for (let i = 0, j = P.length - 3; i < P.length; j = i, i += 3) {
+      if (P[i + 1] > y !== P[j + 1] > y && x < ((P[j] - P[i]) * (y - P[i + 1])) / (P[j + 1] - P[i + 1]) + P[i]) hit = !hit;
+    }
+    return hit;
+  }
+
+  function touches(s, x, y, reach) {
+    const P = s.pts;
+    const near = reach + (s.fill ? 0 : (WIDTHS[s.w] * RAW) / 1024 / 2);
+    if (P.length === 3) return Math.hypot(P[0] - x, P[1] - y) <= near;
+    for (let i = 0; i + 5 < P.length; i += 3) {
+      if (segmentDistance(x, y, P[i], P[i + 1], P[i + 3], P[i + 4]) <= near) return true;
+    }
+    return s.fill && inside(P, x, y);
+  }
+
+  function eraseAt([x, y]) {
+    const b = sheet.getBoundingClientRect();
+    const reach = (10 / b.width) * RAW;
+    const hit = drawing().parts[slotId()].filter((s) => touches(s, x, y, reach));
+    if (hit.length === 0) return;
+    change((d) => {
+      d.parts[slotId()] = d.parts[slotId()].filter((s) => !hit.includes(s));
+    });
+  }
+
+  function movePivot([x, y]) {
+    drawing().pivots[slotId()] = [x / RAW, y / RAW];
+    drawSheet();
+  }
+
+  sheet.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || pointer !== null) return;
+    if (event.pointerType === 'pen') sawPen = true;
+    // ペンを使っている間は、置いた手のひらで描かない
+    if (event.pointerType === 'touch' && sawPen) return;
+    event.preventDefault();
+    sheet.setPointerCapture(event.pointerId);
+    pointer = event.pointerId;
+    const at = rawPoint(event);
+    if (state.ui.tool === 'eraser') {
+      eraseAt(at);
+    } else if (state.ui.tool === 'pivot') {
+      pivotBefore = snapshot();
+      movePivot(at);
+    } else {
+      live = { c: brush(), w: state.ui.width, fill: state.ui.tool === 'fill', pts: at };
+      drawLive();
+    }
+  });
+
+  sheet.addEventListener('pointermove', (event) => {
+    if (event.pointerId !== pointer) return;
+    const batch = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
+    const events = batch.length > 0 ? batch : [event];
+    if (state.ui.tool === 'eraser') {
+      eraseAt(rawPoint(event));
+    } else if (state.ui.tool === 'pivot') {
+      movePivot(rawPoint(event));
+    } else if (live !== null) {
+      for (const each of events) {
+        const [x, y, p] = rawPoint(each);
+        const n = live.pts.length;
+        if (live.pts[n - 3] === x && live.pts[n - 2] === y) continue;
+        live.pts.push(x, y, p);
+      }
+      drawLive();
+    }
+  });
+
+  function lift(event) {
+    if (event.pointerId !== pointer) return;
+    pointer = null;
+    if (state.ui.tool === 'pivot' && pivotBefore !== null) {
+      const h = history[who()];
+      h.undo.push(pivotBefore);
+      h.redo.length = 0;
+      pivotBefore = null;
+      drawing().sample = false;
+      refresh();
+    } else if (live !== null) {
+      const done = live;
+      live = null;
+      drawLive();
+      change((d) => d.parts[slotId()].push(done));
+    }
+  }
+  sheet.addEventListener('pointerup', lift);
+  sheet.addEventListener('pointercancel', lift);
+  sheet.addEventListener('contextmenu', (event) => event.preventDefault());
+
+  /* ---------- 動きの確認 ---------- */
+
+  let preview = null;
+  function buildPreview() {
+    if (preview) JB.dropFigure(preview);
+    preview = JB.makeFigure(who(), true);
+    $('#dr-big').replaceChildren(preview.root);
+  }
+
+  /** 動きの確認に出す動き。その かた に無いものは出さない。 */
+  const previewClips = () => [...JB.CLIPS, 'air', 'talk'].filter((id) => rig().clips[id]);
+  const clipId = () => (rig().clips[state.ui.clip] ? state.ui.clip : 'walk');
+
+  JB.onFrame((now) => {
+    if (state.scene !== 'draw' || !preview) return;
+    const clip = rig().clips[clipId()];
+    // 「くうちゅう」は、時刻では進まない動き。見るために、上がってから落ちるまでを 1.2 秒でなぞる
+    const u = clip.ms > 0 ? JB.phaseOf(clip, now) : (now % 1200) / 1200;
+    JB.poseFigure(preview, JB.poseAt(rig(), clipId(), u, drawing().pivots, null));
+  });
+
+  /* ---------- 部品 ---------- */
+
+  function showParts() {
+    const d = drawing();
+    $('#dr-parts').replaceChildren(
+      ...rig().list.map((id) => {
+        const node = button(rig().byId[id].label, { 'data-slot': id, 'aria-pressed': String(id === slotId()) });
+        node.append(el('small', { text: String(d.parts[id].length) }));
+        return node;
+      }),
+    );
+  }
+
+  function showSwatches() {
+    const palette = drawing().palette;
+    $('#dr-swatches').replaceChildren(
+      ...palette.map((entry, i) => {
+        const label = JB.COLOUR_LABEL[entry.id] || entry.id;
+        const node = el('button', { type: 'button', class: 'dr-sw', 'data-brush': i + 1, title: label, 'aria-label': label, 'aria-pressed': String(i + 1 === brush()) });
+        node.style.setProperty('--sw', entry.hex);
+        return node;
+      }),
+    );
+    $('#dr-recolour').value = palette[brush() - 1].hex;
+  }
+
+  function showControls() {
+    JB.pressed($('#dr-cast'), (node) => node.dataset.who === who());
+    JB.pressed($('#dr-toolset'), (node) => node.dataset.tool === state.ui.tool);
+    JB.pressed($('#dr-widths'), (node) => Number(node.dataset.width) === state.ui.width);
+    JB.pressed($('#dr-clips'), (node) => node.dataset.clip === clipId());
+    const h = history[who()];
+    $('#dr-undo').disabled = h.undo.length === 0;
+    $('#dr-redo').disabled = h.redo.length === 0;
+    sheet.style.cursor = state.ui.tool === 'pivot' ? 'move' : state.ui.tool === 'eraser' ? 'cell' : 'crosshair';
+    showSwatches();
+
+    const tool = { pen: 'ペンで描く', fill: 'かこんだ中をぬる', eraser: 'さわった線を消す', pivot: '回る中心（◎）を動かす' }[state.ui.tool];
+    $('#dr-status').replaceChildren(
+      el('b', { text: `${CAST[who()].label} の ${rig().byId[slotId()].label}` }),
+      `　${tool}。点線は地面。`,
+      drawing().sample ? '　いまの絵は、コードで引いたみほん。' : '',
+    );
+  }
+
+  /** 絵が変わった。画面にある、この人の絵を全部描き直す。あそぶ場面のものも。 */
+  function refresh() {
+    JB.refreshWho(who());
+    drawSheet();
+    showParts();
+    showControls();
+    JB.save();
+  }
+
+  /** 描く相手か、絵そのものが入れ替わった。 */
+  function reload() {
+    $('#dr-clips').replaceChildren(...previewClips().map((id) => button(rig().clips[id].label, { 'data-clip': id })));
+    buildPreview();
+    drawSheet();
+    showParts();
+    showControls();
+  }
+
+  const say = (text) => {
+    $('#dr-say').textContent = text;
+  };
+
+  JB.inits.push(() => {
+    const cast = $('#dr-cast');
+    for (const [id, c] of Object.entries(CAST)) cast.append(button(c.label, { 'data-who': id }));
+    cast.addEventListener('click', (event) => {
+      const id = event.target.closest('[data-who]')?.dataset.who;
+      if (!id || id === who()) return;
+      state.ui.who = id;
+      reload();
+      JB.save();
+    });
+
+    $('#dr-parts').addEventListener('click', (event) => {
+      const id = event.target.closest('[data-slot]')?.dataset.slot;
+      if (!id) return;
+      state.ui.slot[who()] = id;
+      drawSheet();
+      showParts();
+      showControls();
+      JB.save();
+    });
+
+    $('#dr-toolset').addEventListener('click', (event) => {
+      const tool = event.target.closest('[data-tool]')?.dataset.tool;
+      if (!tool) return;
+      state.ui.tool = tool;
+      showControls();
+    });
+
+    const widths = $('#dr-widths');
+    WIDTHS.forEach((w, i) => {
+      const node = button('', { 'data-width': i, 'aria-label': `ふとさ ${w}`, title: `ふとさ ${w}` });
+      const dot = el('i');
+      const size = Math.max(3, Math.round((w * 640) / 1024 / 2));
+      dot.style.width = `${size}px`;
+      dot.style.height = `${size}px`;
+      node.append(dot);
+      widths.append(node);
+    });
+    widths.addEventListener('click', (event) => {
+      const w = event.target.closest('[data-width]')?.dataset.width;
+      if (w === undefined) return;
+      state.ui.width = Number(w);
+      showControls();
+    });
+
+    $('#dr-swatches').addEventListener('click', (event) => {
+      const index = event.target.closest('[data-brush]')?.dataset.brush;
+      if (index === undefined) return;
+      state.ui.brush = Number(index);
+      if (state.ui.tool === 'eraser' || state.ui.tool === 'pivot') state.ui.tool = 'pen';
+      showControls();
+    });
+    $('#dr-recolour').addEventListener('input', (event) => {
+      const hex = event.target.value;
+      if (!JB.HEX_PATTERN.test(hex)) return;
+      // 色を作り直す。線が持っているのは色番号だけなので、線のデータは変わらない
+      drawing().palette[brush() - 1].hex = hex.toLowerCase();
+      JB.recolourWho(who());
+      JB.applyPalette(who(), sheet);
+      showSwatches();
+      JB.save();
+    });
+
+    $('#dr-undo').addEventListener('click', undo);
+    $('#dr-redo').addEventListener('click', redo);
+    $('#dr-clear-part').addEventListener('click', () => {
+      if (drawing().parts[slotId()].length > 0) change((d) => (d.parts[slotId()] = []));
+    });
+    $('#dr-clear-all').addEventListener('click', () => {
+      change((d) => {
+        for (const slot of rig().slots) d.parts[slot.id] = [];
+        d.pivots = {};
+      });
+    });
+    $('#dr-sample').addEventListener('click', () => {
+      change((d) => Object.assign(d, JB.sampleDrawing(who())));
+      drawing().sample = true;
+      showControls();
+    });
+
+    $('#dr-clips').addEventListener('click', (event) => {
+      const id = event.target.closest('[data-clip]')?.dataset.clip;
+      if (!id) return;
+      state.ui.clip = id;
+      showControls();
+      JB.save();
+    });
+    $('#dr-play').addEventListener('click', () => JB.go('play'));
+
+    $('#dr-load').addEventListener('click', () => {
+      const parsed = JB.parseStep15($('#dr-io').value, CAST[who()].rig);
+      if (!parsed.ok) {
+        say(`読みこめなかった（${parsed.at}）`);
+        return;
+      }
+      const h = history[who()];
+      h.undo.push(snapshot());
+      h.redo.length = 0;
+      state.drawings[who()] = parsed.value;
+      state.ui.brush = 1;
+      refresh();
+      say(`${CAST[who()].label} に読みこんだ。`);
+    });
+
+    window.addEventListener('keydown', (event) => {
+      if (state.scene !== 'draw' || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.target instanceof HTMLTextAreaElement) return;
+      const key = event.key.toLowerCase();
+      if (key === 'z' && !event.shiftKey) undo();
+      else if ((key === 'z' && event.shiftKey) || key === 'y') redo();
+      else return;
+      event.preventDefault();
+    });
+
+    reload();
+  });
+
+  JB.on('all', () => {
+    for (const h of Object.values(history)) {
+      h.undo.length = 0;
+      h.redo.length = 0;
+    }
+    reload();
+  });
+
+  JB.draw = { history };
+})();
+</script>
+
+<script>
+/* =====================================================================
+   5. マップ・おはなし・データ、そして始めるところ
+   ===================================================================== */
+(() => {
+  'use strict';
+  const JB = window.JB;
+  const { state, $, el, button, COLS, ROWS, TILES, FLAGS, TALK, CAST } = JB;
+
+  /* ---------- マップ ---------- */
+
+  const grid = $('#mp-grid');
+  const cells = [];
+  const MARK = { S: 'ス', N: 'と', E: 'て' };
+
+  function showCell(c, r) {
+    const k = state.level[r][c];
+    const node = cells[r * COLS + c];
+    node.dataset.k = k;
+    node.textContent = MARK[k] || '';
+  }
+
+  function showLevel() {
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) showCell(c, r);
+    const level = JB.readLevel(state.level);
+    $('#mp-count').textContent = `ほし ${level.stars}・てき ${level.enemies.length}・ともだち ${level.npc ? 1 : 0}・ゴール ${level.goal ? 1 : 0}`;
+    const lacks = [];
+    if (!state.level.some((row) => row.includes('S'))) lacks.push('スタートが無い（左上から始まる）');
+    if (!level.goal) lacks.push('ゴールが無い');
+    $('#mp-say').textContent = lacks.join('。');
+    JB.pressed($('#mp-palette'), (node) => node.dataset.tile === state.ui.tile);
+  }
+
+  /** 1 ます置く。1 つしか置けないものは、前のを消す。変わったら true。 */
+  function paint(c, r) {
+    const k = state.ui.tile;
+    if (c < 0 || c >= COLS || r < 0 || r >= ROWS || state.level[r][c] === k) return false;
+    const rows = state.level.map((row) => row.split(''));
+    const touched = [[c, r]];
+    if (TILES.find((t) => t.k === k).one) {
+      for (let rr = 0; rr < ROWS; rr++) {
+        for (let cc = 0; cc < COLS; cc++) {
+          if (rows[rr][cc] !== k) continue;
+          rows[rr][cc] = '.';
+          touched.push([cc, rr]);
+        }
+      }
+    }
+    rows[r][c] = k;
+    state.level = rows.map((row) => row.join(''));
+    for (const [cc, rr] of touched) showCell(cc, rr);
+    return true;
+  }
+
+  let painting = null;
+  let dirty = false;
+
+  function cellAt(event) {
+    const b = grid.getBoundingClientRect();
+    return [Math.floor(((event.clientX - b.left) / b.width) * COLS), Math.floor(((event.clientY - b.top) / b.height) * ROWS)];
+  }
+
+  /** 置き終わった。あそぶ場面の面を作り直す。 */
+  function commitLevel() {
+    if (!dirty) return;
+    dirty = false;
+    showLevel();
+    JB.emit('level');
+    JB.save();
+  }
+
+  /* ---------- おはなし ---------- */
+
+  const tree = $('#tk-tree');
+  const KIND = { say: 'せりふ', ask: 'しつもん', give: 'わたす', if: 'もし' };
+
+  function mini(text, label, disabled, act) {
+    const node = el('button', { type: 'button', class: 'tk-mini', text });
+    if (label) node.setAttribute('aria-label', label);
+    node.disabled = disabled;
+    node.addEventListener('click', act);
+    return node;
+  }
+
+  function select(options, value, label, act) {
+    const node = el('select', { 'aria-label': label });
+    for (const [id, text] of options) {
+      const option = el('option', { value: id, text });
+      option.selected = id === value;
+      node.append(option);
+    }
+    node.addEventListener('change', () => act(node.value));
+    return node;
+  }
+
+  /** 文を書く欄。打っている間は、木を作り直さない（焦点が外れるので）。 */
+  function textInput(holder, label) {
+    const node = el('input', { type: 'text', maxlength: TALK.text, 'aria-label': label, placeholder: label });
+    node.value = holder.text;
+    node.addEventListener('input', () => {
+      holder.text = node.value.slice(0, TALK.text);
+      scriptEdited();
+    });
+    return node;
+  }
+
+  const whoSelect = (line) =>
+    select(JB.SPEAKERS.map((id) => [id, CAST[id].label]), line.who, 'だれが話すか', (value) => {
+      line.who = value;
+      scriptEdited();
+    });
+  const flagSelect = (line) =>
+    select(FLAGS.map((f) => [f.id, f.label]), line.flag, 'どの しるし か', (value) => {
+      line.flag = value;
+      scriptEdited();
+    });
+
+  function rowNode(list, i, depth) {
+    const line = list[i];
+    const head = el('div', { class: 'tk-line' }, [el('span', { class: 'tk-kind', text: KIND[line.t] })]);
+    if (line.t === 'say' || line.t === 'ask') head.append(whoSelect(line), textInput(line, line.t === 'ask' ? 'しつもん の 文' : 'せりふ'));
+    if (line.t === 'give') head.append(flagSelect(line), el('span', { class: 'tk-label', text: 'を わたす' }));
+    if (line.t === 'if') head.append(flagSelect(line), el('span', { class: 'tk-label', text: 'を もっていたら' }));
+    head.append(
+      mini('▲', 'うえへ', i === 0, () => {
+        [list[i - 1], list[i]] = [list[i], list[i - 1]];
+        scriptRebuilt();
+      }),
+      mini('▼', 'したへ', i === list.length - 1, () => {
+        [list[i + 1], list[i]] = [list[i], list[i + 1]];
+        scriptRebuilt();
+      }),
+      mini('✕', 'この行を消す', false, () => {
+        list.splice(i, 1);
+        scriptRebuilt();
+      }),
+    );
+    const row = el('div', { class: 'tk-row' }, [head]);
+    if (line.t === 'ask') {
+      line.options.forEach((option, j) => {
+        row.append(
+          el('div', { class: 'tk-line' }, [
+            el('span', { class: 'tk-label', text: `こたえ ${j + 1}` }),
+            textInput(option, `こたえ ${j + 1}`),
+            mini('✕', `こたえ ${j + 1} を消す`, line.options.length <= TALK.minOptions, () => {
+              line.options.splice(j, 1);
+              scriptRebuilt();
+            }),
+          ]),
+          blockNode(option.then, depth + 1),
+        );
+      });
+      row.append(
+        el('div', { class: 'tk-add' }, [
+          mini('＋ こたえ', '', line.options.length >= TALK.maxOptions, () => {
+            line.options.push({ text: 'こたえ', then: [] });
+            scriptRebuilt();
+          }),
+        ]),
+      );
+    }
+    if (line.t === 'if') {
+      row.append(blockNode(line.then, depth + 1), el('span', { class: 'tk-label', text: 'もっていなかったら' }), blockNode(line.else, depth + 1));
+    }
+    return row;
+  }
+
+  function blockNode(list, depth) {
+    const full = JB.countLines(state.script) >= TALK.lines;
+    // 入れ子は TALK.depth 段まで。いちばん深いところには、わかれ道を足せない
+    const deep = depth >= TALK.depth;
+    const add = (line) => () => {
+      list.push(line());
+      scriptRebuilt();
+    };
+    return el('div', { class: 'tk-block' }, [
+      ...list.map((_, i) => rowNode(list, i, depth)),
+      el('div', { class: 'tk-add' }, [
+        mini('＋ せりふ', '', full, add(() => ({ t: 'say', who: 'npc', text: '' }))),
+        mini('＋ しつもん', '', full || deep, add(() => ({ t: 'ask', who: 'npc', text: '', options: [{ text: 'はい', then: [] }, { text: 'いいえ', then: [] }] }))),
+        mini('＋ わたす', '', full, add(() => ({ t: 'give', flag: 'key' }))),
+        mini('＋ もし', '', full || deep, add(() => ({ t: 'if', flag: 'key', then: [], else: [] }))),
+      ]),
+    ]);
+  }
+
+  function showScript() {
+    tree.replaceChildren(blockNode(state.script, 0));
+  }
+
+  function scriptEdited() {
+    $('#tk-count').textContent = `${JB.countLines(state.script)} 行（${TALK.lines} 行まで）・${JB.bytesOf(state.script).toLocaleString('ja-JP')} B`;
+    tryAgain();
+    JB.emit('script');
+    JB.save();
+  }
+
+  function scriptRebuilt() {
+    showScript();
+    scriptEdited();
+  }
+
+  /* ためす。あそぶ場面と同じ読み方で、ここだけで読む。 */
+  const trial = { ops: [], pc: 0, show: null, flags: {}, face: null };
+
+  function showTrial() {
+    const show = trial.show;
+    $('#tk-who').textContent = show && show.kind !== 'got' ? CAST[show.who].label : '';
+    $('#tk-text').textContent = !show ? '（おわり）' : show.kind === 'got' ? `${JB.FLAG_LABEL[show.flag]} を てにいれた！` : show.text;
+    $('#tk-choices').replaceChildren(
+      ...(show && show.kind === 'ask' ? show.options.map((text, i) => el('button', { type: 'button', text, 'data-choice': i })) : []),
+    );
+    $('#tk-next').disabled = !show || show.kind === 'ask';
+    for (const box of $('#tk-flags').querySelectorAll('input')) box.checked = Boolean(trial.flags[box.dataset.flag]);
+  }
+
+  function trialRun(pc) {
+    const s = JB.talkRun(trial.ops, pc, trial.flags);
+    trial.pc = s.pc;
+    trial.flags = s.flags;
+    trial.show = s.show;
+    showTrial();
+  }
+
+  /** はじめから読み直す。しるしは、いま付けてあるものから始める。 */
+  function tryAgain() {
+    trial.ops = JB.compileTalk(state.script);
+    trialRun(0);
+  }
+
+  JB.onFrame((now) => {
+    if (state.scene !== 'talk' || !trial.face) return;
+    const rig = JB.RIGS.humanoid;
+    const clip = trial.show && trial.show.who === 'npc' ? 'talk' : 'idle';
+    JB.poseFigure(trial.face, JB.poseAt(rig, clip, JB.phaseOf(rig.clips[clip], now), state.drawings.npc.pivots, null));
+  });
+
+  /* ---------- データ ---------- */
+
+  const work = () => ({ kind: 'step17-spike-work', v: 1, drawings: state.drawings, level: state.level, script: state.script });
+  const dtSay = (text) => {
+    $('#dt-say').textContent = text;
+  };
+  const num = (n) => n.toLocaleString('ja-JP');
+
+  function showData() {
+    const rows = [];
+    let total = 0;
+    for (const who of Object.keys(CAST)) {
+      const skin = JB.candidateSkin(who);
+      const bytes = JB.bytesOf(skin);
+      const strokes = skin.parts.reduce((n, part) => n + part.strokes.length, 0);
+      const points = skin.parts.reduce((n, part) => n + part.strokes.reduce((m, s) => m + (s.points.length >> 1), 0), 0);
+      total += bytes;
+      rows.push([`${CAST[who].label} の絵（線 ${strokes} 本、点 ${num(points)}）`, `${num(bytes)} B`]);
+    }
+    const level = JB.bytesOf(state.level);
+    const script = JB.bytesOf(state.script);
+    total += level + script;
+    rows.push([`マップ（${COLS}×${ROWS} ます）`, `${num(level)} B`]);
+    rows.push([`おはなし（${JB.countLines(state.script)} 行）`, `${num(script)} B`]);
+    rows.push(['合計（保存する形にしたとき）', `${num(total)} B`]);
+    $('#dt-sizes').replaceChildren(...rows.map(([name, value]) => el('tr', null, [el('th', { text: name }), el('td', { text: value })])));
+
+    const names = Object.keys(JB.measures);
+    $('#dt-measures').replaceChildren(
+      ...(names.length ? names.map((name) => el('li', { text: `${name}: ${JB.measures[name]}` })) : [el('li', { text: 'まだ測っていない' })]),
+    );
+  }
+
+  function report() {
+    const lines = ['[Step 17・18 スパイクの結果]'];
+    for (const row of $('#dt-sizes').children) lines.push(`${row.children[0].textContent}: ${row.children[1].textContent}`);
+    const names = Object.keys(JB.measures);
+    lines.push(names.length ? '測ったこと:' : '測ったこと: まだ無い');
+    for (const name of names) lines.push(`  ${name}: ${JB.measures[name]}`);
+    lines.push(`設定: 画面の外は動かさない ${state.ui.cull ? 'あり' : 'なし'}、向きで絵を裏返す ${state.ui.flip ? 'あり' : 'なし'}`);
+    lines.push(`画面: ${window.innerWidth}x${window.innerHeight}、dpr ${window.devicePixelRatio}`);
+    lines.push(navigator.userAgent);
+    return lines.join('\n');
+  }
+
+  /** 作品ぜんたいが入れ替わった。 */
+  function replaced() {
+    for (const who of Object.keys(CAST)) JB.refreshWho(who);
+    showLevel();
+    showScript();
+    scriptEdited();
+    JB.emit('all');
+    showData();
+    JB.save();
+  }
+
+  /* ---------- 始める ---------- */
+
+  JB.inits.push(() => {
+    // マップ
+    for (let i = 0; i < COLS * ROWS; i++) cells.push(el('div', { class: 'mp-c' }));
+    grid.append(...cells);
+    const palette = $('#mp-palette');
+    for (const tile of TILES) {
+      const node = button('', { 'data-tile': tile.k });
+      node.append(el('i', { class: 'mp-c', 'data-k': tile.k }), tile.label);
+      palette.append(node);
+    }
+    palette.addEventListener('click', (event) => {
+      const k = event.target.closest('[data-tile]')?.dataset.tile;
+      if (!k) return;
+      state.ui.tile = k;
+      showLevel();
+      JB.save();
+    });
+    grid.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      if (paint(...cellAt(event))) dirty = true;
+      if (event.pointerType === 'touch') {
+        // 指は、横になぞるとスクロールになる。1 ますずつ置く
+        commitLevel();
+        return;
+      }
+      event.preventDefault();
+      grid.setPointerCapture(event.pointerId);
+      painting = event.pointerId;
+    });
+    grid.addEventListener('pointermove', (event) => {
+      if (event.pointerId !== painting) return;
+      if (paint(...cellAt(event))) dirty = true;
+    });
+    const stop = (event) => {
+      if (event.pointerId !== painting) return;
+      painting = null;
+      commitLevel();
+    };
+    grid.addEventListener('pointerup', stop);
+    grid.addEventListener('pointercancel', stop);
+    $('#mp-play').addEventListener('click', () => JB.go('play'));
+    $('#mp-sample').addEventListener('click', () => {
+      state.level = JB.sampleLevel();
+      dirty = true;
+      commitLevel();
+    });
+    showLevel();
+
+    // おはなし
+    const flags = $('#tk-flags');
+    for (const flag of FLAGS) {
+      const box = el('input', { type: 'checkbox', 'data-flag': flag.id });
+      box.addEventListener('change', () => {
+        trial.flags = { ...trial.flags, [flag.id]: box.checked };
+        if (!box.checked) delete trial.flags[flag.id];
+        tryAgain();
+      });
+      flags.append(el('label', null, [box, `${flag.label} を もっている`]));
+    }
+    trial.face = JB.makeFigure('npc', true);
+    $('#tk-face').append(trial.face.root);
+    $('#tk-next').addEventListener('click', () => trialRun(trial.pc));
+    $('#tk-choices').addEventListener('click', (event) => {
+      const choice = event.target.closest('[data-choice]');
+      if (choice) trialRun(JB.talkAnswer(trial.ops, trial.pc, Number(choice.dataset.choice)));
+    });
+    $('#tk-again').addEventListener('click', () => {
+      trial.flags = {};
+      tryAgain();
+    });
+    $('#tk-sample').addEventListener('click', () => {
+      state.script = JB.sampleScript();
+      scriptRebuilt();
+    });
+    showScript();
+    $('#tk-count').textContent = `${JB.countLines(state.script)} 行（${TALK.lines} 行まで）・${JB.bytesOf(state.script).toLocaleString('ja-JP')} B`;
+    tryAgain();
+
+    // データ
+    $('#dt-copy').addEventListener('click', () => JB.copyText(JSON.stringify(work()), $('#dt-io'), dtSay, '作品'));
+    $('#dt-report').addEventListener('click', () => JB.copyText(report(), $('#dt-io'), dtSay, '結果'));
+    $('#dt-load').addEventListener('click', () => {
+      const parsed = JB.parseWork($('#dt-io').value);
+      if (!parsed.ok) {
+        dtSay(`読みこめなかった（${parsed.at}）`);
+        return;
+      }
+      Object.assign(state, parsed.value);
+      replaced();
+      dtSay('読みこんだ。');
+    });
+    let armed = 0;
+    $('#dt-reset').addEventListener('click', (event) => {
+      // 消す前に、もう一度押してもらう
+      if (Date.now() - armed > 4000) {
+        armed = Date.now();
+        event.target.textContent = 'もういちど押すと、もどる';
+        setTimeout(() => {
+          event.target.textContent = 'ぜんぶ みほんにもどす';
+        }, 4000);
+        return;
+      }
+      armed = 0;
+      event.target.textContent = 'ぜんぶ みほんにもどす';
+      for (const who of Object.keys(CAST)) state.drawings[who] = JB.sampleDrawing(who);
+      state.level = JB.sampleLevel();
+      state.script = JB.sampleScript();
+      replaced();
+      dtSay('みほんにもどした。');
+    });
+    showData();
+  });
+
+  JB.on('scene', (scene) => {
+    if (scene === 'data') showData();
+    if (scene === 'map') showLevel();
+  });
+
+  $('#jb-tabs').addEventListener('click', (event) => {
+    const scene = event.target.closest('[data-go]')?.dataset.go;
+    if (scene) JB.go(scene);
+  });
+  window.addEventListener('hashchange', () => {
+    const asked = location.hash.slice(1);
+    if (JB.SCENES.includes(asked) && asked !== state.scene) JB.go(asked);
+  });
+
+  function start(hot) {
+    let restored = JB.restore(hot);
+    if (!restored) {
+      try {
+        restored = JB.restore(JSON.parse(localStorage.getItem(JB.STORE_KEY) || 'null'));
+      } catch {
+        restored = false;
+      }
+    }
+    for (const who of Object.keys(CAST)) JB.refreshWho(who);
+    for (const init of JB.inits) init();
+    const asked = location.hash.slice(1);
+    JB.go(JB.SCENES.includes(asked) ? asked : state.scene);
+    requestAnimationFrame(JB.tick);
+  }
+
+  // ページが新しい版に差し替わっても、作ったものが消えないように預けておく
+  const hot = window.claude && window.claude.hot;
+  if (hot && typeof hot.snapshot === 'function') hot.snapshot(() => JB.persisted());
+  if (hot && typeof hot.ready === 'function') hot.ready(start);
+  else start((hot && hot.data) || {});
+})();
+</script>
+
+</body>
+</html>
