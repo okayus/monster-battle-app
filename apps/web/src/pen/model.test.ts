@@ -382,6 +382,14 @@ describe("taking back and putting back", () => {
     expect(canRedo(redo(redo(back)))).toBe(false);
   });
 
+  it("takes back what was put back", () => {
+    const one = draw(newPen(), ACROSS);
+    const two = draw(one, TRIANGLE);
+    const again = redo(undo(two));
+    expect(again.parts).toEqual(two.parts);
+    expect(undo(again).parts).toEqual(one.parts);
+  });
+
   it("has nothing to put back once something else is drawn", () => {
     const back = undo(draw(newPen(), ACROSS));
     expect(canRedo(back)).toBe(true);
@@ -482,6 +490,13 @@ describe("saving and opening", () => {
     expect(canRedo(opened)).toBe(false);
   });
 
+  it("opens a skin with the palette it was saved with, not the editor's", () => {
+    // The strokes say which colour by its number in that palette.
+    const palette = [{ id: "ink", hex: "#101010" }];
+    const saved = accepted({ ...draw(newPen(), ACROSS), name: "other", palette });
+    expect(fromSkin(saved).palette).toEqual(palette);
+  });
+
   it("shows the drawing as the server will hand it back", () => {
     const state = rename(draw(newPen(), ACROSS), "shown");
     expect(drawn(state)).toEqual(toRenderable(accepted(state)));
@@ -501,6 +516,8 @@ describe("saving and opening", () => {
     expect(whyNotSaved(draw(newPen(), ACROSS))).toBe("no_name");
     expect(whyNotSaved(rename(draw(newPen(), ACROSS), "   "))).toBe("no_name");
     expect(whyNotSaved(draw(blank, ACROSS))).toBeNull();
+    // Something is drawn, whichever part is being looked at.
+    expect(whyNotSaved(selectPart(draw(blank, ACROSS), "head"))).toBeNull();
   });
 
   it("calls a drawing too large exactly when the server would", () => {
@@ -516,6 +533,26 @@ describe("saving and opening", () => {
     expect(refused.ok ? null : refused.error.kind).toBe("too_large");
     // One stroke fewer fits again.
     expect(whyNotSaved(undo(state))).toBeNull();
+  });
+
+  it("can save a drawing that is exactly as large as a skin may be", () => {
+    const room = (s: PenState) => SKIN_SPEC.maxBytes - Math.round(fullness(s) * SKIN_SPEC.maxBytes);
+    let state = draw(rename(newPen(), "x"), ACROSS);
+    // Whole lines while they fit, then one as long as still fits, found by halving…
+    for (let n = 0; room(draw(state, zigzag(SIZE, n * 10))) >= 0; n++) {
+      state = draw(state, zigzag(SIZE, n * 10));
+    }
+    let most = 0;
+    for (let step = SIZE / 2; step >= 1; step /= 2) {
+      if (room(draw(state, zigzag(most + step, 900))) >= 0) most += step;
+    }
+    if (most > 0) state = draw(state, zigzag(most, 900));
+    // …and the name for the last few bytes.
+    state = rename(state, "x".repeat(1 + room(state)));
+
+    expect(fullness(state)).toBe(1);
+    expect(whyNotSaved(state)).toBeNull();
+    expect(accepted(state)).toEqual(toSkin(state));
   });
 });
 

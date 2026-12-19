@@ -44,6 +44,7 @@ describe("parseRoute", () => {
     ["an empty id", "#/pen/"],
     ["an id with a query", "#/pen/abc?x=1"],
     ["something after the id", "#/pen/abc/def"],
+    ["an id longer than any id", `#/pen/${"a".repeat(65)}`],
     ["a longer word that starts the same way", "#/pencil"],
   ])("does not take %s for the pen editor", (_label, hash) => {
     expect(parseRoute(hash)).toEqual({ screen: "map" });
