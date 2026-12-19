@@ -163,7 +163,7 @@ const door: CSSProperties = {
  * picture is not worth stopping a walk for.
  */
 function PlayerMarker({ worn }: { worn: WornLook | null }) {
-  if (worn === null || worn.look.formatVersion !== 1) return <div data-player style={dot} />;
+  if (worn === null) return <div data-player style={dot} />;
   return (
     <div data-player style={figure}>
       <Playing skin={worn.look} colours={worn.appearance.colours} />

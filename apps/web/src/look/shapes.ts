@@ -44,7 +44,7 @@ function rectMarkup([x, y, w, h]: Rect): string {
 function strokeMarkup(stroke: Stroke): string {
   const d = pathD(stroke.points, stroke.kind === "fill");
   if (stroke.kind === "fill") return `<path d="${d}"/>`;
-  return `<path d="${d}" fill="none" stroke="#000" stroke-width="${Number(stroke.width)}"/>`;
+  return `<path d="${d}" stroke="#000" stroke-width="${Number(stroke.width)}"/>`;
 }
 
 /**

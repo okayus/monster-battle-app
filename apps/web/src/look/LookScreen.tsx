@@ -118,10 +118,10 @@ function Wardrobe({
   const look = composeAppearance(appearance, drawings);
   const colours = look === undefined ? [] : coloursOf(look);
   const fits = fitting(appearance, drawings);
-  const toSend = look === undefined ? fits : trimmed(appearance, look);
-  // A skin drawn in lines is worn whole: there is no part of it to replace.
-  const wornWhole = drawings.get(appearance.skinId)?.formatVersion === 2;
+  const toSend = look === undefined ? fits : trimmed(fits, look);
   const partSkins = swappable(skins, appearance.skinId, drawings);
+  // A skin drawn in lines is worn whole: there is no part of it to replace.
+  const wornWhole = partSkins.length > 0 && look?.formatVersion === 2;
 
   /** Every choice goes through here: what is on screen is no longer what was saved. */
   const choose = (next: Appearance) => {

@@ -53,7 +53,7 @@ export function skinRow(
     id,
     ownerId,
     name: skin.name,
-    formatVersion: skin.formatVersion,
+    formatVersion: 1,
     source: JSON.stringify(skin),
     // The expensive step (for a dot skin, merging cells into rectangles)
     // happens here, once, so that reading a skin never has to do it.

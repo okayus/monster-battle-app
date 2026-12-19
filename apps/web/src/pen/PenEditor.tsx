@@ -135,7 +135,7 @@ export function PenEditor({
       const shortcut = shortcutOf(event);
       if (shortcut === null) return;
       event.preventDefault();
-      onChange(shortcut === "undo" ? redo : undo);
+      onChange(shortcut === "undo" ? undo : redo);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -165,7 +165,7 @@ export function PenEditor({
                 type="button"
                 aria-pressed={state.slot === slot}
                 style={choice(state.slot === slot)}
-                onClick={() => onChange((s) => selectPart(s, slot))}
+                onClick={() => onChange((s) => selectPart(s, s.slot))}
               >
                 {RIG_PART_NAMES[slot]}
               </button>
@@ -201,7 +201,7 @@ export function PenEditor({
           </div>
 
           <div style={row}>
-            <button type="button" onClick={() => onChange((s) => (s.name === "\u0000" ? clearPart(s) : s))}>
+            <button type="button" onClick={() => onChange(clearPart)}>
               このパーツを消す
             </button>
             {confirmingReset ? (
@@ -292,7 +292,7 @@ export function PenEditor({
                 aria-pressed={state.colour === i + 1}
                 data-colour={entry.id}
                 style={swatch(entry.hex, state.colour === i + 1)}
-                onClick={() => onChange((s) => pickColour(s, 1))}
+                onClick={() => onChange((s) => pickColour(s, i + 1))}
               />
             ))}
           </div>

@@ -173,7 +173,6 @@ function Surface({
     drawing.current = null;
     const done = latest.current;
     latest.current = null;
-    setLine(null);
     if (done !== null) onDraw(done);
   };
 
@@ -238,7 +237,7 @@ export function Sheet({
   onErase: (x: number, y: number, reach: number) => void;
 }) {
   const rig = RIGS[drawing.rig];
-  const others = { ...drawing, parts: drawing.parts.filter((part) => part.slot !== slot || part.strokes.length > 0) };
+  const others = { ...drawing, parts: drawing.parts.filter((part) => part.slot !== slot) };
   const current = { ...drawing, parts: drawing.parts.filter((part) => part.slot === slot) };
   // The guide of the part being drawn on goes last, on top of its neighbours'.
   const guides = [...rig.parts].sort((a, b) => Number(a.slot === slot) - Number(b.slot === slot));
