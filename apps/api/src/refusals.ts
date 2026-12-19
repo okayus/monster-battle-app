@@ -84,7 +84,7 @@ const STATUS = {
   bad_hex: 400,
   bad_palette_index: 400,
   bad_stroke_colour: 400,
-  bad_point_count: 404,
+  bad_point_count: 400,
   missing_slot: 400,
   unknown_skin: 400,
   part_does_not_fit: 400,

@@ -165,7 +165,7 @@ export function PenEditor({
                 type="button"
                 aria-pressed={state.slot === slot}
                 style={choice(state.slot === slot)}
-                onClick={() => onChange((s) => selectPart(s, s.slot))}
+                onClick={() => onChange((s) => selectPart(s, slot))}
               >
                 {RIG_PART_NAMES[slot]}
               </button>

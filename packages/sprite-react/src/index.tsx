@@ -19,7 +19,7 @@ import type { PaletteEntry, RenderableLineSkin, RenderableSkin, Stroke } from "@
 
 function fillOf(palette: PaletteEntry[], index: number): string {
   const entry = palette[index - 1];
-  if (!entry) return "black"; // out of range = corrupt data; make it obvious
+  if (!entry) return "magenta"; // out of range = corrupt data; make it obvious
   // A CSS variable with the authored colour as fallback, so a colour can be
   // overridden from outside without touching data.
   return `var(--c-${entry.id}, ${entry.hex})`;
@@ -96,13 +96,14 @@ export function useElapsedMs(playing: boolean, tickMs = 50): number {
  * that the browser reads as markup.
  */
 function StrokePath({ stroke, paint }: { stroke: Stroke; paint: string }) {
-  if (stroke.kind === "fill") return <path d={pathD(stroke.points, true)} stroke={paint} />;
+  if (stroke.kind === "fill") return <path d={pathD(stroke.points, true)} fill={paint} />;
   return (
     <path
       d={pathD(stroke.points, false)}
       fill="none"
       stroke={paint}
       strokeWidth={stroke.width}
+      strokeLinecap="round"
       strokeLinejoin="round"
     />
   );
@@ -118,7 +119,7 @@ function LineSprite({
   colours?: readonly PaletteEntry[];
   className?: string;
 }) {
-  const size = RIGS[skin.rig].canvasSize / 64;
+  const size = RIGS[skin.rig].canvasSize;
   return (
     <svg
       className={className}

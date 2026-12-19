@@ -173,6 +173,7 @@ function Surface({
     drawing.current = null;
     const done = latest.current;
     latest.current = null;
+    setLine(null);
     if (done !== null) onDraw(done);
   };
 

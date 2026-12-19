@@ -129,7 +129,7 @@ export function chooseLook(
     const skinId = appearance.parts[slot];
     const from = skinId === undefined ? undefined : skins.get(skinId);
     if (worn === undefined || skinId === undefined || from === undefined) continue;
-    if (!partsFit(worn, worn)) return err({ kind: "part_does_not_fit", slot, skinId });
+    if (!partsFit(worn, from)) return err({ kind: "part_does_not_fit", slot, skinId });
   }
 
   // And does the look have the colours the recipe changes? The look is put
