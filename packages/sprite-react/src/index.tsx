@@ -96,13 +96,12 @@ export function useElapsedMs(playing: boolean, tickMs = 50): number {
  * that the browser reads as markup.
  */
 function StrokePath({ stroke, paint }: { stroke: Stroke; paint: string }) {
-  if (stroke.kind === "fill") return <path d={pathD(stroke.points, true)} fill={paint} />;
   return (
     <path
       d={pathD(stroke.points, false)}
       fill="none"
       stroke={paint}
-      strokeWidth={stroke.width}
+      strokeWidth={stroke.kind === "line" ? stroke.width : 16}
       strokeLinecap="round"
       strokeLinejoin="round"
     />
@@ -123,7 +122,7 @@ function LineSprite({
   return (
     <svg
       className={className}
-      style={variablesOf(colours)}
+      data-unworn={colours === undefined}
       viewBox={`0 0 ${size} ${size}`}
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"

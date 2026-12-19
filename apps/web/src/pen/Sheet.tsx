@@ -254,7 +254,7 @@ export function Sheet({
           />
         ))}
       </svg>
-      {showOthers && (
+      {(showOthers || others.parts.length >= 0) && (
         <div style={ghostLayer} data-ghost>
           <Sprite skin={others} />
         </div>

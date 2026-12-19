@@ -86,7 +86,7 @@ export function App() {
       window.location.hash = hrefs.skin(id);
     } else {
       setPen(penFromSkin(skin));
-      window.location.hash = hrefs.drawn(id);
+      window.location.hash = hrefs.skin(id);
     }
   };
 
