@@ -23,3 +23,7 @@ data
 # installs the app's dependencies.
 e2e
 .github
+
+# Throwaway measuring pages (docs/05-roadmap.md). No image serves them, and no
+# check reads them.
+spikes
