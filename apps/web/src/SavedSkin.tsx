@@ -23,7 +23,14 @@ const frame: CSSProperties = { width: "12rem", border: "1px solid #888", lineHei
  * The caller keys this component by `id`, so a different id is a fresh mount
  * with a request of its own — there is never a stale skin to clear first.
  */
-export function SavedSkin({ id, onOpen }: { id: string; onOpen: (skin: Skin) => void }) {
+export function SavedSkin({
+  id,
+  onOpen,
+}: {
+  id: string;
+  /** The editable form of this skin arrived, and is to be opened in an editor. */
+  onOpen: (id: string, skin: Skin) => void;
+}) {
   const [drawing] = useState(() => fetchSkin(id));
   const [openError, setOpenError] = useState<ApiError | null>(null);
 
@@ -36,7 +43,7 @@ export function SavedSkin({ id, onOpen }: { id: string; onOpen: (skin: Skin) => 
       setOpenError(source.error);
       return;
     }
-    onOpen(source.value);
+    onOpen(id, source.value);
   };
 
   return (

@@ -30,6 +30,25 @@ describe("parseRoute", () => {
     expect(parseRoute(hash)).toEqual({ screen: "map" });
   });
 
+  it("shows the pen editor", () => {
+    expect(parseRoute("#/pen")).toEqual({ screen: "pen", skinId: null });
+  });
+
+  it("shows the pen editor with a saved skin", () => {
+    const id = "170c2cb0-cf69-4cf2-ba79-38159de1ec3b";
+    expect(parseRoute(`#/pen/${id}`)).toEqual({ screen: "pen", skinId: id });
+  });
+
+  it.each([
+    ["a path that climbs out", "#/pen/../../admin"],
+    ["an empty id", "#/pen/"],
+    ["an id with a query", "#/pen/abc?x=1"],
+    ["something after the id", "#/pen/abc/def"],
+    ["a longer word that starts the same way", "#/pencil"],
+  ])("does not take %s for the pen editor", (_label, hash) => {
+    expect(parseRoute(hash)).toEqual({ screen: "map" });
+  });
+
   it("shows the dressing screen", () => {
     expect(parseRoute("#/look")).toEqual({ screen: "look" });
   });
@@ -69,6 +88,8 @@ describe("parseRoute", () => {
     expect(parseRoute(hrefs.look)).toEqual({ screen: "look" });
     expect(parseRoute(hrefs.editor)).toEqual({ screen: "editor", skinId: null });
     expect(parseRoute(hrefs.skin("abc-123"))).toEqual({ screen: "editor", skinId: "abc-123" });
+    expect(parseRoute(hrefs.pen)).toEqual({ screen: "pen", skinId: null });
+    expect(parseRoute(hrefs.drawn("abc-123"))).toEqual({ screen: "pen", skinId: "abc-123" });
     expect(parseRoute(hrefs.battle("abc-123"))).toEqual({ screen: "battle", battleId: "abc-123" });
   });
 });
