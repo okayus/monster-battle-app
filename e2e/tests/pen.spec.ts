@@ -18,6 +18,7 @@ import {
   drawLines,
   drawStrokes,
   failOnPageErrors,
+  standAt,
   wear,
   worn,
 } from "./helpers.js";
@@ -108,6 +109,94 @@ async function slackOf(page: Page): Promise<number> {
 
 function wardrobe(page: Page): Locator {
   return page.getByRole("region", { name: "きがえ" });
+}
+
+/**
+ * The `transform` of each of some elements, in every frame the page draws for
+ * a while: null where an element has none, or is not there.
+ *
+ * Read inside the page, frame by frame. A stride is over in half a second,
+ * and a question asked from out here now and then could miss all of it.
+ */
+async function framesOf(
+  page: Page,
+  selectors: readonly string[],
+  ms: number,
+): Promise<(string | null)[][]> {
+  return page.evaluate(
+    ({ selectors, ms }: { selectors: string[]; ms: number }) =>
+      new Promise<(string | null)[][]>((resolve) => {
+        const frames: (string | null)[][] = [];
+        const start = performance.now();
+        const look = (now: number): void => {
+          frames.push(
+            selectors.map(
+              (selector) => document.querySelector(selector)?.getAttribute("transform") ?? null,
+            ),
+          );
+          if (now - start < ms) requestAnimationFrame(look);
+          else resolve(frames);
+        };
+        requestAnimationFrame(look);
+      }),
+    { selectors: [...selectors], ms },
+  );
+}
+
+/** The six numbers of a `transform` that `framesOf` read. No transform moves nothing. */
+function matrixIn(transform: string | null): number[] {
+  if (transform === null) return [1, 0, 0, 1, 0, 0];
+  return transform.slice("matrix(".length, -1).split(" ").map(Number);
+}
+
+/** How far a transform turns what it moves, in degrees, clockwise. */
+function turnIn(transform: string | null): number {
+  const [a = 1, b = 0] = matrixIn(transform);
+  return (Math.atan2(b, a) * 180) / Math.PI;
+}
+
+/** Where a transform puts a point of the canvas. */
+function movedBy(transform: string | null, [x, y]: Spot): Spot {
+  const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = matrixIn(transform);
+  return [a * x + c * y + e, b * x + d * y + f];
+}
+
+/** The swings in a run of turns, in the order they came: "+" clockwise, "-" the other way. */
+function swingsIn(turns: readonly number[]): string {
+  let swings = "";
+  for (const turn of turns) {
+    if (Math.abs(turn) < 5) continue;
+    const way = turn > 0 ? "+" : "-";
+    if (!swings.endsWith(way)) swings += way;
+  }
+  return swings;
+}
+
+/** What changes in an element and under it over a while, as `kind:tag:attribute`, each once. */
+async function changesIn(element: Locator, ms: number): Promise<string[]> {
+  return element.evaluate(
+    (root, ms) =>
+      new Promise<string[]>((resolve) => {
+        const seen = new Set<string>();
+        const observer = new MutationObserver((records) => {
+          for (const record of records) {
+            const tag = record.target instanceof Element ? record.target.tagName : "#text";
+            seen.add(`${record.type}:${tag}:${record.attributeName ?? ""}`);
+          }
+        });
+        observer.observe(root, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          characterData: true,
+        });
+        setTimeout(() => {
+          observer.disconnect();
+          resolve([...seen].sort());
+        }, ms);
+      }),
+    ms,
+  );
 }
 
 test.describe("the pen editor", () => {
@@ -274,6 +363,72 @@ test.describe("the pen editor", () => {
     await expect(redo).toBeDisabled();
   });
 
+  test("shows the finished character walking, standing, or still", async ({ page }) => {
+    await drawLines(page, sheet(page), [ACROSS]);
+    const leg = '[data-preview] g[data-part="leg-l"]';
+    const body = '[data-preview] g[data-part="body"]';
+
+    // It walks until told otherwise: a leg swings one way, and then the other.
+    await expect(choice(page, "うごき", "あるく")).toHaveAttribute("aria-pressed", "true");
+    const walking = (await framesOf(page, [leg], 1000)).map(([at]) => turnIn(at ?? null));
+    expect(Math.max(...walking)).toBeGreaterThan(10);
+    expect(Math.min(...walking)).toBeLessThan(-10);
+
+    // Standing, it breathes: the body moves, and the legs hang as they were drawn.
+    await choice(page, "うごき", "とまる").click();
+    await expect(choice(page, "うごき", "とまる")).toHaveAttribute("aria-pressed", "true");
+    const standing = await framesOf(page, [leg, body], 400);
+    expect(standing.every(([at]) => turnIn(at ?? null) === 0)).toBe(true);
+    expect(new Set(standing.map(([, at]) => at)).size).toBeGreaterThan(2);
+
+    // Still, nothing is moved. And the sheet is never moved, whatever the picture is doing.
+    await choice(page, "うごき", "うごかさない").click();
+    await expect(editor(page).locator("[data-preview] g[data-part]")).toHaveCount(RIG_SLOTS.length);
+    await expect(editor(page).locator("[data-preview] g[transform]")).toHaveCount(0);
+    await choice(page, "うごき", "あるく").click();
+    await expect(editor(page).locator("[data-preview] g[transform]")).toHaveCount(RIG_SLOTS.length);
+    await expect(editor(page).locator("[data-drawing] g[transform]")).toHaveCount(0);
+    await expect(editor(page).locator("[data-ghost] g[transform]")).toHaveCount(0);
+    // It is the same stroke all along: only where its part is has changed.
+    await expect(finished(page, "body")).toHaveCount(1);
+  });
+
+  test("marks the point the part being drawn on turns about", async ({ page }) => {
+    const mark = editor(page).locator("[data-guides] [data-pivot]");
+    const pivotOf = async (): Promise<Spot> => [
+      Number(await mark.getAttribute("cx")),
+      Number(await mark.getAttribute("cy")),
+    ];
+    const body = await pivotOf();
+
+    await choice(page, "パーツ", "うで（左）").click();
+    await expect(mark).toHaveCount(1);
+    const arm = await pivotOf();
+    expect(arm).not.toEqual(body);
+
+    // While the character walks, the arm goes round that point and the body
+    // carries the point along: the arm and the body put it in the same place,
+    // in every frame. A point further down the arm, they do not.
+    const frames = await framesOf(
+      page,
+      ['[data-preview] g[data-part="arm-l"]', '[data-preview] g[data-part="body"]'],
+      800,
+    );
+    const hand: Spot = [arm[0], arm[1] + 100];
+    let pivotApart = 0;
+    let handApart = 0;
+    for (const [byArm = null, byBody = null] of frames) {
+      const [px, py] = movedBy(byArm, arm);
+      const [qx, qy] = movedBy(byBody, arm);
+      pivotApart = Math.max(pivotApart, Math.hypot(px - qx, py - qy));
+      const [hx, hy] = movedBy(byArm, hand);
+      const [ix, iy] = movedBy(byBody, hand);
+      handApart = Math.max(handApart, Math.hypot(hx - ix, hy - iy));
+    }
+    expect(pivotApart).toBeLessThan(0.5);
+    expect(handApart).toBeGreaterThan(10);
+  });
+
   test("keeps the drawing while another screen is open", async ({ page }) => {
     await drawLines(page, sheet(page), [ACROSS]);
     await page.getByRole("navigation").getByRole("link", { name: "マップ" }).click();
@@ -431,6 +586,64 @@ test.describe("a skin drawn in lines", () => {
     await page.reload();
     await expect(player.locator("svg path")).toHaveCount(1);
     await expect(page.locator("[data-tile] > [data-player]")).toHaveCount(1);
+  });
+
+  test("stands on the map, walks one stride for a step, and stands again", async ({
+    page,
+    request,
+  }) => {
+    await wear(request, { skinId: lines, parts: {}, colours: [] });
+    await standAt(request, 2, 1);
+    await page.goto("/");
+    const map = page.getByRole("region", { name: "マップ" });
+    const leg = '[data-player] g[data-part="leg-l"]';
+    const body = '[data-player] g[data-part="body"]';
+    await expect(map.locator(body)).toHaveAttribute("transform", /^matrix\(/);
+
+    // Standing, it breathes: the body moves, and the legs hang as they were drawn.
+    const standing = await framesOf(page, [leg, body], 400);
+    expect(standing.every(([at]) => turnIn(at ?? null) === 0)).toBe(true);
+    expect(new Set(standing.map(([, at]) => at)).size).toBeGreaterThan(2);
+
+    // One step is one stride: the leg swings one way, then the other, and
+    // comes to rest. Watching starts before the key goes down.
+    const watching = framesOf(page, [leg], 1500);
+    await page.keyboard.press("ArrowRight");
+    const turns = (await watching).map(([at]) => turnIn(at ?? null));
+    await expect(map.getByText("現在地:")).toContainText("(3, 1)");
+    expect(Math.max(...turns)).toBeGreaterThan(10);
+    expect(Math.min(...turns)).toBeLessThan(-10);
+    expect(swingsIn(turns)).toBe("+-");
+    expect(turns[turns.length - 1]).toBe(0);
+
+    // A step into a tree goes nowhere, and is no stride.
+    const blocked = framesOf(page, [leg], 600);
+    await page.keyboard.press("ArrowUp");
+    expect((await blocked).every(([at]) => turnIn(at ?? null) === 0)).toBe(true);
+  });
+
+  test("breathes where it is shown standing, by moving its parts and nothing else", async ({
+    page,
+    request,
+  }) => {
+    await wear(request, { skinId: lines, parts: {}, colours: [] });
+
+    await page.goto("/#/look");
+    const preview = wardrobe(page).locator("[data-look] svg");
+    await expect(preview.locator("g[transform]")).toHaveCount(RIG_SLOTS.length);
+    // The strokes are not drawn again for each frame, and nothing is taken
+    // out or put in: the transform of a part is all that changes.
+    expect(await changesIn(preview, 500)).toEqual(["attributes:g:transform"]);
+    // The pictures to choose from stay as they are. There can be many of them.
+    const picture = wardrobe(page).locator(`[data-shelf] [data-skin-id="${lines}"]`);
+    await expect(picture.locator("svg path")).toHaveCount(1);
+    await expect(picture.locator("g[transform]")).toHaveCount(0);
+
+    // Under the editor, where the server's copy is shown.
+    await page.goto(`/#/pen/${lines}`);
+    const saved = page.getByRole("region", { name: "保存されたスキン" }).locator("svg");
+    await expect(saved.locator("g[transform]")).toHaveCount(RIG_SLOTS.length);
+    expect(await changesIn(saved, 300)).toEqual(["attributes:g:transform"]);
   });
 
   test("has a picture among the skins to wear, and can be found by its shape", async ({ page }) => {
