@@ -1545,6 +1545,20 @@ describe("poseAt", () => {
     expectMatrix(partOf(pose, "arm-l"), [1, 0, 0, 1, 0, 10]);
   });
 
+  it("turns a part with the part it hangs from: two quarter turns make a half turn", () => {
+    const rig = toy({
+      body: { turn: [0, 0, 0.5, 90, 1, 0] },
+      "arm-l": { turn: [0, 0, 0.5, 90, 1, 0] },
+    });
+    const arm = partOf(poseAt(rig, "idle", 0.5), "arm-l");
+    expectMatrix(arm, [-1, 0, 0, -1, 130, 70]);
+    // The arm's own turn puts (60, 20) under its pivot, at (50, 30). That is
+    // 20 above the body's pivot, and the body's turn puts it 20 to the right.
+    const [x, y] = moved(arm, 60, 20);
+    expect(x).toBeCloseTo(70, 6);
+    expect(y).toBeCloseTo(50, 6);
+  });
+
   it("does not move a parent with its child", () => {
     const pose = poseAt(toy({ "arm-l": { dy: [0, 0, 0.5, 10, 1, 0] } }), "idle", 0.5);
     expectMatrix(partOf(pose, "body"), AT_REST);
@@ -1584,6 +1598,11 @@ describe("poseAt", () => {
     const [x, y] = moved(arm, 60, 20);
     expect(x).toBeCloseTo(80, 6);
     expect(y).toBeCloseTo(40, 6);
+    // (50, 30) is 10 below the pivot, and the stretch is across only: turned
+    // to 10 left of the pivot, and carried 30 to the right.
+    const [u, v] = moved(arm, 50, 30);
+    expect(u).toBeCloseTo(70, 6);
+    expect(v).toBeCloseTo(20, 6);
   });
 
   it("eases between two keys: half-way there at half the time, and slower near each key", () => {

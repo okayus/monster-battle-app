@@ -582,8 +582,8 @@ function valueAt(keys: Keys | undefined, phase: number, rest: number): number {
     const value = keys[i + 1] ?? rest;
     if (phase <= at) {
       if (atBefore === undefined) return value;
-      const span = at - atBefore;
-      const along = span > 0 ? (phase - atBefore) / span : 1;
+      // `phase` is past the key before and not past this one, so the two are apart.
+      const along = (phase - atBefore) / (at - atBefore);
       // Slow out of one key and slow into the next: a limb that swings back
       // does not jerk as it turns round.
       const eased = (1 - Math.cos(Math.PI * along)) / 2;
@@ -610,7 +610,10 @@ export function phaseAt(clip: Clip, elapsedMs: number): number {
 }
 
 /**
- * The pose a rig is in at `phase` of a clip: 0 is the start, 1 the end.
+ * The pose a rig is in at `phase` of a clip: 0 is the start, 1 the end. A
+ * phase before the start is taken for the start, and one after the end for
+ * the end, because a channel keeps its first value before its first key and
+ * its last value after its last.
  *
  * Like `frameAt`, it has no clock. The caller says where in the clip, from
  * whatever drives the movement, so the same function serves a figure that is
@@ -621,7 +624,8 @@ export function phaseAt(clip: Clip, elapsedMs: number): number {
  */
 export function poseAt(rig: Rig, clipId: ClipId, phase: number): Pose {
   const clip = rig.clips[clipId];
-  const at = Number.isNaN(phase) ? 0 : Math.min(1, Math.max(0, phase));
+  // Not a number is not before any key, and would be read as after the last.
+  const at = Number.isNaN(phase) ? 0 : phase;
   const pose = new Map<RigSlot, Matrix>();
 
   const place = (part: RigPart): Matrix => {
@@ -651,12 +655,12 @@ function round4(value: number): number {
 
 /**
  * A part's transform as the `transform` attribute of the `<g>` it is drawn
- * in. As with `pathD`, every value written has been through `Number()` and
- * arithmetic, so what comes out is the text of numbers between `matrix(` and
- * `)`, whatever went in.
+ * in. As with `pathD`, every value written has been through arithmetic, which
+ * here is the rounding. So what comes out is the text of numbers between
+ * `matrix(` and `)`, whatever went in.
  */
 export function transformOf(matrix: Matrix): string {
-  return `matrix(${matrix.map((value) => round4(Number(value))).join(" ")})`;
+  return `matrix(${matrix.map((value) => round4(value)).join(" ")})`;
 }
 
 // ---------------------------------------------------------------------------
