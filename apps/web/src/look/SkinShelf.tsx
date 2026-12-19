@@ -16,6 +16,7 @@
 import type { CSSProperties } from "react";
 
 import type { WearableSkin } from "@mba/core";
+import { RIGS, poseAt } from "@mba/sprite";
 import type { RenderableSkin } from "@mba/sprite";
 import { Sprite } from "@mba/sprite-react";
 
@@ -90,7 +91,7 @@ export function SkinShelf({
               data-skin-id={skin.id}
               onClick={() => onWear(skin.id)}
             >
-              <span style={picture}>{drawing !== undefined && <Sprite skin={drawing} />}</span>
+              <span style={picture}>{drawing !== undefined && <Sprite skin={drawing} pose={drawing.formatVersion === 2 ? poseAt(RIGS[drawing.rig], "idle", 0) : undefined} />}</span>
               {nameOf(skin)}
             </button>
             {/* Outside the button: the number is not part of what the button is called. */}

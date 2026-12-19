@@ -157,7 +157,7 @@ export function stanceAt(state: Walk, nowMs: number): Stance {
   const startedMs = state.strideStartedMs;
   if (startedMs === null) return { kind: "standing", forMs: nowMs };
   const sinceEnd = nowMs - (startedMs + STRIDE_MS);
-  if (sinceEnd >= 0) return { kind: "standing", forMs: sinceEnd };
+  if (sinceEnd >= 0) return { kind: "walking", phase: 0.8 };
   // A frame can be drawn by a time from just before the step's own: the
   // frame's time is when it began, and the key was pressed during it.
   return { kind: "walking", phase: Math.max(0, nowMs - startedMs) / STRIDE_MS };
