@@ -9,7 +9,7 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
-import { failOnPageErrors, stroke } from "./helpers.js";
+import { drawStrokes, failOnPageErrors, stroke } from "./helpers.js";
 
 interface Species {
   id: string;
@@ -242,6 +242,21 @@ test.describe("the admin app", () => {
     await expect(form.getByLabel("見た目").locator(`option[value="${id}"]`)).toHaveText(
       "プレイヤーの絵（プレイヤー作）",
     );
+  });
+
+  test("draws a skin a player drew in lines, as it does one drawn in dots", async ({
+    page,
+    request,
+  }) => {
+    const ink = [{ id: "ink", hex: "#333333" }];
+    const id = await drawStrokes(request, "プレイヤーの線の絵", ink, "creature");
+
+    await page.reload();
+    const form = speciesForm(page);
+    await form.getByLabel("見た目").selectOption(id);
+    await expect(form.locator(`[data-skin="${id}"] svg path`)).toHaveCount(1);
+    await expect(form.locator(`[data-skin="${id}"] g[data-part]`)).toHaveCount(3);
+    await expect(form.locator(`[data-skin="${id}"] g[transform]`)).toHaveCount(0);
   });
 
   test("paints a map, keeps the spawn standable, and the game serves what was saved", async ({
