@@ -223,7 +223,7 @@ export const RIGS: Readonly<Record<RigId, Rig>> = {
         durationMs: 560,
         tracks: {
           body: {
-            dx: [0, 0, 0.2, 20, 0.45, -61, 0.7, -20, 1, 0],
+            dx: [0, 0, 0.2, -20, 0.45, 61, 0.7, 20, 1, 0],
             turn: [0, 0, 0.2, -6, 0.45, 10, 1, 0],
           },
           head: { turn: [0, 0, 0.2, -5, 0.45, 6, 1, 0] },
@@ -310,7 +310,7 @@ export const RIGS: Readonly<Record<RigId, Rig>> = {
         durationMs: 520,
         tracks: {
           body: {
-            dx: [0, 0, 0.15, -41, 0.35, 26, 0.55, -12, 1, 0],
+            dx: [0, 0, 0.15, 41, 0.35, -26, 0.55, 12, 1, 0],
             turn: [0, 0, 0.15, -10, 0.5, 4, 1, 0],
             sy: [0, 1, 0.15, 0.93, 1, 1],
           },

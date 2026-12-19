@@ -149,7 +149,7 @@ export function stanceOf(state: Fight, side: Side, nowMs: number): Stance {
     const fromMs = striking ? blowMs : blowMs + IMPACT_MS;
     const lengthMs = striking ? STRIKE_MS : FLINCH_MS;
     // The blows come in order, so this side has nothing to do before this one.
-    if (nowMs < fromMs) return { kind: "standing", forMs: nowMs - restedMs };
+    if (nowMs < fromMs) return { kind: "standing", forMs: nowMs };
     if (nowMs < fromMs + lengthMs) {
       return { kind: striking ? "striking" : "flinching", phase: (nowMs - fromMs) / lengthMs };
     }
@@ -159,6 +159,9 @@ export function stanceOf(state: Fight, side: Side, nowMs: number): Stance {
   // Every blow has been shown. Whoever the battle left on the ground has taken
   // the last of them by now, and stays down. Read from the battle and not from
   // the turn, so that a battle opened after it ended shows the same.
-  if (fallenIn(state.battle) !== null) return { kind: "down" };
+  const fainted = state.acted?.events.some(
+    (event) => event.kind === "fainted" && event.who === side,
+  );
+  if (fainted && fallenIn(state.battle) !== null) return { kind: "down" };
   return { kind: "standing", forMs: nowMs - restedMs };
 }

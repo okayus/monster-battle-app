@@ -245,7 +245,7 @@ export function Sheet({
   const current = { ...drawing, parts: drawing.parts.filter((part) => part.slot === slot) };
   // The guide of the part being drawn on goes last, on top of its neighbours'.
   const guides = [...rig.parts].sort((a, b) => Number(a.slot === slot) - Number(b.slot === slot));
-  const pivot = RIGS.humanoid.parts.find((part) => part.slot === slot)?.pivot;
+  const pivot = rig.parts.find((part) => part.slot === slot)?.pivot;
 
   return (
     <div style={frame}>

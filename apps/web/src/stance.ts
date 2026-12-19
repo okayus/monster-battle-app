@@ -28,7 +28,7 @@ export type Stance =
  * a stance added above has to be given a clip here, or a case below.
  */
 const CLIP_OF: Readonly<Record<Exclude<Stance["kind"], "standing" | "down">, ClipId>> = {
-  walking: "attack",
+  walking: "walk",
   striking: "attack",
   flinching: "hurt",
 };
