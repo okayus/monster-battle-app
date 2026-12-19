@@ -170,6 +170,33 @@ export async function drawBars(
   return ((await response.json()) as { id: string }).id;
 }
 
+/** The parts of the rig a person is drawn to, back to front. */
+export const RIG_SLOTS = ["leg-l", "leg-r", "body", "arm-l", "arm-r", "head"] as const;
+
+/**
+ * Saves a skin drawn in lines through the API, the way the pen editor would,
+ * and returns its id. One line across the body in the palette's first colour,
+ * and nothing on any other part.
+ */
+export async function drawStrokes(
+  request: APIRequestContext,
+  name: string,
+  palette: PaletteEntry[],
+): Promise<string> {
+  const across = { kind: "line", colour: 1, width: 32, points: [300, 500, 700, 500] };
+  const response = await request.post("/api/skins", {
+    data: {
+      formatVersion: 2,
+      name,
+      rig: "humanoid",
+      palette,
+      parts: RIG_SLOTS.map((slot) => ({ slot, strokes: slot === "body" ? [across] : [] })),
+    },
+  });
+  expect(response.status(), `POST /api/skins (${name})`).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+}
+
 /** Dresses the player, the way a visit to the dressing screen would have. */
 export async function wear(request: APIRequestContext, appearance: Appearance): Promise<void> {
   const response = await request.put("/api/appearance", { data: appearance });
