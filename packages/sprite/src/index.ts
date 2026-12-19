@@ -78,21 +78,63 @@ export type RigSlot = "leg-l" | "leg-r" | "body" | "arm-l" | "arm-r" | "head" | 
 export interface RigPart {
   slot: RigSlot;
   guide: RigGuide;
+  /** The point the part turns and stretches about, in canvas units. */
+  pivot: readonly [x: number, y: number];
+  /**
+   * The part that carries this one: where that one goes, this one goes too.
+   * Null for the part that carries the rest.
+   */
+  parent: RigSlot | null;
+}
+
+/** The movements every rig has. */
+export const CLIP_IDS = ["idle", "walk"] as const;
+export type ClipId = (typeof CLIP_IDS)[number];
+
+/**
+ * What a clip can change about a part: a turn about its pivot in degrees
+ * (clockwise on screen), a shift in canvas units, and a stretch about the
+ * pivot as a factor.
+ */
+export type Channel = "turn" | "dx" | "dy" | "sx" | "sy";
+
+/**
+ * How one channel changes through a clip: `at0, value0, at1, value1, …`. Each
+ * `at` is a place in the clip, from 0 at the start to 1 at the end, and is
+ * followed by the value there. Between two of them the value is eased.
+ */
+export type Keys = readonly number[];
+
+/** How one part moves through a clip. A channel left out stays at rest. */
+export type Track = Readonly<Partial<Record<Channel, Keys>>>;
+
+export interface Clip {
+  /** How long one pass takes when the clip is played against a clock. */
+  durationMs: number;
+  /** A part left out does not move by itself. It still goes where its parent goes. */
+  tracks: Readonly<Partial<Record<RigSlot, Track>>>;
 }
 
 /**
- * What a line skin is drawn to: the canvas, and the parts in the order they
- * are drawn, back to front.
+ * What a line skin is drawn to: the canvas, the parts in the order they are
+ * drawn, back to front, and how those parts move.
  *
  * It is to a line skin what `PART_SLOTS` and the 16×16 canvas are to a dot
  * skin. A drawing is only a list of strokes for each part; which parts there
  * are and where they sit comes from here, and that is why two people's
  * drawings to the same rig line up.
+ *
+ * The clips are here for the same reason. A movement belongs to the rig and
+ * not to a skin: whoever draws the parts gets every movement, and two
+ * people's drawings move alike. Every clip starts and ends at rest, with
+ * nothing turned, shifted or stretched, so one can follow another without a
+ * jump.
  */
 export interface Rig {
   /** Coordinates run from 0 to this on both axes, both ends included. */
   canvasSize: number;
   parts: readonly RigPart[];
+  clips: Readonly<Record<ClipId, Clip>>;
 }
 
 export type RigId = "humanoid" | "creature";
@@ -104,22 +146,120 @@ export type RigId = "humanoid" | "creature";
 export const RIGS: Readonly<Record<RigId, Rig>> = {
   humanoid: {
     canvasSize: 1024,
+    // Arms, legs and head hang from the body, each from where it joins it.
     parts: [
-      { slot: "leg-l", guide: { shape: "limb", x1: 456, y1: 707, x2: 445, y2: 922, r: 47 } },
-      { slot: "leg-r", guide: { shape: "limb", x1: 568, y1: 707, x2: 579, y2: 922, r: 47 } },
-      { slot: "body", guide: { shape: "box", x: 389, y: 415, w: 246, h: 282, r: 51 } },
-      { slot: "arm-l", guide: { shape: "limb", x1: 384, y1: 466, x2: 302, y2: 645, r: 37 } },
-      { slot: "arm-r", guide: { shape: "limb", x1: 640, y1: 466, x2: 722, y2: 645, r: 37 } },
-      { slot: "head", guide: { shape: "ellipse", cx: 512, cy: 251, rx: 164, ry: 159 } },
+      {
+        slot: "leg-l",
+        guide: { shape: "limb", x1: 456, y1: 707, x2: 445, y2: 922, r: 47 },
+        pivot: [456, 681],
+        parent: "body",
+      },
+      {
+        slot: "leg-r",
+        guide: { shape: "limb", x1: 568, y1: 707, x2: 579, y2: 922, r: 47 },
+        pivot: [568, 681],
+        parent: "body",
+      },
+      {
+        slot: "body",
+        guide: { shape: "box", x: 389, y: 415, w: 246, h: 282, r: 51 },
+        pivot: [512, 676],
+        parent: null,
+      },
+      {
+        slot: "arm-l",
+        guide: { shape: "limb", x1: 384, y1: 466, x2: 302, y2: 645, r: 37 },
+        pivot: [394, 456],
+        parent: "body",
+      },
+      {
+        slot: "arm-r",
+        guide: { shape: "limb", x1: 640, y1: 466, x2: 722, y2: 645, r: 37 },
+        pivot: [630, 456],
+        parent: "body",
+      },
+      {
+        slot: "head",
+        guide: { shape: "ellipse", cx: 512, cy: 251, rx: 164, ry: 159 },
+        pivot: [512, 410],
+        parent: "body",
+      },
     ],
+    clips: {
+      // Breathing: the body sinks a little, and the head and arms sway.
+      idle: {
+        durationMs: 1800,
+        tracks: {
+          body: { dy: [0, 0, 0.5, 6, 1, 0] },
+          head: { turn: [0, 0, 0.25, 1.2, 0.75, -1.2, 1, 0] },
+          "arm-l": { turn: [0, 0, 0.25, -1.5, 0.75, 1.5, 1, 0] },
+          "arm-r": { turn: [0, 0, 0.25, 1.5, 0.75, -1.5, 1, 0] },
+        },
+      },
+      // One stride: each leg forward once and back once, the arms against them.
+      walk: {
+        durationMs: 640,
+        tracks: {
+          body: {
+            dy: [0, 0, 0.25, -12, 0.5, 0, 0.75, -12, 1, 0],
+            turn: [0, 0, 0.25, -1.5, 0.75, 1.5, 1, 0],
+          },
+          head: { turn: [0, 0, 0.25, 2, 0.75, -2, 1, 0] },
+          "leg-l": { turn: [0, 0, 0.25, 22, 0.75, -22, 1, 0] },
+          "leg-r": { turn: [0, 0, 0.25, -22, 0.75, 22, 1, 0] },
+          "arm-l": { turn: [0, 0, 0.25, -18, 0.75, 18, 1, 0] },
+          "arm-r": { turn: [0, 0, 0.25, 18, 0.75, -18, 1, 0] },
+        },
+      },
+    },
   },
   creature: {
     canvasSize: 1024,
+    // The body turns and stretches about the ground under it, and carries the rest.
     parts: [
-      { slot: "body", guide: { shape: "ellipse", cx: 512, cy: 645, rx: 307, ry: 276 } },
-      { slot: "face", guide: { shape: "ellipse", cx: 512, cy: 635, rx: 174, ry: 113 } },
-      { slot: "top", guide: { shape: "limb", x1: 512, y1: 348, x2: 512, y2: 225, r: 77 } },
+      {
+        slot: "body",
+        guide: { shape: "ellipse", cx: 512, cy: 645, rx: 307, ry: 276 },
+        pivot: [512, 922],
+        parent: null,
+      },
+      {
+        slot: "face",
+        guide: { shape: "ellipse", cx: 512, cy: 635, rx: 174, ry: 113 },
+        pivot: [512, 635],
+        parent: "body",
+      },
+      {
+        slot: "top",
+        guide: { shape: "limb", x1: 512, y1: 348, x2: 512, y2: 225, r: 77 },
+        pivot: [512, 389],
+        parent: "body",
+      },
     ],
+    clips: {
+      // Breathing: the body flattens and widens a little, and the top sways.
+      idle: {
+        durationMs: 1600,
+        tracks: {
+          body: { sy: [0, 1, 0.5, 0.955, 1, 1], sx: [0, 1, 0.5, 1.03, 1, 1] },
+          face: { dy: [0, 0, 0.5, 6, 1, 0] },
+          top: { turn: [0, 0, 0.25, -4, 0.75, 4, 1, 0] },
+        },
+      },
+      // One hop: crouch, stretch off the ground, and flatten on landing.
+      walk: {
+        durationMs: 560,
+        tracks: {
+          body: {
+            dy: [0, 0, 0.1, 0, 0.4, -72, 0.75, 0, 1, 0],
+            sy: [0, 1, 0.1, 0.92, 0.25, 1.08, 0.4, 1.04, 0.75, 0.9, 1, 1],
+            sx: [0, 1, 0.1, 1.06, 0.25, 0.95, 0.75, 1.08, 1, 1],
+            turn: [0, 0, 0.4, 5, 0.75, 0, 1, 0],
+          },
+          top: { turn: [0, 0, 0.4, -10, 0.75, 8, 1, 0] },
+        },
+      },
+    },
   },
 };
 
@@ -391,6 +531,132 @@ export function pathD(points: readonly number[], closed: boolean): string {
     d += `C${c1x} ${c1y} ${c2x} ${c2y} ${x(to)} ${y(to)}`;
   }
   return closed ? `${d}Z` : d;
+}
+
+// ---------------------------------------------------------------------------
+// Motion — the pose a rig is in, part-way through a clip
+// ---------------------------------------------------------------------------
+
+/** An affine transform, as the six numbers SVG's `matrix()` takes, in its order. */
+export type Matrix = readonly [a: number, b: number, c: number, d: number, e: number, f: number];
+
+/** Where every part of a rig is: the transform to draw each one with. */
+export type Pose = ReadonlyMap<RigSlot, Matrix>;
+
+/** What each channel is when nothing moves. */
+const REST: Readonly<Record<Channel, number>> = { turn: 0, dx: 0, dy: 0, sx: 1, sy: 1 };
+
+/** `inner`, and then `outer`: a part's own movement, carried by its parent's. */
+function carried(outer: Matrix, inner: Matrix): Matrix {
+  return [
+    outer[0] * inner[0] + outer[2] * inner[1],
+    outer[1] * inner[0] + outer[3] * inner[1],
+    outer[0] * inner[2] + outer[2] * inner[3],
+    outer[1] * inner[2] + outer[3] * inner[3],
+    outer[0] * inner[4] + outer[2] * inner[5] + outer[4],
+    outer[1] * inner[4] + outer[3] * inner[5] + outer[5],
+  ];
+}
+
+/** A stretch about the pivot, then a turn about it, then a shift. */
+function about(pivot: readonly [number, number], move: Readonly<Record<Channel, number>>): Matrix {
+  const [px, py] = pivot;
+  const angle = (move.turn * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const a = cos * move.sx;
+  const b = sin * move.sx;
+  const c = -sin * move.sy;
+  const d = cos * move.sy;
+  // The pivot is the one point that only the shift moves.
+  return [a, b, c, d, px + move.dx - (a * px + c * py), py + move.dy - (b * px + d * py)];
+}
+
+/** A channel's value at a place in the clip: eased from the key before it to the key after. */
+function valueAt(keys: Keys | undefined, phase: number, rest: number): number {
+  if (keys === undefined) return rest;
+  let atBefore: number | undefined;
+  let before = rest;
+  for (let i = 0; i + 1 < keys.length; i += 2) {
+    const at = keys[i] ?? 0;
+    const value = keys[i + 1] ?? rest;
+    if (phase <= at) {
+      if (atBefore === undefined) return value;
+      const span = at - atBefore;
+      const along = span > 0 ? (phase - atBefore) / span : 1;
+      // Slow out of one key and slow into the next: a limb that swings back
+      // does not jerk as it turns round.
+      const eased = (1 - Math.cos(Math.PI * along)) / 2;
+      return before + (value - before) * eased;
+    }
+    atBefore = at;
+    before = value;
+  }
+  return before;
+}
+
+/**
+ * How far through a clip a clock has got, from 0 at the start of a pass up to
+ * 1 at its end. The clip goes round: after a pass comes the next.
+ *
+ * For a movement that follows the clock, such as standing. A movement that
+ * follows something else, such as the steps of a walk, is given its phase by
+ * whoever knows that.
+ */
+export function phaseAt(clip: Clip, elapsedMs: number): number {
+  const length = clip.durationMs;
+  if (!(length > 0) || !Number.isFinite(elapsedMs)) return 0;
+  return (((elapsedMs % length) + length) % length) / length;
+}
+
+/**
+ * The pose a rig is in at `phase` of a clip: 0 is the start, 1 the end.
+ *
+ * Like `frameAt`, it has no clock. The caller says where in the clip, from
+ * whatever drives the movement, so the same function serves a figure that is
+ * played, one that is stepped by hand, and a test.
+ *
+ * Each part gets one transform that already includes its parent's, so the
+ * parts can stay side by side in the drawing, in the order they are drawn.
+ */
+export function poseAt(rig: Rig, clipId: ClipId, phase: number): Pose {
+  const clip = rig.clips[clipId];
+  const at = Number.isNaN(phase) ? 0 : Math.min(1, Math.max(0, phase));
+  const pose = new Map<RigSlot, Matrix>();
+
+  const place = (part: RigPart): Matrix => {
+    const known = pose.get(part.slot);
+    if (known !== undefined) return known;
+    const track = clip.tracks[part.slot];
+    const own = about(part.pivot, {
+      turn: valueAt(track?.turn, at, REST.turn),
+      dx: valueAt(track?.dx, at, REST.dx),
+      dy: valueAt(track?.dy, at, REST.dy),
+      sx: valueAt(track?.sx, at, REST.sx),
+      sy: valueAt(track?.sy, at, REST.sy),
+    });
+    const parent = rig.parts.find((one) => one.slot === part.parent);
+    const placed = parent === undefined ? own : carried(place(parent), own);
+    pose.set(part.slot, placed);
+    return placed;
+  };
+  for (const part of rig.parts) place(part);
+  return pose;
+}
+
+/** Four decimal places: enough for a turn to be smooth, and for a shift far more than enough. */
+function round4(value: number): number {
+  return Math.round(value * 10000) / 10000;
+}
+
+/**
+ * A part's transform as the `transform` attribute of the `<g>` it is drawn
+ * in. As with `pathD`, every value written has been through `Number()` and
+ * arithmetic, so what comes out is the text of numbers between `matrix(` and
+ * `)`, whatever went in.
+ */
+export function transformOf(matrix: Matrix): string {
+  return `matrix(${matrix.map((value) => round4(Number(value))).join(" ")})`;
 }
 
 // ---------------------------------------------------------------------------

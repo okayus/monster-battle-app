@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   APPEARANCE_SPEC,
   CELLS_PER_FRAME,
+  CLIP_IDS,
   LINE_SPEC,
   PART_SLOTS,
   RIGS,
@@ -16,27 +17,36 @@ import {
   parseSkin,
   partsFit,
   pathD,
+  phaseAt,
+  poseAt,
   skinsNamedBy,
   toRenderable,
+  transformOf,
 } from "./index.js";
 import type {
   Appearance,
   AppearanceError,
   CellGrid,
+  Clip,
   DotSkin,
   Frame,
   LineSkin,
+  Matrix,
   PaletteEntry,
   Parsed,
   PartSlot,
+  Pose,
   Rect,
   RenderableDotSkin,
   RenderableLineSkin,
   RenderableSkin,
+  Rig,
   RigId,
+  RigSlot,
   Skin,
   SkinError,
   Stroke,
+  Track,
 } from "./index.js";
 
 // ---------------------------------------------------------------------------
@@ -1367,5 +1377,262 @@ describe("a look with a line skin in it", () => {
     const fill = { kind: "fill", colour: 2, points: [0, 0, 9, 0, 9, 9] };
     const both = toRenderable(acceptedLines(bodyDrawn([line(), fill])));
     expect(coloursOf(both)).toEqual(LINE_PALETTE);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Motion
+// ---------------------------------------------------------------------------
+
+const AT_REST = [1, 0, 0, 1, 0, 0];
+
+/** One part's transform. Every pose has one for every part of its rig. */
+function partOf(pose: Pose, slot: RigSlot): Matrix {
+  const matrix = pose.get(slot);
+  if (matrix === undefined) throw new Error(`no ${slot} in the pose`);
+  return matrix;
+}
+
+/** Where a transform puts a point. */
+function moved(matrix: Matrix, x: number, y: number): [number, number] {
+  return [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]];
+}
+
+/** Six numbers, compared loosely enough that a turn's rounding and a minus zero do not matter. */
+function expectMatrix(actual: readonly number[], expected: readonly number[]): void {
+  expect(actual).toHaveLength(6);
+  expected.forEach((value, i) => expect(actual[i]).toBeCloseTo(value, 6));
+}
+
+describe("the rigs, as figures that move", () => {
+  for (const id of Object.keys(RIGS) as RigId[]) {
+    const rig = RIGS[id];
+    const slots = rig.parts.map((part) => part.slot);
+
+    describe(id, () => {
+      it("has one part that carries the rest, and hangs every other from a part it has", () => {
+        expect(rig.parts.filter((part) => part.parent === null)).toHaveLength(1);
+
+        const parentOf = new Map<RigSlot, RigSlot | null>(
+          rig.parts.map((part) => [part.slot, part.parent]),
+        );
+        for (const part of rig.parts) {
+          // Following the parents ends at the one that has none. It does not go round.
+          let at: RigSlot | null = part.slot;
+          for (let hops = 0; at !== null; hops++) {
+            expect(parentOf.has(at)).toBe(true);
+            expect(hops).toBeLessThan(rig.parts.length);
+            at = parentOf.get(at) ?? null;
+          }
+        }
+      });
+
+      it("turns every part about a point on the canvas", () => {
+        for (const part of rig.parts) {
+          expect(part.pivot).toHaveLength(2);
+          for (const value of part.pivot) {
+            expect(Number.isInteger(value)).toBe(true);
+            expect(value).toBeGreaterThanOrEqual(0);
+            expect(value).toBeLessThanOrEqual(rig.canvasSize);
+          }
+        }
+      });
+
+      for (const clipId of CLIP_IDS) {
+        const clip = rig.clips[clipId];
+        const tracks = Object.entries(clip.tracks) as [RigSlot, Track][];
+
+        describe(`in the clip ${clipId}`, () => {
+          it("takes time, and moves only parts the rig has", () => {
+            expect(clip.durationMs).toBeGreaterThan(0);
+            expect(tracks.length).toBeGreaterThan(0);
+            for (const [slot] of tracks) expect(slots).toContain(slot);
+          });
+
+          it("has keys from the start of the clip to its end, in order", () => {
+            for (const [, track] of tracks) {
+              for (const keys of Object.values(track)) {
+                expect(keys.length % 2).toBe(0);
+                expect(keys.every((value) => Number.isFinite(value))).toBe(true);
+                const places = keys.filter((_, i) => i % 2 === 0);
+                expect(places[0]).toBe(0);
+                expect(places[places.length - 1]).toBe(1);
+                for (let i = 1; i < places.length; i++) {
+                  expect(places[i]).toBeGreaterThan(places[i - 1] ?? 1);
+                }
+              }
+            }
+          });
+
+          it("starts and ends at rest, so that one clip can follow another without a jump", () => {
+            for (const phase of [0, 1]) {
+              const pose = poseAt(rig, clipId, phase);
+              for (const slot of slots) expectMatrix(partOf(pose, slot), AT_REST);
+            }
+          });
+
+          it("moves something in between", () => {
+            const pose = poseAt(rig, clipId, 0.25);
+            const still = slots.every((slot) =>
+              partOf(pose, slot).every((value, i) => Math.abs(value - (AT_REST[i] ?? 0)) < 1e-9),
+            );
+            expect(still).toBe(false);
+          });
+        });
+      }
+    });
+  }
+});
+
+describe("phaseAt", () => {
+  const clip: Clip = { durationMs: 400, tracks: {} };
+
+  it("goes from 0 towards 1 over one pass, and round again", () => {
+    expect(phaseAt(clip, 0)).toBe(0);
+    expect(phaseAt(clip, 100)).toBe(0.25);
+    expect(phaseAt(clip, 300)).toBe(0.75);
+    expect(phaseAt(clip, 400)).toBe(0);
+    expect(phaseAt(clip, 900)).toBe(0.25);
+  });
+
+  it("counts back from the end for a time before the start", () => {
+    expect(phaseAt(clip, -100)).toBe(0.75);
+  });
+
+  it("is the start for a time that is not one, and for a clip that takes no time", () => {
+    expect(phaseAt(clip, Number.NaN)).toBe(0);
+    expect(phaseAt(clip, Number.POSITIVE_INFINITY)).toBe(0);
+    expect(phaseAt({ durationMs: 0, tracks: {} }, 100)).toBe(0);
+  });
+});
+
+describe("poseAt", () => {
+  const guide = { shape: "ellipse", cx: 50, cy: 50, rx: 10, ry: 10 } as const;
+
+  /**
+   * A rig small enough to work out by hand: an arm on a body. The arm is
+   * listed first, as the humanoid's legs are: what is drawn behind comes
+   * before what carries it.
+   */
+  function toy(idle: Clip["tracks"], walk: Clip["tracks"] = {}): Rig {
+    return {
+      canvasSize: 100,
+      parts: [
+        { slot: "arm-l", guide, pivot: [50, 20], parent: "body" },
+        { slot: "body", guide, pivot: [50, 50], parent: null },
+      ],
+      clips: {
+        idle: { durationMs: 1000, tracks: idle },
+        walk: { durationMs: 1000, tracks: walk },
+      },
+    };
+  }
+
+  it("gives every part of the rig a transform, and leaves alone what no track moves", () => {
+    const pose = poseAt(toy({}), "idle", 0.5);
+    expect([...pose.keys()].sort()).toEqual(["arm-l", "body"]);
+    expectMatrix(partOf(pose, "arm-l"), AT_REST);
+    expectMatrix(partOf(pose, "body"), AT_REST);
+  });
+
+  it("shifts a part by its own track, in canvas units", () => {
+    const rig = toy({ body: { dx: [0, 0, 0.5, 30, 1, 0], dy: [0, 0, 0.5, 10, 1, 0] } });
+    expectMatrix(partOf(poseAt(rig, "idle", 0.5), "body"), [1, 0, 0, 1, 30, 10]);
+  });
+
+  it("carries a part with the part it hangs from", () => {
+    const pose = poseAt(toy({ body: { dy: [0, 0, 0.5, 10, 1, 0] } }), "idle", 0.5);
+    expectMatrix(partOf(pose, "arm-l"), [1, 0, 0, 1, 0, 10]);
+  });
+
+  it("does not move a parent with its child", () => {
+    const pose = poseAt(toy({ "arm-l": { dy: [0, 0, 0.5, 10, 1, 0] } }), "idle", 0.5);
+    expectMatrix(partOf(pose, "body"), AT_REST);
+    expectMatrix(partOf(pose, "arm-l"), [1, 0, 0, 1, 0, 10]);
+  });
+
+  it("turns a part clockwise about its pivot: the pivot stays, and what is beside it goes round", () => {
+    const pose = poseAt(toy({ "arm-l": { turn: [0, 0, 0.5, 90, 1, 0] } }), "idle", 0.5);
+    const arm = partOf(pose, "arm-l");
+    const [px, py] = moved(arm, 50, 20);
+    expect(px).toBeCloseTo(50, 6);
+    expect(py).toBeCloseTo(20, 6);
+    // A point to the right of the pivot ends up below it: the screen's y runs down.
+    const [x, y] = moved(arm, 60, 20);
+    expect(x).toBeCloseTo(50, 6);
+    expect(y).toBeCloseTo(30, 6);
+  });
+
+  it("stretches a part about its pivot", () => {
+    const rig = toy({ body: { sx: [0, 1, 0.5, 2, 1, 1], sy: [0, 1, 0.5, 0.5, 1, 1] } });
+    const body = partOf(poseAt(rig, "idle", 0.5), "body");
+    expect(moved(body, 50, 50)).toEqual([50, 50]);
+    expect(moved(body, 60, 60)).toEqual([70, 55]);
+  });
+
+  it("stretches, then turns, then shifts, and the parent's movement comes after the part's own", () => {
+    const rig = toy(
+      {},
+      {
+        body: { dx: [0, 0, 0.5, 30, 1, 0] },
+        "arm-l": { turn: [0, 0, 0.5, 90, 1, 0], sx: [0, 1, 0.5, 2, 1, 1] },
+      },
+    );
+    const arm = partOf(poseAt(rig, "walk", 0.5), "arm-l");
+    // (60, 20) is 10 right of the pivot: stretched to 20 right, turned to 20
+    // below, and carried 30 to the right by the body.
+    const [x, y] = moved(arm, 60, 20);
+    expect(x).toBeCloseTo(80, 6);
+    expect(y).toBeCloseTo(40, 6);
+  });
+
+  it("eases between two keys: half-way there at half the time, and slower near each key", () => {
+    const rig = toy({ body: { dx: [0, 0, 0.5, 30, 1, 0] } });
+    expect(partOf(poseAt(rig, "idle", 0.25), "body")[4]).toBeCloseTo(15, 6);
+    // An eighth of the way through the clip is a quarter of the way to the
+    // key. Going straight there it would be at 7.5.
+    expect(partOf(poseAt(rig, "idle", 0.125), "body")[4]).toBeCloseTo(4.3934, 3);
+    expect(partOf(poseAt(rig, "idle", 0.375), "body")[4]).toBeCloseTo(25.6066, 3);
+  });
+
+  it("holds the first key's value before it, and the last one's after it", () => {
+    const rig = toy({ body: { dx: [0.25, 5, 0.75, 9] } });
+    expect(partOf(poseAt(rig, "idle", 0), "body")[4]).toBe(5);
+    expect(partOf(poseAt(rig, "idle", 0.25), "body")[4]).toBe(5);
+    expect(partOf(poseAt(rig, "idle", 0.75), "body")[4]).toBeCloseTo(9, 6);
+    expect(partOf(poseAt(rig, "idle", 1), "body")[4]).toBe(9);
+  });
+
+  it("stays inside the clip: below 0 is the start, above 1 is the end, and not a number is the start", () => {
+    const rig = toy({ body: { dx: [0, 5, 1, 9] } });
+    expect(partOf(poseAt(rig, "idle", -3), "body")[4]).toBe(5);
+    expect(partOf(poseAt(rig, "idle", 3), "body")[4]).toBeCloseTo(9, 6);
+    expect(partOf(poseAt(rig, "idle", Number.NaN), "body")[4]).toBe(5);
+  });
+
+  it("plays the clip it is asked for", () => {
+    const rig = toy(
+      { body: { dx: [0, 0, 0.5, 30, 1, 0] } },
+      { body: { dy: [0, 0, 0.5, 7, 1, 0] } },
+    );
+    expectMatrix(partOf(poseAt(rig, "idle", 0.5), "body"), [1, 0, 0, 1, 30, 0]);
+    expectMatrix(partOf(poseAt(rig, "walk", 0.5), "body"), [1, 0, 0, 1, 0, 7]);
+  });
+});
+
+describe("transformOf", () => {
+  it("writes the six numbers in the order SVG's matrix() takes them", () => {
+    expect(transformOf([1, 0, 0, 1, 0, 10])).toBe("matrix(1 0 0 1 0 10)");
+  });
+
+  it("rounds to four decimal places", () => {
+    expect(transformOf([0.123456, -0.5, 0.00004, 1, 12.34567, -0])).toBe(
+      "matrix(0.1235 -0.5 0 1 12.3457 0)",
+    );
+  });
+
+  it("writes the text of numbers and nothing else, whatever it is handed", () => {
+    const hostile = ['"><script>', "10", null, {}, 5, 6] as unknown as Matrix;
+    expect(transformOf(hostile)).toMatch(/^matrix\([A-Za-z0-9 .+-]+\)$/);
   });
 });
