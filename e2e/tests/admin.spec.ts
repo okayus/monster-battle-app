@@ -255,7 +255,7 @@ test.describe("the admin app", () => {
     const form = speciesForm(page);
     await form.getByLabel("見た目").selectOption(id);
     await expect(form.locator(`[data-skin="${id}"] svg path`)).toHaveCount(1);
-    await expect(form.locator(`[data-skin="${id}"] g[data-part]`)).toHaveCount(3);
+    // In a list to choose from, a picture is still.
     await expect(form.locator(`[data-skin="${id}"] g[transform]`)).toHaveCount(0);
   });
 

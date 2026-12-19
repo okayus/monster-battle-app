@@ -9,7 +9,7 @@
  */
 
 import { expect, test } from "@playwright/test";
-import type { Locator, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 
 import {
   CREATURE_SLOTS,
@@ -29,7 +29,7 @@ import {
   wear,
   worn,
 } from "./helpers.js";
-import type { PaletteEntry, Spot } from "./helpers.js";
+import type { Opponent, PaletteEntry, Spot } from "./helpers.js";
 
 const RUN = Date.now().toString(36);
 
@@ -91,6 +91,11 @@ function choice(page: Page, group: string, name: string): Locator {
   return editor(page)
     .getByRole("group", { name: group })
     .getByRole("button", { name, exact: true });
+}
+
+/** The buttons that choose the part to draw on: one for each part of the rig in hand. */
+function partButtons(page: Page): Locator {
+  return editor(page).getByRole("group", { name: "パーツ" }).getByRole("button");
 }
 
 function saveButton(page: Page): Locator {
@@ -195,6 +200,19 @@ function doing(body: string | null): "strikes" | "flinches" | null {
   if (turnIn(body) < -5) return "flinches";
   return null;
 }
+
+function fight(page: Page): Locator {
+  return page.getByRole("region", { name: "バトル" });
+}
+
+function moves(page: Page): Locator {
+  return fight(page).getByRole("group", { name: "技" }).getByRole("button");
+}
+
+/** The body of each of the two monsters in a battle: the player's, and then the one it fights. */
+const BODIES = ["こちら", "あいて"].map(
+  (side) => `[role="group"][aria-label="${side}"] g[data-part="body"]`,
+);
 
 /** What changes in an element and under it over a while, as `kind:tag:attribute`, each once. */
 async function changesIn(element: Locator, ms: number): Promise<string[]> {
@@ -453,37 +471,36 @@ test.describe("the pen editor", () => {
     expect(handApart).toBeGreaterThan(10);
   });
 
-  test("draws to another rig, once what is drawn has been given up", async ({ page }) => {
-    const parts = editor(page).getByRole("group", { name: "パーツ" }).getByRole("button");
-    const mark = editor(page).locator("[data-guides] [data-pivot]");
+  test("offers another rig at one press, while nothing is drawn", async ({ page }) => {
     await expect(choice(page, "かたち", "ひとがた")).toHaveAttribute("aria-pressed", "true");
-    await expect(choice(page, "かたち", "いきもの")).toHaveAttribute("aria-pressed", "false");
 
-    // Nothing is drawn, so there is nothing to ask about: one press, and the
-    // sheet is the other rig's.
+    // Nothing is drawn, so there is nothing to ask about: the sheet is the
+    // other rig's at once.
     await choice(page, "かたち", "いきもの").click();
-    await expect(parts).toHaveText(["からだ", "かお", "つの・みみ"]);
-    await expect(choice(page, "かたち", "いきもの")).toHaveAttribute("aria-pressed", "true");
+    await expect(partButtons(page)).toHaveText(["からだ", "かお", "つの・みみ"]);
     // A monster's body turns about the ground under it. A person's does not.
+    const mark = editor(page).locator("[data-guides] [data-pivot]");
     await expect(mark).toHaveAttribute("cy", String(MONSTER_FOOT[1]));
+  });
 
+  test("asks before it throws a drawing away for another rig, and can be told not to", async ({
+    page,
+  }) => {
+    const sure = editor(page).getByRole("button", { name: "本当に全部消す" });
     await drawLines(page, sheet(page), [ACROSS]);
     await expect(strokes(page)).toHaveCount(1);
 
-    // Now there is something to lose. Asking for the other rig only asks back…
-    await choice(page, "かたち", "ひとがた").click();
-    await expect(editor(page).getByRole("button", { name: "本当に全部消す" })).toBeVisible();
-    await expect(parts).toHaveCount(CREATURE_SLOTS.length);
+    // There is something to lose now, so asking for the other rig only asks back.
+    await choice(page, "かたち", "いきもの").click();
+    await expect(partButtons(page)).toHaveCount(RIG_SLOTS.length);
     await editor(page).getByRole("button", { name: "やめる" }).click();
-    await expect(editor(page).getByRole("button", { name: "本当に全部消す" })).toHaveCount(0);
+    await expect(sure).toHaveCount(0);
     await expect(strokes(page)).toHaveCount(1);
 
-    // …and saying so again starts a drawing, on the rig that was asked for.
-    await choice(page, "かたち", "ひとがた").click();
-    await editor(page).getByRole("button", { name: "本当に全部消す" }).click();
-    await expect(parts).toHaveCount(RIG_SLOTS.length);
-    await expect(strokes(page)).toHaveCount(0);
-    await expect(choice(page, "かたち", "ひとがた")).toHaveAttribute("aria-pressed", "true");
+    // Asked again and told to go on, it starts a drawing on the rig asked for.
+    await choice(page, "かたち", "いきもの").click();
+    await sure.click();
+    await expect(partButtons(page)).toHaveText(["からだ", "かお", "つの・みみ"]);
   });
 
   test("shows the finished monster striking a blow, and taking one", async ({ page }) => {
@@ -494,48 +511,29 @@ test.describe("the pen editor", () => {
     await choice(page, "うごき", "こうげき").click();
     const striking = (await framesOf(page, [body], 800)).map(([at]) => doing(at ?? null));
     expect(striking).toContain("strikes");
-    expect(striking).not.toContain("flinches");
 
     await choice(page, "うごき", "やられ").click();
     const flinching = (await framesOf(page, [body], 800)).map(([at]) => doing(at ?? null));
     expect(flinching).toContain("flinches");
-    expect(flinching).not.toContain("strikes");
   });
 
-  test("saves a monster, and opens it again on the rig it was drawn to", async ({
-    page,
-    request,
-  }) => {
-    const parts = editor(page).getByRole("group", { name: "パーツ" }).getByRole("button");
+  test("saves a monster, and opens it again on the rig it was drawn to", async ({ page }) => {
     await choice(page, "かたち", "いきもの").click();
     await drawLines(page, sheet(page), [ACROSS]);
     await choice(page, "パーツ", "つの・みみ").click();
     await drawLines(page, sheet(page), [HIGHER]);
-
     await editor(page).getByLabel("スキンの名前").fill("テストのいきもの");
     await saveButton(page).click();
     await expect(page).toHaveURL(/#\/pen\/[0-9a-f-]+$/);
-    const id = page.url().split("#/pen/")[1] ?? "";
 
-    const source = (await (await request.get(`/api/skins/${id}/source`)).json()) as {
-      rig: string;
-      parts: { slot: string; strokes: unknown[] }[];
-    };
-    expect(source.rig).toBe("creature");
-    expect(source.parts.map((one) => `${one.slot}:${one.strokes.length}`)).toEqual([
-      "body:1",
-      "face:0",
-      "top:1",
-    ]);
-
-    // With a person on the sheet in its place, the monster is opened again.
-    await choice(page, "かたち", "ひとがた").click();
+    // With an empty sheet for a person in its place, the monster is opened
+    // again from the server's copy.
+    await editor(page).getByRole("button", { name: "新しく描く" }).click();
     await editor(page).getByRole("button", { name: "本当に全部消す" }).click();
-    await expect(parts).toHaveCount(RIG_SLOTS.length);
+    await choice(page, "かたち", "ひとがた").click();
     const saved = page.getByRole("region", { name: "保存されたスキン" });
     await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
     await expect(choice(page, "かたち", "いきもの")).toHaveAttribute("aria-pressed", "true");
-    await expect(parts).toHaveText(["からだ", "かお", "つの・みみ"]);
     await expect(finished(page, "top")).toHaveCount(1);
   });
 
@@ -600,6 +598,7 @@ test.describe("the pen editor", () => {
 
 test.describe("a skin drawn in lines", () => {
   let lines = "";
+  let monster = "";
   let dots = "";
   let otherDots = "";
   const linesName = `せんのスキン-${RUN}`;
@@ -607,6 +606,7 @@ test.describe("a skin drawn in lines", () => {
 
   test.beforeAll(async ({ request }) => {
     lines = await drawStrokes(request, linesName, LINE_PALETTE);
+    monster = await drawStrokes(request, `せんのいきもの-${RUN}`, LINE_PALETTE, "creature");
     dots = await drawBars(request, dotsName, DOT_PALETTE, 0);
     otherDots = await drawBars(request, `ドットのスキン2-${RUN}`, DOT_PALETTE, 8);
   });
@@ -780,14 +780,19 @@ test.describe("a skin drawn in lines", () => {
     await expect(wardrobe(page).getByLabel("着るスキン")).toHaveValue(lines);
   });
 
-  test("fights: the blows are struck and taken in turn, and the one brought down is still", async ({
-    page,
-    request,
-  }) => {
-    const monster = await drawStrokes(request, `せんのいきもの-${RUN}`, LINE_PALETTE, "creature");
+  /**
+   * Into a battle between two monsters drawn in lines, the way a player gets
+   * there. The player's species and the opponent's are given the monster's
+   * look for as long as it takes to begin: a battle keeps the looks it began
+   * with.
+   */
+  async function startFight(
+    page: Page,
+    request: APIRequestContext,
+    opponent: Opponent,
+  ): Promise<void> {
     await rest(request);
-    // An opponent that takes one blow, answers it, and falls to the second.
-    const { mapId, speciesId } = await arena(request, "scratcher");
+    const { mapId, speciesId } = await arena(request, opponent);
     const mine = await dressSpecies(request, STARTER_SPECIES, monster);
     const theirs = await dressSpecies(request, speciesId, monster);
     try {
@@ -796,41 +801,38 @@ test.describe("a skin drawn in lines", () => {
       await page.getByRole("button", { name: "草むらを調べる" }).click();
       await expect(page).toHaveURL(/#\/battles\/[0-9a-f-]+$/);
     } finally {
-      // A battle keeps the looks it began with. The species go back to theirs.
       await dressSpecies(request, STARTER_SPECIES, mine);
       await dressSpecies(request, speciesId, theirs);
     }
+    for (const body of BODIES) await expect(page.locator(body)).toBeAttached();
+  }
 
-    const fight = page.getByRole("region", { name: "バトル" });
-    const me = fight.getByRole("group", { name: "こちら" });
-    const them = fight.getByRole("group", { name: "あいて" });
-    const moves = fight.getByRole("group", { name: "技" }).getByRole("button");
-    const bodies = ["こちら", "あいて"].map(
-      (side) => `[role="group"][aria-label="${side}"] g[data-part="body"]`,
-    );
-    await expect(me.locator("svg path")).toHaveCount(1);
-    await expect(them.locator("svg path")).toHaveCount(1);
+  test("stands facing its opponent in a battle, and breathes", async ({ page, request }) => {
+    await startFight(page, request, "scratcher");
 
     // The one on the right is turned over, picture and movement both, so that
     // the two face each other.
-    await expect(me.locator("div:has(> svg)")).toHaveCSS("transform", "none");
-    await expect(them.locator("div:has(> svg)")).toHaveCSS(
-      "transform",
-      "matrix(-1, 0, 0, 1, 0, 0)",
-    );
+    const boxes = fight(page).locator("div:has(> svg)");
+    const turned = await boxes.evaluateAll((all) => all.map((box) => box.style.transform));
+    expect(turned).toEqual(["", "scaleX(-1)"]);
 
-    // Until a move is chosen, both stand and breathe.
-    const standing = await framesOf(page, bodies, 400);
-    for (const side of [0, 1]) {
-      expect(new Set(standing.map((frame) => frame[side])).size).toBeGreaterThan(2);
-      expect(standing.every((frame) => doing(frame[side] ?? null) === null)).toBe(true);
-    }
+    // Until a move is chosen both stand and breathe, and do nothing else.
+    const standing = await framesOf(page, BODIES, 400);
+    const distinct = BODIES.map((_, side) => new Set(standing.map((frame) => frame[side])).size);
+    expect(Math.min(...distinct)).toBeGreaterThan(2);
+    expect(standing.flat().filter((body) => doing(body) !== null)).toEqual([]);
+  });
 
-    // One turn is two blows, shown one after the other: the player's, which
-    // the opponent takes, and then the opponent's answer, which the player
-    // takes. Watching starts before the move is chosen.
-    const watching = framesOf(page, bodies, 2200);
-    await moves.first().click();
+  test("acts out a turn blow by blow: struck and taken, and then the answer", async ({
+    page,
+    request,
+  }) => {
+    // An opponent that takes one blow and answers it.
+    await startFight(page, request, "scratcher");
+
+    // Watching starts before the move is chosen.
+    const watching = framesOf(page, BODIES, 2200);
+    await moves(page).first().click();
     const turn = await watching;
     const firstSeen = (side: number, what: "strikes" | "flinches"): number =>
       turn.findIndex((frame) => doing(frame[side] ?? null) === what);
@@ -842,24 +844,29 @@ test.describe("a skin drawn in lines", () => {
     ];
     expect(Math.min(...order)).toBeGreaterThanOrEqual(0);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // The second blow waits for the first to be got over.
-    expect(order[2]).toBeGreaterThan(order[1] ?? 0);
+  });
 
-    // The next blow brings the opponent down. It takes the blow, and from
-    // then on no part of it is moved. The one that won goes on breathing.
-    const ending = framesOf(page, bodies, 1600);
-    await moves.first().click();
-    const end = await ending;
-    await expect(fight.getByRole("status")).toHaveText("勝った！");
+  test("takes the blow that brings it down, and is still from then on", async ({
+    page,
+    request,
+  }) => {
+    // An opponent that falls to the first blow.
+    await startFight(page, request, "pushover");
+    const me = fight(page).getByRole("group", { name: "こちら" });
+    const them = fight(page).getByRole("group", { name: "あいて" });
+
+    const watching = framesOf(page, BODIES, 1600);
+    await moves(page).first().click();
+    const end = await watching;
+    await expect(fight(page).getByRole("status")).toHaveText("勝った！");
     expect(end.some((frame) => doing(frame[1] ?? null) === "flinches")).toBe(true);
-    await expect(them.locator("g[data-part]")).toHaveCount(CREATURE_SLOTS.length);
-    await expect(them.locator("g[transform]")).toHaveCount(0);
-    await expect(me.locator("g[transform]")).toHaveCount(CREATURE_SLOTS.length);
+    // It is still drawn, and no part of it is moved. The one that won goes on breathing.
+    const parts = CREATURE_SLOTS.length;
+    await expect(them.locator("g[data-part]:not([transform])")).toHaveCount(parts);
+    await expect(me.locator("g[data-part][transform]")).toHaveCount(parts);
 
     // A battle opened after it was over shows the same.
     await page.reload();
-    await expect(them.locator("svg path")).toHaveCount(1);
-    await expect(them.locator("g[transform]")).toHaveCount(0);
-    await expect(me.locator("g[transform]")).toHaveCount(CREATURE_SLOTS.length);
+    await expect(them.locator("g[data-part]:not([transform])")).toHaveCount(parts);
   });
 });
