@@ -108,9 +108,7 @@ export function walk(state: Walk, event: WalkEvent): Walk {
       // A step taken now would be a save on a map they are about to have left.
       if (leaving(state)) return state;
       const position = step(state.position, event.dir, state.map);
-      if (position === state.position) {
-        return { ...state, strideStartedMs: strideAfter(state, event.atMs) };
-      }
+      if (position === state.position) return state;
       return { ...state, position, strideStartedMs: strideAfter(state, event.atMs) };
     }
     case "save_reported":

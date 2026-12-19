@@ -39,11 +39,11 @@ export function Playing({
   const animated = skin.formatVersion === 1 && skin.parts.some((part) => part.frames.length > 1);
   // A still image has no use for a clock, so it is not given one.
   const elapsedMs = useElapsedMs(animated);
-  const nowMs = useFrameTime(skin.formatVersion === 2 && colours !== undefined);
+  const nowMs = useFrameTime(skin.formatVersion === 2);
 
   if (skin.formatVersion === 2) {
     const pose = poseIn(RIGS[skin.rig], stanceAt(nowMs));
-    return <Sprite skin={skin} colours={colours} pose={pose} />;
+    return <Sprite skin={skin} colours={colours} pose={pose} className={`t${Math.floor(nowMs)}`} />;
   }
   return <Sprite skin={skin} colours={colours} elapsedMs={animated ? elapsedMs : undefined} />;
 }

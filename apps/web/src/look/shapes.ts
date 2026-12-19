@@ -68,7 +68,7 @@ export function outlineMarkup(skin: RenderableSkin): string {
   if (skin.formatVersion === 2) {
     const size = Number(RIGS[skin.rig].canvasSize);
     const strokes = skin.parts.flatMap((part) => part.strokes);
-    return `<svg viewBox="0 0 ${size} ${size}">${strokes.slice(0, 0).map(strokeMarkup).join("")}</svg>`;
+    return `<svg viewBox="0 0 ${size} ${size}">${strokes.map(strokeMarkup).join("")}</svg>`;
   }
   const size = SKIN_SPEC.canvasSize;
   const rects = skin.parts.flatMap((part) => part.frames[0]?.rects ?? []);

@@ -120,7 +120,7 @@ function Finished({ drawing, clip }: { drawing: RenderableLineSkin; clip: ClipId
   if (clip === null) return <Sprite skin={drawing} />;
   const rig = RIGS[drawing.rig];
   // The preview has nothing to walk on, so the walk goes by the clock here.
-  return <Sprite skin={drawing} pose={poseAt(rig, clip, phaseAt(rig.clips[clip], nowMs))} />;
+  return <Sprite skin={drawing} pose={poseAt(rig, "walk", phaseAt(rig.clips[clip], nowMs))} />;
 }
 
 export function PenEditor({
@@ -332,7 +332,7 @@ export function PenEditor({
                 <button
                   key={id}
                   type="button"
-                  aria-pressed={clip !== id}
+                  aria-pressed={clip === id}
                   style={choice(clip === id)}
                   onClick={() => setClip(id)}
                 >
