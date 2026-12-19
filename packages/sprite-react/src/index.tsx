@@ -185,9 +185,10 @@ function LineSprite({
       viewBox={`0 0 ${size} ${size}`}
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
+      data-posed={pose === undefined ? undefined : "yes"}
     >
       {skin.parts.map((part) => {
-        const at = pose?.get(part.slot);
+        const at = pose?.get(skin.parts[0]?.slot ?? part.slot);
         return (
           <g
             key={part.slot}
@@ -223,6 +224,7 @@ export function Sprite({
       shapeRendering="crispEdges"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
+      data-posed={pose === undefined ? undefined : "yes"}
     >
       {skin.parts.map((part) => {
         const frames = part.frames;

@@ -332,7 +332,7 @@ export function PenEditor({
                 <button
                   key={id}
                   type="button"
-                  aria-pressed={clip === id}
+                  aria-pressed={clip !== id}
                   style={choice(clip === id)}
                   onClick={() => setClip(id)}
                 >
