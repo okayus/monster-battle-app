@@ -378,10 +378,7 @@ test.describe("a skin drawn in lines", () => {
     await expect(dotEditor.getByLabel("スキンの名前")).toHaveValue(dotsName);
   });
 
-  test("is worn whole: colours can be changed, parts cannot, and it shows on the map", async ({
-    page,
-    request,
-  }) => {
+  test("is worn whole: colours can be changed, parts cannot", async ({ page, request }) => {
     await wear(request, { skinId: dots, parts: { hair: otherDots }, colours: [] });
     await page.goto("/#/look");
     const preview = wardrobe(page).locator("[data-look]");
@@ -418,11 +415,18 @@ test.describe("a skin drawn in lines", () => {
     await expect(wardrobe(page).getByRole("status")).toHaveText("保存した");
     const look = { skinId: lines, parts: {}, colours: [{ id: "line", hex: "#cc3344" }] };
     expect(await worn(request)).toEqual(look);
+  });
 
-    // On the map, and after a reload: the stroke, in the colour that was chosen.
+  test("shows on the map in the colours it is worn in, and after a reload", async ({
+    page,
+    request,
+  }) => {
+    await wear(request, { skinId: lines, parts: {}, colours: [{ id: "line", hex: "#cc3344" }] });
+
     await page.goto("/");
     const player = page.getByRole("region", { name: "マップ" }).locator("[data-player]");
     await expect(player.locator("svg path")).toHaveCount(1);
+    await expect(player.locator("svg rect")).toHaveCount(0);
     await expect(player.locator("svg path")).toHaveCSS("stroke", "rgb(204, 51, 68)");
     await page.reload();
     await expect(player.locator("svg path")).toHaveCount(1);
