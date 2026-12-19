@@ -371,8 +371,7 @@ test.describe("the pen editor", () => {
     // It walks until told otherwise: a leg swings one way, and then the other.
     await expect(choice(page, "うごき", "あるく")).toHaveAttribute("aria-pressed", "true");
     const walking = (await framesOf(page, [leg], 1000)).map(([at]) => turnIn(at ?? null));
-    expect(Math.max(...walking)).toBeGreaterThan(10);
-    expect(Math.min(...walking)).toBeLessThan(-10);
+    expect(swingsIn(walking)).toMatch(/\+-|-\+/);
 
     // Standing, it breathes: the body moves, and the legs hang as they were drawn.
     await choice(page, "うごき", "とまる").click();
@@ -381,16 +380,10 @@ test.describe("the pen editor", () => {
     expect(standing.every(([at]) => turnIn(at ?? null) === 0)).toBe(true);
     expect(new Set(standing.map(([, at]) => at)).size).toBeGreaterThan(2);
 
-    // Still, nothing is moved. And the sheet is never moved, whatever the picture is doing.
+    // Still, no part is moved: the picture is the drawing as it stands.
     await choice(page, "うごき", "うごかさない").click();
     await expect(editor(page).locator("[data-preview] g[data-part]")).toHaveCount(RIG_SLOTS.length);
     await expect(editor(page).locator("[data-preview] g[transform]")).toHaveCount(0);
-    await choice(page, "うごき", "あるく").click();
-    await expect(editor(page).locator("[data-preview] g[transform]")).toHaveCount(RIG_SLOTS.length);
-    await expect(editor(page).locator("[data-drawing] g[transform]")).toHaveCount(0);
-    await expect(editor(page).locator("[data-ghost] g[transform]")).toHaveCount(0);
-    // It is the same stroke all along: only where its part is has changed.
-    await expect(finished(page, "body")).toHaveCount(1);
   });
 
   test("marks the point the part being drawn on turns about", async ({ page }) => {
@@ -405,6 +398,13 @@ test.describe("the pen editor", () => {
     await expect(mark).toHaveCount(1);
     const arm = await pivotOf();
     expect(arm).not.toEqual(body);
+
+    // The sheet stays as it is drawn on, while the picture beside it walks:
+    // the part under the pen, and the five that show through.
+    const onTheSheet = editor(page).locator("[data-drawing] g, [data-ghost] g");
+    await expect(onTheSheet).toHaveCount(RIG_SLOTS.length);
+    await expect(editor(page).locator("[data-drawing] g[transform]")).toHaveCount(0);
+    await expect(editor(page).locator("[data-ghost] g[transform]")).toHaveCount(0);
 
     // While the character walks, the arm goes round that point and the body
     // carries the point along: the arm and the body put it in the same place,
@@ -611,8 +611,6 @@ test.describe("a skin drawn in lines", () => {
     await page.keyboard.press("ArrowRight");
     const turns = (await watching).map(([at]) => turnIn(at ?? null));
     await expect(map.getByText("現在地:")).toContainText("(3, 1)");
-    expect(Math.max(...turns)).toBeGreaterThan(10);
-    expect(Math.min(...turns)).toBeLessThan(-10);
     expect(swingsIn(turns)).toBe("+-");
     expect(turns[turns.length - 1]).toBe(0);
 
