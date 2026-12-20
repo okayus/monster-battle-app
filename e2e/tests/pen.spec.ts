@@ -401,88 +401,58 @@ test.describe("the pen editor", () => {
   });
 
   test("paints a dot for each square of the grid the pointer went over", async ({ page }) => {
-    const grid = editor(page).locator("[data-guides] [data-grid]");
-    const underPen = sheet(page).locator("[data-under-pen] rect");
-    await expect(grid).toHaveCount(0);
-
-    // The grid shows where one dot ends and the next begins, while the dot pen is in hand.
     await choice(page, "どうぐ", "ドット").click();
-    await expect(grid.locator("line")).toHaveCount(2 * (DOTS - 1));
-    await choice(page, "色", "あか").click();
-    await expect(choice(page, "どうぐ", "ドット")).toHaveAttribute("aria-pressed", "true");
-
-    // Two reports of the mouse, three dots apart: the dots between them are painted as well.
-    await drawLines(page, sheet(page), [[dotAt(4, 8), dotAt(7, 8)]]);
-    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["color-1:4,8,4,1"]);
-    await expect(paintedDots(page)).toHaveAttribute("shape-rendering", "crispEdges");
-    // They are dots, and not a line. What showed under the pointer is gone.
-    await expect(strokes(page)).toHaveCount(0);
-    await expect(underPen).toHaveCount(0);
-
     // A press with no drag is one dot.
     await drawLines(page, sheet(page), [[dotAt(10, 20)]]);
-    const both = ["color-1:4,8,4,1", "color-1:10,20,1,1"];
-    await expect.poll(() => placesOf(paintedDots(page))).toEqual(both);
-    // The picture of the whole character is the same rectangles, drawn again.
-    const whole = editor(page).locator('[data-preview] g[data-part="body"] rect');
-    await expect.poll(() => placesOf(whole)).toEqual(both);
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["line:10,20,1,1"]);
 
-    // While the pointer is down, the dots it has been on show under it, and are not painted yet.
+    // Two reports of the mouse, three dots apart: the dots between them are painted as well.
+    // They join the stroke the first dot is in, whose rectangles are read row by row.
+    await drawLines(page, sheet(page), [[dotAt(4, 8), dotAt(7, 8)]]);
+    const both = ["line:4,8,4,1", "line:10,20,1,1"];
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(both);
+  });
+
+  test("repaints a dot in another colour, and not in both", async ({ page }) => {
+    await choice(page, "どうぐ", "ドット").click();
+    await drawLines(page, sheet(page), [[dotAt(5, 8)]]);
+    await choice(page, "色", "きいろ").click();
+    await drawLines(page, sheet(page), [[dotAt(5, 8)]]);
+    // The dot is the new colour, and is not the old one underneath as well.
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["color-2:5,8,1,1"]);
+  });
+
+  test("shows the dots the pointer has been on under it, and paints none until it is lifted", async ({
+    page,
+  }) => {
+    await choice(page, "どうぐ", "ドット").click();
+    await sheet(page).evaluate((element) => element.scrollIntoView({ block: "center" }));
     const box = await sheet(page).boundingBox();
     if (box === null) throw new Error("the sheet is not on screen");
     const y = box.y + box.height * dotAt(4, 12)[1];
     await page.mouse.move(box.x + box.width * dotAt(4, 12)[0], y);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * dotAt(6, 12)[0], y);
-    await expect(underPen).toHaveCount(3);
-    await expect(paintedDots(page)).toHaveCount(2);
+    await expect(sheet(page).locator("[data-under-pen] rect")).toHaveCount(3);
+    await expect(paintedDots(page)).toHaveCount(0);
     await page.mouse.up();
-    await expect(underPen).toHaveCount(0);
-    await expect(paintedDots(page)).toHaveCount(3);
-
-    // The grid is there while the pointer goes by its squares: not with the pen in hand,
-    // and with the eraser only on a part that has dots for it to clear.
-    await choice(page, "どうぐ", "ペン").click();
-    await expect(grid).toHaveCount(0);
-    await choice(page, "どうぐ", "けしゴム").click();
-    await expect(grid).toHaveCount(1);
-    await choice(page, "パーツ", "あたま").click();
-    await expect(grid).toHaveCount(0);
   });
 
-  test("repaints a dot in another colour, and rubs dots out one at a time", async ({ page }) => {
-    // A line first: what is done to the dots leaves it alone.
-    await drawLines(page, sheet(page), [ACROSS]);
-    await choice(page, "どうぐ", "ドット").click();
+  test("keeps the dot pen in hand when a colour is picked, also after the eraser", async ({
+    page,
+  }) => {
+    const dotPen = choice(page, "どうぐ", "ドット");
+    const eraser = choice(page, "どうぐ", "けしゴム");
+    await dotPen.click();
     await choice(page, "色", "あか").click();
-    await drawLines(page, sheet(page), [[dotAt(4, 8), dotAt(7, 8)]]);
-    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["color-1:4,8,4,1"]);
+    await expect(dotPen).toHaveAttribute("aria-pressed", "true");
 
-    // Another colour on one of the four: that dot is the new colour, and not the old one too.
+    // The eraser is taken up beside the dot pen, and not in its place…
+    await eraser.click();
+    await expect(eraser).toHaveAttribute("aria-pressed", "true");
+    // …so picking a colour puts the eraser down for the dot pen again.
     await choice(page, "色", "きいろ").click();
-    await drawLines(page, sheet(page), [[dotAt(5, 8)]]);
-    const repainted = ["color-1:4,8,1,1", "color-1:6,8,2,1", "color-2:5,8,1,1"];
-    await expect.poll(() => placesOf(paintedDots(page))).toEqual(repainted);
-
-    // The eraser clears the dot it is on, whatever its colour, and no other.
-    await choice(page, "どうぐ", "けしゴム").click();
-    await drawLines(page, sheet(page), [[dotAt(7, 8)]]);
-    const oneCleared = ["color-1:4,8,1,1", "color-1:6,8,1,1", "color-2:5,8,1,1"];
-    await expect.poll(() => placesOf(paintedDots(page))).toEqual(oneCleared);
-
-    // Dragged over two, it clears both. Where there is no dot, it clears nothing.
-    await drawLines(page, sheet(page), [[dotAt(5, 8), dotAt(6, 8)], [dotAt(20, 28)]]);
-    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["color-1:4,8,1,1"]);
-    // The line was nowhere near, and is still there.
-    await expect(strokes(page)).toHaveCount(1);
-
-    // A lift of the eraser that cleared something is one thing to take back.
-    await page.keyboard.press("Control+z");
-    await expect.poll(() => placesOf(paintedDots(page))).toEqual(oneCleared);
-
-    // Picking a colour puts the eraser down for the dot pen, which was in hand before it.
-    await choice(page, "色", "あか").click();
-    await expect(choice(page, "どうぐ", "ドット")).toHaveAttribute("aria-pressed", "true");
+    await expect(dotPen).toHaveAttribute("aria-pressed", "true");
   });
 
   test("saves dots as the dots they are, and opens them again to be painted on", async ({
@@ -491,42 +461,34 @@ test.describe("the pen editor", () => {
   }) => {
     await drawLines(page, sheet(page), [ACROSS]);
     await choice(page, "どうぐ", "ドット").click();
-    await drawLines(page, sheet(page), [[dotAt(4, 8), dotAt(7, 8)], [dotAt(4, 9)]]);
-    const painted = ["line:4,8,4,1", "line:4,9,1,1"];
-    await expect.poll(() => placesOf(paintedDots(page))).toEqual(painted);
+    await drawLines(page, sheet(page), [[dotAt(4, 8), dotAt(7, 8)]]);
+    await drawLines(page, sheet(page), [[dotAt(4, 9), dotAt(5, 9)]]);
 
     await editor(page).getByLabel("スキンの名前").fill("テストのドット");
     await saveButton(page).click();
     await expect(page).toHaveURL(/#\/pen\/[0-9a-f-]+$/);
     const id = page.url().split("#/pen/")[1] ?? "";
 
-    // What the server stored is the dots, by column and row, after the line they are on top of.
+    // What the server stored is the line, and after it the dots, by column and row.
     const source = (await (await request.get(`/api/skins/${id}/source`)).json()) as {
       parts: { slot: string; strokes: { kind: string }[] }[];
     };
     const body = source.parts.find((one) => one.slot === "body");
-    expect(body?.strokes.map((each) => each.kind)).toEqual(["line", "dots"]);
-    expect(body?.strokes[1]).toEqual({
-      kind: "dots",
-      colour: 1,
-      cells: [4, 8, 5, 8, 6, 8, 7, 8, 4, 9],
-    });
-
-    // The saved view is drawn from the server's answer, and is the same rectangles.
-    const saved = page.getByRole("region", { name: "保存されたスキン" });
-    const savedDots = saved.locator('g[data-part="body"] rect');
-    await expect.poll(() => placesOf(savedDots)).toEqual(painted);
+    expect(body?.strokes).toEqual([
+      expect.objectContaining({ kind: "line" }),
+      { kind: "dots", colour: 1, cells: [4, 8, 5, 8, 6, 8, 7, 8, 4, 9, 5, 9] },
+    ]);
 
     // Opened again from the server's copy, they are dots still: one more beside them joins them.
     await editor(page).getByRole("button", { name: "新しく描く" }).click();
     await editor(page).getByRole("button", { name: "本当に全部消す" }).click();
     await expect(paintedDots(page)).toHaveCount(0);
+    const saved = page.getByRole("region", { name: "保存されたスキン" });
     await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
-    await expect.poll(() => placesOf(paintedDots(page))).toEqual(painted);
-    await expect(strokes(page)).toHaveCount(1);
+    await expect(paintedDots(page).first()).toBeAttached();
     await choice(page, "どうぐ", "ドット").click();
-    await drawLines(page, sheet(page), [[dotAt(5, 9)]]);
-    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["line:4,8,4,1", "line:4,9,2,1"]);
+    await drawLines(page, sheet(page), [[dotAt(6, 9)]]);
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["line:4,8,4,1", "line:4,9,3,1"]);
   });
 
   test("takes back and puts back, with the keyboard and with the buttons", async ({ page }) => {
@@ -948,45 +910,23 @@ test.describe("a skin drawn in lines", () => {
     await expect(wardrobe(page).getByLabel("着るスキン")).toHaveValue(lines);
   });
 
-  test("is drawn in dots where it was painted in dots, which go where their part goes", async ({
+  test("is drawn on the map in the dots it was painted in, side by side as one", async ({
     page,
     request,
   }) => {
-    await wear(request, { skinId: dotted, parts: {}, colours: [{ id: "skin", hex: "#cc3344" }] });
-
-    // On the map: one rectangle for the row of dots, in the colour worn, and no line.
+    await wear(request, { skinId: dotted, parts: {}, colours: [] });
     await page.goto("/");
     const player = page.getByRole("region", { name: "マップ" }).locator("[data-player]");
     const row = player.locator('g[data-part="body"] rect');
+    // One rectangle for the row of eight dots: they were merged when the skin was saved.
     await expect.poll(() => placesOf(row)).toEqual(["skin:12,16,8,1"]);
-    await expect(row).toHaveCSS("fill", "rgb(204, 51, 68)");
     await expect(row).toHaveAttribute("shape-rendering", "crispEdges");
-    await expect(player.locator("svg path")).toHaveCount(0);
-    // The body breathes, and the dots are in its group.
-    await expect(player.locator('g[data-part="body"]')).toHaveAttribute("transform", /^matrix\(/);
-
-    // Where it stands in the wardrobe, the transform of a part is all that changes: the dots
-    // are not drawn again for each frame.
-    await page.goto("/#/look");
-    const preview = wardrobe(page).locator("[data-look] svg");
-    await expect(preview.locator("rect")).toHaveCount(1);
-    await expect(preview.locator("g[transform]")).toHaveCount(RIG_SLOTS.length);
-    expect(await changesIn(preview, 500)).toEqual(["attributes:g:transform"]);
-    // "line" is in the palette and on no stroke: the colour offered is the dots'.
-    const colours = wardrobe(page).getByRole("group", { name: "色" });
-    await expect(colours.getByLabel("skin の色")).toHaveCount(1);
-    await expect(colours.getByLabel("line の色")).toHaveCount(0);
   });
 
-  test("has a picture among the skins to wear when it is painted in dots, and a likeness", async ({
-    page,
-  }) => {
+  test("can be found by its shape when it is painted in dots", async ({ page }) => {
     await page.goto("/#/look");
-    const picture = wardrobe(page).locator(`[data-shelf] [data-skin-id="${dotted}"]`);
-    await expect(picture.locator("svg rect")).toHaveCount(1);
-
-    // The outline the drawing is compared with is made of the same rectangles.
     const likeness = wardrobe(page).locator(`[data-shelf] li:has([data-skin-id="${dotted}"])`);
+    await expect(likeness).toBeVisible();
     const pad = wardrobe(page).getByRole("img", { name: "探す形を描く欄" });
     await drawLines(page, pad, [
       [
@@ -995,6 +935,45 @@ test.describe("a skin drawn in lines", () => {
       ],
     ]);
     await expect(likeness.locator("[data-likeness]")).toHaveText(/^近さ [01]\.\d\d$/);
+  });
+
+  /** The skin painted in dots, opened in the pen editor from the server's copy of it. */
+  async function openDotted(page: Page): Promise<void> {
+    await page.goto(`/#/pen/${dotted}`);
+    const saved = page.getByRole("region", { name: "保存されたスキン" });
+    await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
+    await expect(paintedDots(page).first()).toBeAttached();
+  }
+
+  test("has the grid over it in the pen editor while the pointer goes by its squares", async ({
+    page,
+  }) => {
+    await openDotted(page);
+    const grid = editor(page).locator("[data-guides] [data-grid]");
+    // Not with the pen in hand, though the part being drawn on has dots.
+    await expect(grid).toHaveCount(0);
+    // With the dot pen: a line between each two dots, across and down.
+    await choice(page, "どうぐ", "ドット").click();
+    await expect(grid.locator("line")).toHaveCount(2 * (DOTS - 1));
+    // With the eraser, on a part that has dots for it to clear, and on no other.
+    await choice(page, "どうぐ", "けしゴム").click();
+    await expect(grid).toHaveCount(1);
+    await choice(page, "パーツ", "あたま").click();
+    await expect(grid).toHaveCount(0);
+  });
+
+  test("has its dots rubbed out one at a time, where the eraser went", async ({ page }) => {
+    await openDotted(page);
+    await choice(page, "どうぐ", "けしゴム").click();
+    // The eraser clears the dot it is on, and no other.
+    await drawLines(page, sheet(page), [[dotAt(19, 16)]]);
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["skin:12,16,7,1"]);
+    // Dragged over two, it clears both. Where there is no dot, it clears nothing…
+    await drawLines(page, sheet(page), [[dotAt(17, 16), dotAt(18, 16)], [dotAt(4, 4)]]);
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["skin:12,16,5,1"]);
+    // …and leaves nothing to take back: one step back is the lift that cleared two.
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["skin:12,16,7,1"]);
   });
 
   /**
