@@ -232,7 +232,6 @@ function Surface({
       typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [];
     latest.current = carriedOn(latest.current, box, between.length > 0 ? between : [native]);
     setTrail(latest.current);
-    if (latest.current.kind === "dots") onDots(latest.current.cells);
   };
 
   const lift = (event: PointerEvent<SVGSVGElement>) => {
@@ -326,7 +325,7 @@ export function Sheet({
   const dotSize = rig.canvasSize / LINE_SPEC.dotsPerSide;
   const hasDots = current.parts.some((part) => part.strokes.some((each) => each.kind === "dots"));
   // The grid is there whenever a pointer put down now would go by its squares.
-  const bySquares = tool === "dots";
+  const bySquares = trailFor(tool, true)?.kind === "dots";
 
   return (
     <div style={frame}>

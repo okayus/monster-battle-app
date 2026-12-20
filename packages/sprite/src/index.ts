@@ -1239,7 +1239,7 @@ function dotRects(cells: readonly number[], rig: Rig): DotRect[] {
   }
   const rects: DotRect[] = [];
   for (const [x, y, w, h] of toRects(grid, side)) {
-    for (let i = 0; i < w; i++) rects.push([(x + i) * unit, y * unit, unit, h * unit]);
+    rects.push([x * unit, y * unit, w * unit, h * unit]);
   }
   return rects;
 }

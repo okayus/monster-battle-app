@@ -162,7 +162,7 @@ export function pickTool(state: PenState, tool: Tool): PenState {
  */
 export function pickColour(state: PenState, colour: number): PenState {
   if (!Number.isInteger(colour) || colour < 1 || colour > state.palette.length) return state;
-  return { ...state, colour, tool: "pen", erasing: false };
+  return { ...state, colour, erasing: false };
 }
 
 /** Draws wider or narrower. Only the pen has a width, so this takes the pen up. */
@@ -457,7 +457,7 @@ export function goOver(state: PenState, cells: readonly number[]): PenState {
   if (tool === "dots") {
     for (let i = strokes.length - 1; i >= 0 && strokes[i]?.kind === "dots"; i--) {
       if (strokes[i]?.colour !== state.colour) continue;
-      into = i;
+      into = -1;
       break;
     }
   }
@@ -473,7 +473,7 @@ export function goOver(state: PenState, cells: readonly number[]): PenState {
     const has = new Set(had);
     for (const each of over) {
       if (i === into) has.add(each);
-      else has.delete(each);
+      else if (tool === "eraser") has.delete(each);
     }
     // Only added to, or only taken from: the same size is the same dots.
     if (has.size === had.size) {
@@ -487,7 +487,7 @@ export function goOver(state: PenState, cells: readonly number[]): PenState {
     changed = true;
     next.push({ kind: "dots", colour: state.colour, cells: cellsOf(over) });
   }
-  return changed ? withStrokes(state, next) : state;
+  return changed || tool === "eraser" ? withStrokes(state, next) : state;
 }
 
 /** Whether a point is inside the outline a fill's points make (even-odd). */
