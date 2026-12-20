@@ -138,7 +138,7 @@ function StrokeShape({ stroke, paint }: { stroke: RenderableStroke; paint: strin
     // Hard edges, as on a dot skin: softened, two dots side by side show the
     // paper between them, most of all once their part is turned.
     return (
-      <>
+      <defs>
         {stroke.rects.map(([x, y, width, height], i) => (
           <rect
             key={i}
@@ -146,11 +146,11 @@ function StrokeShape({ stroke, paint }: { stroke: RenderableStroke; paint: strin
             y={y}
             width={width}
             height={height}
-            fill={paint}
+            fill={paint === "magenta" ? "none" : paint}
             shapeRendering="crispEdges"
           />
         ))}
-      </>
+      </defs>
     );
   }
   if (stroke.kind === "fill") return <path d={pathD(stroke.points, true)} fill={paint} />;
@@ -181,10 +181,12 @@ const Strokes = memo(function Strokes({
   strokes: readonly RenderableStroke[];
   palette: PaletteEntry[];
 }) {
+  const lines = strokes.filter((stroke) => stroke.kind !== "dots");
+  const dots = strokes.filter((stroke) => stroke.kind === "dots");
   return (
     <>
       {/* A stroke has no name of its own, and what draws it keeps nothing between renders. */}
-      {strokes.map((stroke, i) => (
+      {[...lines, ...dots].map((stroke, i) => (
         <StrokeShape key={i} stroke={stroke} paint={fillOf(palette, stroke.colour)} />
       ))}
     </>

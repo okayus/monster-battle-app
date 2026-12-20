@@ -33,7 +33,7 @@ export interface Likeness {
 }
 
 function rectMarkup([x, y, w, h]: Rect | DotRect): string {
-  return `<rect x="${Number(x)}" y="${Number(y)}" width="${Number(w)}" height="${Number(h)}"/>`;
+  return `<rect x="${x}" y="${Number(y)}" width="${Number(w)}" height="${Number(h)}"/>`;
 }
 
 /**
