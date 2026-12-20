@@ -445,7 +445,7 @@ describe("Sprite, for a skin with dots painted on its rig", () => {
     expect(markup.indexOf("<rect ")).toBeGreaterThan(body);
     expect(markup.lastIndexOf("<rect ")).toBeLessThan(face);
     // A group for each part and no other: nothing between a dot and its part's transform.
-    expect(markup.match(/<g /g)).toHaveLength(DOTTED.parts.length);
+    expect(markup.match(/<g[ >]/g)).toHaveLength(DOTTED.parts.length);
   });
 
   it("emits only svg, g, path and rect — there is nowhere for markup to appear", () => {
