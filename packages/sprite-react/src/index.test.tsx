@@ -19,7 +19,7 @@ import type {
   Pose,
   RenderableLineSkin,
   RenderableSkin,
-  Stroke,
+  RenderableStroke,
 } from "@mba/sprite";
 
 import { Sprite } from "./index.js";
@@ -319,8 +319,8 @@ describe("Sprite", () => {
 // A skin drawn in lines
 // ---------------------------------------------------------------------------
 
-const BELLY: Stroke = { kind: "fill", colour: 2, points: [200, 400, 800, 400, 500, 900] };
-const MOUTH: Stroke = { kind: "line", colour: 1, width: 16, points: [400, 600, 600, 600] };
+const BELLY = { kind: "fill", colour: 2, points: [200, 400, 800, 400, 500, 900] } as const;
+const MOUTH = { kind: "line", colour: 1, width: 16, points: [400, 600, 600, 600] } as const;
 
 /** A creature with a filled body and a line for a mouth. Its third part has nothing on it. */
 const LINES: RenderableLineSkin = {
@@ -385,9 +385,78 @@ describe("Sprite, for a skin drawn in lines", () => {
   });
 
   it("makes a corrupt colour number obvious instead of drawing it silently", () => {
-    const stray: Stroke = { ...MOUTH, colour: 9 };
+    const stray: RenderableStroke = { ...MOUTH, colour: 9 };
     const corrupt: RenderableLineSkin = { ...LINES, parts: [{ slot: "body", strokes: [stray] }] };
     expect(markupOf(corrupt)).toContain('stroke="magenta"');
+  });
+});
+
+describe("Sprite, for a skin with dots painted on its rig", () => {
+  /** Dots as they are stored to be drawn: merged into rectangles, in canvas units. */
+  const SPOTS: RenderableStroke = {
+    kind: "dots",
+    colour: 2,
+    rects: [
+      [64, 96, 128, 32],
+      [0, 0, 32, 32],
+    ],
+  };
+  /** The creature again, with dots on its body between the fill and a line. */
+  const DOTTED: RenderableLineSkin = {
+    ...LINES,
+    parts: [
+      { slot: "body", strokes: [BELLY, SPOTS, MOUTH] },
+      { slot: "face", strokes: [] },
+      { slot: "top", strokes: [] },
+    ],
+  };
+  const rectsIn = (markup: string) => [...markup.matchAll(/<rect [^>]*>/g)].map((m) => m[0]);
+
+  it("draws each rectangle of dots as a rect, where it is and in the colour of its stroke", () => {
+    const rects = rectsIn(markupOf(DOTTED));
+    expect(rects).toHaveLength(2);
+    expect(rects[0]).toContain('x="64" y="96" width="128" height="32"');
+    expect(rects[1]).toContain('x="0" y="0" width="32" height="32"');
+    for (const rect of rects) expect(rect).toContain('fill="var(--c-skin, #f2c9a5)"');
+  });
+
+  it("keeps the edges of the dots hard, and of nothing else", () => {
+    const markup = markupOf(DOTTED);
+    for (const rect of rectsIn(markup)) expect(rect).toContain('shape-rendering="crispEdges"');
+    // Not on the sprite as a whole: the lines on it are still drawn smooth.
+    expect(markup.match(/shape-rendering/g)).toHaveLength(2);
+  });
+
+  it("draws the strokes of a part in the order they were made, dots among them", () => {
+    const markup = markupOf(DOTTED);
+    const fill = markup.indexOf(`d="${pathD(BELLY.points, true)}"`);
+    const dots = markup.indexOf("<rect ");
+    const line = markup.indexOf(`d="${pathD(MOUTH.points, false)}"`);
+    expect(fill).toBeGreaterThan(-1);
+    expect(dots).toBeGreaterThan(fill);
+    expect(line).toBeGreaterThan(markup.lastIndexOf("<rect "));
+  });
+
+  it("puts the dots in the group of their part, so that they move with it", () => {
+    const hopping = poseAt(RIGS.creature, "walk", 0.3);
+    const markup = renderToStaticMarkup(<Sprite skin={DOTTED} pose={hopping} />);
+    const body = markup.indexOf('<g data-part="body"');
+    const face = markup.indexOf('<g data-part="face"');
+    expect(markup.indexOf("<rect ")).toBeGreaterThan(body);
+    expect(markup.lastIndexOf("<rect ")).toBeLessThan(face);
+    // A group for each part and no other: nothing between a dot and its part's transform.
+    expect(markup.match(/<g /g)).toHaveLength(DOTTED.parts.length);
+  });
+
+  it("emits only svg, g, path and rect — there is nowhere for markup to appear", () => {
+    const tags = new Set([...markupOf(DOTTED).matchAll(/<([a-zA-Z-]+)/g)].map((m) => m[1]));
+    expect([...tags].sort()).toEqual(["g", "path", "rect", "svg"]);
+  });
+
+  it("makes a corrupt colour number obvious instead of drawing it silently", () => {
+    const stray: RenderableStroke = { ...SPOTS, colour: 9 };
+    const corrupt: RenderableLineSkin = { ...LINES, parts: [{ slot: "body", strokes: [stray] }] };
+    expect(rectsIn(markupOf(corrupt))[0]).toContain('fill="magenta"');
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RIGS, SKIN_SPEC, parseSkin, toRenderable } from "@mba/sprite";
+import { LINE_SPEC, RIGS, SKIN_SPEC, parseSkin, toRenderable } from "@mba/sprite";
 import type { LineSkin, RigSlot, Stroke } from "@mba/sprite";
 
 import {
@@ -10,11 +10,13 @@ import {
   canUndo,
   clearPart,
   currentStrokes,
+  dotsTo,
   draw,
   drawn,
   eraseAt,
   fromSkin,
   fullness,
+  goOver,
   isBlank,
   lineTo,
   newPen,
@@ -27,17 +29,23 @@ import {
   shortcutOf,
   thinned,
   toSkin,
+  toolInHand,
   touches,
+  trailFor,
+  trailTo,
   undo,
   whyNotSaved,
 } from "./model.js";
-import type { PenState } from "./model.js";
+import type { PenState, Trail } from "./model.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 const SIZE = RIGS.humanoid.canvasSize;
+/** How wide a dot is, in canvas units, and the number of the last one in a row. */
+const DOT = SIZE / LINE_SPEC.dotsPerSide;
+const LAST = LINE_SPEC.dotsPerSide - 1;
 
 /** Seeded PRNG. The property tests must fail reproducibly or they are noise. */
 function mulberry32(seed: number): () => number {
@@ -53,6 +61,16 @@ function mulberry32(seed: number): () => number {
 /** A line as the pen would have drawn it: through each of these places, in order. */
 function trace(...places: (readonly [x: number, y: number])[]): readonly number[] {
   return places.reduce<readonly number[]>((line, [x, y]) => lineTo(line, x, y, SIZE), []);
+}
+
+/** The middle of a dot, in canvas units: where a pen put down on that column or row would be. */
+function on(cell: number): number {
+  return cell * DOT + DOT / 2;
+}
+
+/** The dots a pen would have gone over: through each of these places, in order. */
+function dotted(...places: (readonly [x: number, y: number])[]): readonly number[] {
+  return places.reduce<readonly number[]>((cells, [x, y]) => dotsTo(cells, x, y, SIZE), []);
 }
 
 /** A line of `count` points that goes up and down too far for any of them to be left out. */
@@ -104,7 +122,7 @@ describe("a new drawing", () => {
 
   it("starts with the pen, in the first colour, with nothing to take back", () => {
     const state = newPen();
-    expect(state.tool).toBe("pen");
+    expect(toolInHand(state)).toBe("pen");
     expect(state.colour).toBe(1);
     expect(WIDTHS).toContain(state.width);
     expect(canUndo(state)).toBe(false);
@@ -143,6 +161,64 @@ describe("lineTo", () => {
     const line = trace([10, 20]);
     expect(lineTo(line, nowhere, 5, SIZE)).toBe(line);
     expect(lineTo(line, 5, nowhere, SIZE)).toBe(line);
+  });
+});
+
+describe("dotsTo", () => {
+  it("begins on the dot the pen is on", () => {
+    expect(dotted([on(4), on(9)])).toEqual([4, 9]);
+    // A dot takes in its top and left edges, and not its bottom and right ones.
+    expect(dotsTo([], 0, 0, SIZE)).toEqual([0, 0]);
+    expect(dotsTo([], DOT - 0.1, DOT, SIZE)).toEqual([0, 1]);
+    expect(dotsTo([], SIZE - DOT, SIZE - 0.1, SIZE)).toEqual([LAST, LAST]);
+  });
+
+  it("takes every dot on the way to where the pen went next", () => {
+    expect(dotted([on(2), on(5)], [on(6), on(5)])).toEqual([2, 5, 3, 5, 4, 5, 5, 5, 6, 5]);
+    expect(dotted([on(2), on(5)], [on(2), on(2)])).toEqual([2, 5, 2, 4, 2, 3, 2, 2]);
+    expect(dotted([on(0), on(0)], [on(3), on(3)])).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
+    // Twice as far across as down: a step down for every other step across.
+    expect(dotted([on(0), on(0)], [on(4), on(2)])).toEqual([0, 0, 1, 0, 2, 1, 3, 1, 4, 2]);
+  });
+
+  it("adds nothing for a move that stays on the same dot, and hands the same list back", () => {
+    const cells = dotted([on(2), on(5)]);
+    expect(dotsTo(cells, on(2) + DOT / 2 - 1, on(5) - DOT / 2, SIZE)).toBe(cells);
+  });
+
+  it("comes back over a dot it has been on before", () => {
+    expect(dotted([on(1), on(1)], [on(2), on(1)], [on(1), on(1)])).toEqual([1, 1, 2, 1, 1, 1]);
+  });
+
+  it("keeps a pen that was dragged off the canvas on the dots along its edge", () => {
+    expect(dotted([-50, 2000])).toEqual([0, LAST]);
+    expect(dotted([2000, -50])).toEqual([LAST, 0]);
+    expect(dotted([SIZE, SIZE])).toEqual([LAST, LAST]);
+    expect(dotted([on(LAST - 1), on(0)], [SIZE + 500, on(0)])).toEqual([LAST - 1, 0, LAST, 0]);
+  });
+
+  it.each([NaN, Infinity, -Infinity])("ignores a place that is not one (%s)", (nowhere) => {
+    const cells = dotted([on(2), on(5)]);
+    expect(dotsTo(cells, nowhere, 5, SIZE)).toBe(cells);
+    expect(dotsTo(cells, 5, nowhere, SIZE)).toBe(cells);
+  });
+
+  it("goes from any dot to any other a neighbour at a time, by no more dots than it is far", () => {
+    const rand = mulberry32(32);
+    const anywhere = () => Math.floor(rand() * LINE_SPEC.dotsPerSide);
+    for (let round = 0; round < 500; round++) {
+      const [fromX, fromY, toX, toY] = [anywhere(), anywhere(), anywhere(), anywhere()];
+      const cells = dotted([on(fromX), on(fromY)], [on(toX), on(toY)]);
+
+      expect(cells.slice(0, 2)).toEqual([fromX, fromY]);
+      expect(cells.slice(-2)).toEqual([toX, toY]);
+      expect(cells.length / 2).toBe(Math.max(Math.abs(toX - fromX), Math.abs(toY - fromY)) + 1);
+      for (let i = 2; i < cells.length; i += 2) {
+        const across = Math.abs((cells[i] ?? 0) - (cells[i - 2] ?? 0));
+        const down = Math.abs((cells[i + 1] ?? 0) - (cells[i - 1] ?? 0));
+        expect(Math.max(across, down)).toBe(1);
+      }
+    }
   });
 });
 
@@ -220,7 +296,9 @@ describe("drawing", () => {
 
   it("stores the line thinned out", () => {
     const state = draw(newPen(), trace([0, 0], [10, 10], [20, 20], [30, 30]));
-    expect(currentStrokes(state)[0]?.points).toEqual([0, 0, 30, 30]);
+    expect(currentStrokes(state)).toEqual([
+      { kind: "line", colour: 1, width: 16, points: [0, 0, 30, 30] },
+    ]);
   });
 
   it("makes a dot of a pen that was put down and lifted", () => {
@@ -246,9 +324,12 @@ describe("drawing", () => {
     expect(draw(state, line)).toBe(state);
   });
 
-  it("draws nothing with the eraser, or with no line at all", () => {
+  it("draws nothing with the eraser or the dot pen, or with no line at all", () => {
     const erasing = pickTool(newPen(), "eraser");
     expect(draw(erasing, ACROSS)).toBe(erasing);
+    // The points of a line are not dots: a line is not painted as if they were.
+    const dotting = pickTool(newPen(), "dots");
+    expect(draw(dotting, ACROSS)).toBe(dotting);
     const state = newPen();
     expect(draw(state, [])).toBe(state);
   });
@@ -261,15 +342,16 @@ describe("drawing", () => {
       for (let n = 0; n < 60; n++) {
         state = selectPart(state, pick(RIGS[rig].parts).slot);
         state = pickWidth(state, pick(WIDTHS));
-        state = pickTool(state, pick(["pen", "fill", "eraser"] as const));
         state = pickColour(state, 1 + Math.floor(rand() * PEN_PALETTE.length));
+        state = pickTool(state, pick(["pen", "fill", "dots", "eraser"] as const));
         // Places on the canvas, off it on every side, and between whole numbers.
-        let line: readonly number[] = [];
+        let trail = trailFor(toolInHand(state), true);
         const count = Math.floor(rand() * 40);
-        for (let i = 0; i < count; i++) {
-          line = lineTo(line, (rand() * 1.4 - 0.2) * SIZE, (rand() * 1.4 - 0.2) * SIZE, SIZE);
+        for (let i = 0; i < count && trail !== null; i++) {
+          trail = trailTo(trail, (rand() * 1.4 - 0.2) * SIZE, (rand() * 1.4 - 0.2) * SIZE, SIZE);
         }
-        state = draw(state, line);
+        if (trail?.kind === "line") state = draw(state, trail.points);
+        if (trail?.kind === "dots") state = goOver(state, trail.cells);
         if (rand() < 0.1) state = eraseAt(state, rand() * SIZE, rand() * SIZE, 20);
         if (rand() < 0.1) state = undo(state);
       }
@@ -319,8 +401,8 @@ describe("the eraser", () => {
     state = draw(state, trace([300, 400], [300, 900]));
 
     const erased = eraseAt(state, 300, 800, 5);
-    expect(currentStrokes(erased).map((stroke) => stroke.points)).toEqual([
-      [100, 500, 300, 520, 500, 500],
+    expect(currentStrokes(erased)).toEqual([
+      { kind: "line", colour: 1, width: 16, points: [100, 500, 300, 520, 500, 500] },
     ]);
   });
 
@@ -341,6 +423,221 @@ describe("the eraser", () => {
     const erased = eraseAt(state, 300, 520, 5);
     expect(isBlank(erased)).toBe(true);
     expect(undo(erased).parts).toEqual(state.parts);
+  });
+});
+
+describe("painting in dots", () => {
+  const dotting = pickTool(newPen(), "dots");
+
+  it("paints the dots on the part being drawn on, in the colour in hand", () => {
+    const state = goOver(pickColour(selectPart(dotting, "head"), 3), [4, 2, 5, 2]);
+    expect(strokesOn(state, "head")).toEqual([{ kind: "dots", colour: 3, cells: [4, 2, 5, 2] }]);
+    for (const part of state.parts) {
+      if (part.slot !== "head") expect(part.strokes).toEqual([]);
+    }
+    expect(isBlank(state)).toBe(false);
+  });
+
+  it("stores each dot once, row by row, whichever way the pen went over them", () => {
+    const state = goOver(dotting, [5, 9, 4, 9, 5, 9, LAST, 0, 0, 10]);
+    expect(currentStrokes(state)).toEqual([
+      { kind: "dots", colour: 1, cells: [LAST, 0, 4, 9, 5, 9, 0, 10] },
+    ]);
+  });
+
+  it("adds to the dots already there in the same colour, as the one stroke", () => {
+    const state = goOver(goOver(dotting, [1, 1]), [0, 1, 2, 1]);
+    expect(currentStrokes(state)).toEqual([{ kind: "dots", colour: 1, cells: [0, 1, 1, 1, 2, 1] }]);
+  });
+
+  it("repaints a dot in another colour, and leaves it in no other stroke", () => {
+    let state = goOver(dotting, [1, 1, 2, 1, 3, 1]);
+    state = goOver(pickColour(state, 2), [2, 1]);
+    expect(currentStrokes(state)).toEqual([
+      { kind: "dots", colour: 1, cells: [1, 1, 3, 1] },
+      { kind: "dots", colour: 2, cells: [2, 1] },
+    ]);
+
+    // Back again: the first stroke takes the dot in, and the second has none left.
+    state = goOver(pickColour(state, 1), [2, 1]);
+    expect(currentStrokes(state)).toEqual([{ kind: "dots", colour: 1, cells: [1, 1, 2, 1, 3, 1] }]);
+  });
+
+  it("keeps one stroke for each colour, however many dots are put down one at a time", () => {
+    let state = dotting;
+    for (let n = 0; n < 300; n++) {
+      const cell = [n % LINE_SPEC.dotsPerSide, Math.floor(n / LINE_SPEC.dotsPerSide)];
+      state = goOver(pickColour(state, 1 + (n % 3)), cell);
+    }
+    expect(currentStrokes(state).map((stroke) => stroke.colour)).toEqual([1, 2, 3]);
+  });
+
+  it("paints on top of what was drawn before, and joins no dots from under it", () => {
+    let state = goOver(dotting, [1, 1, 2, 1]);
+    state = draw(pickTool(state, "pen"), ACROSS);
+    state = goOver(pickTool(state, "dots"), [3, 1]);
+    expect(currentStrokes(state)).toEqual([
+      { kind: "dots", colour: 1, cells: [1, 1, 2, 1] },
+      { kind: "line", colour: 1, width: 16, points: [100, 500, 300, 520, 500, 500] },
+      { kind: "dots", colour: 1, cells: [3, 1] },
+    ]);
+
+    // A dot from under the line, painted again, is on top of it from then on.
+    state = goOver(state, [1, 1]);
+    expect(currentStrokes(state)).toEqual([
+      { kind: "dots", colour: 1, cells: [2, 1] },
+      { kind: "line", colour: 1, width: 16, points: [100, 500, 300, 520, 500, 500] },
+      { kind: "dots", colour: 1, cells: [1, 1, 3, 1] },
+    ]);
+  });
+
+  it("changes nothing where the dots are that colour already, and leaves nothing to take back", () => {
+    const state = goOver(dotting, [1, 1, 2, 1]);
+    expect(goOver(state, [2, 1, 1, 1])).toBe(state);
+  });
+
+  it("makes nothing of no dots, or of places that are not on the grid", () => {
+    expect(goOver(dotting, [])).toBe(dotting);
+    expect(goOver(dotting, [LAST + 1, 0, 0, -1, 1.5, 2])).toBe(dotting);
+    // A column with no row to go with it.
+    expect(goOver(dotting, [7])).toBe(dotting);
+    expect(currentStrokes(goOver(dotting, [7, 7, 7]))).toEqual([
+      { kind: "dots", colour: 1, cells: [7, 7] },
+    ]);
+  });
+
+  it.each(["pen", "fill"] as const)("paints nothing with the %s, and clears nothing", (tool) => {
+    const state = pickTool(goOver(dotting, [1, 1]), tool);
+    expect(goOver(state, [1, 1, 2, 1])).toBe(state);
+  });
+
+  it("can be taken back, one lift of the pen at a time", () => {
+    const one = goOver(dotting, [1, 1, 2, 1]);
+    const two = goOver(pickColour(one, 2), [2, 1, 3, 1]);
+    expect(undo(two).parts).toEqual(one.parts);
+    expect(isBlank(undo(undo(two)))).toBe(true);
+    expect(redo(redo(undo(undo(two)))).parts).toEqual(two.parts);
+  });
+});
+
+describe("the eraser, on dots", () => {
+  const painted = goOver(pickTool(newPen(), "dots"), [1, 1, 2, 1, 3, 1]);
+  const erasing = pickTool(painted, "eraser");
+
+  it("clears the dots it went over, and leaves the others", () => {
+    const erased = goOver(erasing, [2, 1, 9, 9]);
+    expect(currentStrokes(erased)).toEqual([{ kind: "dots", colour: 1, cells: [1, 1, 3, 1] }]);
+    expect(undo(erased).parts).toEqual(painted.parts);
+  });
+
+  it("clears a dot whatever colour it is, and takes away a stroke with none left in it", () => {
+    const twoColours = goOver(pickColour(painted, 2), [2, 1, 2, 2]);
+    const erased = goOver(pickTool(twoColours, "eraser"), [1, 1, 2, 1, 3, 1]);
+    expect(currentStrokes(erased)).toEqual([{ kind: "dots", colour: 2, cells: [2, 2] }]);
+    expect(isBlank(goOver(erased, [2, 2]))).toBe(true);
+  });
+
+  it("leaves the lines where it clears dots", () => {
+    const withLine = pickTool(draw(pickTool(painted, "pen"), ACROSS), "eraser");
+    expect(currentStrokes(goOver(withLine, [1, 1, 2, 1, 3, 1]))).toEqual([
+      { kind: "line", colour: 1, width: 16, points: [100, 500, 300, 520, 500, 500] },
+    ]);
+  });
+
+  it("does not take dots away whole, the way it takes a line it touches", () => {
+    const [dots] = currentStrokes(painted);
+    if (dots === undefined) throw new Error("the dots were painted");
+    // The middle of a dot that is painted.
+    expect(touches(dots, on(2), on(1), 20)).toBe(false);
+    expect(eraseAt(erasing, on(2), on(1), 20)).toBe(erasing);
+  });
+
+  it("only clears on the part being drawn on", () => {
+    const head = selectPart(erasing, "head");
+    expect(goOver(head, [2, 1])).toBe(head);
+    expect(strokesOn(head, "body")).toEqual(currentStrokes(painted));
+  });
+
+  it("changes nothing where there are no dots, and leaves nothing to take back", () => {
+    expect(goOver(erasing, [9, 9, 10, 9])).toBe(erasing);
+  });
+});
+
+describe("dots, painted and cleared at random", () => {
+  it("are each seen in the colour last painted there, and are each in one stroke", () => {
+    const rand = mulberry32(1024);
+    const somewhere = (): readonly [number, number] => [rand() * SIZE, rand() * SIZE];
+    const numbered = (cells: readonly number[]) =>
+      Array.from(
+        { length: cells.length / 2 },
+        (_, i) => (cells[2 * i + 1] ?? 0) * LINE_SPEC.dotsPerSide + (cells[2 * i] ?? 0),
+      );
+
+    let state = rename(pickTool(newPen(), "dots"), "at random");
+    // What ought to be seen: the colour of every dot that has one.
+    const painted = new Map<number, number>();
+    for (let n = 0; n < 400; n++) {
+      const cells = dotted(somewhere(), somewhere());
+      const roll = rand();
+      if (roll < 0.55) {
+        state = pickColour(pickTool(state, "dots"), 1 + Math.floor(rand() * 4));
+        state = goOver(state, cells);
+        for (const each of numbered(cells)) painted.set(each, state.colour);
+      } else if (roll < 0.85) {
+        state = goOver(pickTool(state, "eraser"), cells);
+        for (const each of numbered(cells)) painted.delete(each);
+      } else if (roll < 0.95) {
+        // A line in between: the dots painted after it are on top of it.
+        state = draw(pickTool(state, "pen"), ACROSS);
+      } else {
+        state = eraseAt(pickTool(state, "eraser"), 300, 520, 5);
+      }
+    }
+
+    const seen = new Map<number, number>();
+    for (const stroke of currentStrokes(state)) {
+      if (stroke.kind !== "dots") continue;
+      for (const each of numbered(stroke.cells)) {
+        expect(seen.has(each)).toBe(false);
+        seen.set(each, stroke.colour);
+      }
+    }
+    expect(seen.size).toBeGreaterThan(100);
+    expect(Object.fromEntries(seen)).toEqual(Object.fromEntries(painted));
+    expect(accepted(state)).toEqual(toSkin(state));
+  });
+});
+
+describe("from pen down to pen up", () => {
+  it("begins a line with the pen and with the fill, and dots with the dot pen", () => {
+    expect(trailFor("pen", true)).toEqual({ kind: "line", points: [] });
+    expect(trailFor("fill", true)).toEqual({ kind: "line", points: [] });
+    expect(trailFor("dots", false)).toEqual({ kind: "dots", cells: [] });
+  });
+
+  it("has the eraser keep where it went only where there are dots to clear", () => {
+    expect(trailFor("eraser", true)).toEqual({ kind: "dots", cells: [] });
+    expect(trailFor("eraser", false)).toBeNull();
+  });
+
+  it("carries a line on point by point, and dots dot by dot", () => {
+    const line: Trail = { kind: "line", points: [] };
+    expect(trailTo(trailTo(line, on(2), on(5), SIZE), on(4), on(5), SIZE)).toEqual({
+      kind: "line",
+      points: trace([on(2), on(5)], [on(4), on(5)]),
+    });
+    const dots: Trail = { kind: "dots", cells: [] };
+    expect(trailTo(trailTo(dots, on(2), on(5), SIZE), on(4), on(5), SIZE)).toEqual({
+      kind: "dots",
+      cells: [2, 5, 3, 5, 4, 5],
+    });
+  });
+
+  it("hands the same trail back for a move that adds nothing to it", () => {
+    const line = trailTo({ kind: "line", points: [] }, 10, 20, SIZE);
+    expect(trailTo(line, 10.3, 19.8, SIZE)).toBe(line);
+    const dots = trailTo({ kind: "dots", cells: [] }, on(2), on(5), SIZE);
+    expect(trailTo(dots, on(2) + 3, on(5) - 3, SIZE)).toBe(dots);
   });
 });
 
@@ -415,7 +712,8 @@ describe("taking back and putting back", () => {
     let state = draw(newPen(), ACROSS);
     state = rename(pickWidth(pickColour(pickTool(state, "fill"), 4), 64), "named");
     const back = undo(state);
-    expect(back).toMatchObject({ tool: "pen", colour: 4, width: 64, name: "named" });
+    expect(back).toMatchObject({ tool: "pen", erasing: false, colour: 4, width: 64 });
+    expect(back.name).toBe("named");
     expect(isBlank(back)).toBe(true);
   });
 
@@ -446,14 +744,41 @@ describe("choosing what to draw with", () => {
     expect(pickColour(state, colour)).toBe(state);
   });
 
-  it("puts the eraser down when a colour is picked, and keeps the fill", () => {
-    expect(pickColour(pickTool(newPen(), "eraser"), 2).tool).toBe("pen");
-    expect(pickColour(pickTool(newPen(), "fill"), 2).tool).toBe("fill");
+  it("takes up the tool that is picked, the eraser among them", () => {
+    for (const tool of ["pen", "fill", "dots", "eraser"] as const) {
+      expect(toolInHand(pickTool(newPen(), tool))).toBe(tool);
+      expect(toolInHand(pickTool(pickTool(newPen(), "eraser"), tool))).toBe(tool);
+    }
   });
 
+  it("puts the eraser down when a colour is picked, and keeps the fill", () => {
+    expect(toolInHand(pickColour(pickTool(newPen(), "eraser"), 2))).toBe("pen");
+    expect(toolInHand(pickColour(pickTool(newPen(), "fill"), 2))).toBe("fill");
+  });
+
+  it.each(["pen", "fill", "dots"] as const)(
+    "puts the eraser down for the %s, when that was in hand before it",
+    (tool) => {
+      const erasing = pickTool(pickTool(newPen(), tool), "eraser");
+      expect(toolInHand(erasing)).toBe("eraser");
+      const drawing = pickColour(erasing, 2);
+      expect(toolInHand(drawing)).toBe(tool);
+      expect(drawing.colour).toBe(2);
+      // However many times the eraser was picked up in between.
+      expect(toolInHand(pickColour(pickTool(erasing, "eraser"), 3))).toBe(tool);
+      // And when that tool was itself taken up straight from the eraser.
+      const fromEraser = pickTool(pickTool(pickTool(newPen(), "eraser"), tool), "eraser");
+      expect(toolInHand(pickColour(fromEraser, 2))).toBe(tool);
+    },
+  );
+
   it("takes the pen up when a width is picked", () => {
-    expect(pickWidth(pickTool(newPen(), "eraser"), 64)).toMatchObject({ tool: "pen", width: 64 });
+    expect(toolInHand(pickWidth(pickTool(newPen(), "eraser"), 64))).toBe("pen");
     expect(pickWidth(pickTool(newPen(), "fill"), 8)).toMatchObject({ tool: "pen", width: 8 });
+    // And it is the pen the eraser is put down for from then on.
+    const widened = pickWidth(pickTool(newPen(), "dots"), 32);
+    expect(toolInHand(widened)).toBe("pen");
+    expect(toolInHand(pickColour(pickTool(widened, "eraser"), 2))).toBe("pen");
   });
 
   it("has only the widths there are", () => {
@@ -481,11 +806,12 @@ describe("saving and opening", () => {
   it("opens a saved skin as the drawing it was, with nothing to take back", () => {
     let state = rename(draw(newPen("creature"), ACROSS), "saved");
     state = draw(pickTool(selectPart(state, "face"), "fill"), TRIANGLE);
+    state = goOver(pickTool(state, "dots"), [3, 4, 4, 4]);
 
     const opened = fromSkin(accepted(state));
     expect(toSkin(opened)).toEqual(toSkin(state));
     expect(opened.slot).toBe("body");
-    expect(opened.tool).toBe("pen");
+    expect(toolInHand(opened)).toBe("pen");
     expect(canUndo(opened)).toBe(false);
     expect(canRedo(opened)).toBe(false);
   });
@@ -500,6 +826,15 @@ describe("saving and opening", () => {
   it("shows the drawing as the server will hand it back", () => {
     const state = rename(draw(newPen(), ACROSS), "shown");
     expect(drawn(state)).toEqual(toRenderable(accepted(state)));
+  });
+
+  it("shows dots as the rectangles they are drawn as, and saves them as dots", () => {
+    const state = rename(goOver(pickTool(newPen(), "dots"), [3, 4, 4, 4]), "dotted");
+    expect(drawn(state).parts.find((part) => part.slot === "body")?.strokes).toEqual([
+      { kind: "dots", colour: 1, rects: [[3 * DOT, 4 * DOT, 2 * DOT, DOT]] },
+    ]);
+    expect(drawn(state)).toEqual(toRenderable(accepted(state)));
+    expect(whyNotSaved(state)).toBeNull();
   });
 
   it("measures how full the drawing is in bytes, as the server does", () => {
@@ -539,7 +874,9 @@ describe("saving and opening", () => {
     const room = (s: PenState) => SKIN_SPEC.maxBytes - Math.round(fullness(s) * SKIN_SPEC.maxBytes);
     let state = draw(rename(newPen(), "x"), ACROSS);
     // Whole lines while they fit, then one as long as still fits, found by halving…
-    for (let n = 0; room(draw(state, zigzag(SIZE, n * 10))) >= 0; n++) {
+    // Far fewer than a hundred fit. The count is there so that a pen that
+    // draws nothing fails this test, and does not keep it going for ever.
+    for (let n = 0; n < 100 && room(draw(state, zigzag(SIZE, n * 10))) >= 0; n++) {
       state = draw(state, zigzag(SIZE, n * 10));
     }
     let most = 0;

@@ -6,6 +6,8 @@
  * and a stroke is stored in units of the canvas: a line through (0.5, 0.25)
  * passes through (512, 256). What has been drawn is read off the page as
  * `<path>` elements: one for each stroke, in the group of the part it is on.
+ * Dots are read off it as `<rect>` elements: one for each rectangle the dots
+ * of a stroke were merged into.
  */
 
 import { expect, test } from "@playwright/test";
@@ -35,6 +37,10 @@ const RUN = Date.now().toString(36);
 
 /** The sheet is this many units across and down, whatever its size on screen. */
 const CANVAS = 1024;
+
+/** A rig's canvas has this many dots across and down, and a dot is this many units wide. */
+const DOTS = 32;
+const DOT = CANVAS / DOTS;
 
 /** The species of the monster a new player is given. */
 const STARTER_SPECIES = "moss";
@@ -80,6 +86,34 @@ function sheet(page: Page): Locator {
 /** The strokes on the part being drawn on. */
 function strokes(page: Page): Locator {
   return editor(page).locator("[data-drawing] path");
+}
+
+/** The dots on the part being drawn on, as the rectangles they are merged into. */
+function paintedDots(page: Page): Locator {
+  return editor(page).locator("[data-drawing] rect");
+}
+
+/** The middle of a dot, as a place on the sheet: where a pointer on that dot would be. */
+function dotAt(column: number, row: number): Spot {
+  return [(column + 0.5) / DOTS, (row + 0.5) / DOTS];
+}
+
+/**
+ * What each rectangle of dots is, as `colour:column,row,across,down`: the
+ * palette name its paint asks for, and where it is, counted in dots.
+ */
+async function placesOf(rects: Locator): Promise<string[]> {
+  return rects.evaluateAll(
+    (all, unit) =>
+      all.map((rect) => {
+        const colour = /--c-([a-z0-9-]+)/.exec(rect.getAttribute("fill") ?? "")?.[1] ?? "?";
+        const place = ["x", "y", "width", "height"].map(
+          (name) => Number(rect.getAttribute(name)) / unit,
+        );
+        return `${colour}:${place.join()}`;
+      }),
+    DOT,
+  );
 }
 
 /** The strokes of one part in the picture of the whole character. */
@@ -366,6 +400,135 @@ test.describe("the pen editor", () => {
     await expect(strokes(page)).toHaveCount(0);
   });
 
+  test("paints a dot for each square of the grid the pointer went over", async ({ page }) => {
+    const grid = editor(page).locator("[data-guides] [data-grid]");
+    const underPen = sheet(page).locator("[data-under-pen] rect");
+    await expect(grid).toHaveCount(0);
+
+    // The grid shows where one dot ends and the next begins, while the dot pen is in hand.
+    await choice(page, "どうぐ", "ドット").click();
+    await expect(grid.locator("line")).toHaveCount(2 * (DOTS - 1));
+    await choice(page, "色", "あか").click();
+    await expect(choice(page, "どうぐ", "ドット")).toHaveAttribute("aria-pressed", "true");
+
+    // Two reports of the mouse, three dots apart: the dots between them are painted as well.
+    await drawLines(page, sheet(page), [[dotAt(4, 8), dotAt(7, 8)]]);
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["color-1:4,8,4,1"]);
+    await expect(paintedDots(page)).toHaveAttribute("shape-rendering", "crispEdges");
+    // They are dots, and not a line. What showed under the pointer is gone.
+    await expect(strokes(page)).toHaveCount(0);
+    await expect(underPen).toHaveCount(0);
+
+    // A press with no drag is one dot.
+    await drawLines(page, sheet(page), [[dotAt(10, 20)]]);
+    const both = ["color-1:4,8,4,1", "color-1:10,20,1,1"];
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(both);
+    // The picture of the whole character is the same rectangles, drawn again.
+    const whole = editor(page).locator('[data-preview] g[data-part="body"] rect');
+    await expect.poll(() => placesOf(whole)).toEqual(both);
+
+    // While the pointer is down, the dots it has been on show under it, and are not painted yet.
+    const box = await sheet(page).boundingBox();
+    if (box === null) throw new Error("the sheet is not on screen");
+    const y = box.y + box.height * dotAt(4, 12)[1];
+    await page.mouse.move(box.x + box.width * dotAt(4, 12)[0], y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * dotAt(6, 12)[0], y);
+    await expect(underPen).toHaveCount(3);
+    await expect(paintedDots(page)).toHaveCount(2);
+    await page.mouse.up();
+    await expect(underPen).toHaveCount(0);
+    await expect(paintedDots(page)).toHaveCount(3);
+
+    // The grid is there while the pointer goes by its squares: not with the pen in hand,
+    // and with the eraser only on a part that has dots for it to clear.
+    await choice(page, "どうぐ", "ペン").click();
+    await expect(grid).toHaveCount(0);
+    await choice(page, "どうぐ", "けしゴム").click();
+    await expect(grid).toHaveCount(1);
+    await choice(page, "パーツ", "あたま").click();
+    await expect(grid).toHaveCount(0);
+  });
+
+  test("repaints a dot in another colour, and rubs dots out one at a time", async ({ page }) => {
+    // A line first: what is done to the dots leaves it alone.
+    await drawLines(page, sheet(page), [ACROSS]);
+    await choice(page, "どうぐ", "ドット").click();
+    await choice(page, "色", "あか").click();
+    await drawLines(page, sheet(page), [[dotAt(4, 8), dotAt(7, 8)]]);
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["color-1:4,8,4,1"]);
+
+    // Another colour on one of the four: that dot is the new colour, and not the old one too.
+    await choice(page, "色", "きいろ").click();
+    await drawLines(page, sheet(page), [[dotAt(5, 8)]]);
+    const repainted = ["color-1:4,8,1,1", "color-1:6,8,2,1", "color-2:5,8,1,1"];
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(repainted);
+
+    // The eraser clears the dot it is on, whatever its colour, and no other.
+    await choice(page, "どうぐ", "けしゴム").click();
+    await drawLines(page, sheet(page), [[dotAt(7, 8)]]);
+    const oneCleared = ["color-1:4,8,1,1", "color-1:6,8,1,1", "color-2:5,8,1,1"];
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(oneCleared);
+
+    // Dragged over two, it clears both. Where there is no dot, it clears nothing.
+    await drawLines(page, sheet(page), [[dotAt(5, 8), dotAt(6, 8)], [dotAt(20, 28)]]);
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["color-1:4,8,1,1"]);
+    // The line was nowhere near, and is still there.
+    await expect(strokes(page)).toHaveCount(1);
+
+    // A lift of the eraser that cleared something is one thing to take back.
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(oneCleared);
+
+    // Picking a colour puts the eraser down for the dot pen, which was in hand before it.
+    await choice(page, "色", "あか").click();
+    await expect(choice(page, "どうぐ", "ドット")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("saves dots as the dots they are, and opens them again to be painted on", async ({
+    page,
+    request,
+  }) => {
+    await drawLines(page, sheet(page), [ACROSS]);
+    await choice(page, "どうぐ", "ドット").click();
+    await drawLines(page, sheet(page), [[dotAt(4, 8), dotAt(7, 8)], [dotAt(4, 9)]]);
+    const painted = ["line:4,8,4,1", "line:4,9,1,1"];
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(painted);
+
+    await editor(page).getByLabel("スキンの名前").fill("テストのドット");
+    await saveButton(page).click();
+    await expect(page).toHaveURL(/#\/pen\/[0-9a-f-]+$/);
+    const id = page.url().split("#/pen/")[1] ?? "";
+
+    // What the server stored is the dots, by column and row, after the line they are on top of.
+    const source = (await (await request.get(`/api/skins/${id}/source`)).json()) as {
+      parts: { slot: string; strokes: { kind: string }[] }[];
+    };
+    const body = source.parts.find((one) => one.slot === "body");
+    expect(body?.strokes.map((each) => each.kind)).toEqual(["line", "dots"]);
+    expect(body?.strokes[1]).toEqual({
+      kind: "dots",
+      colour: 1,
+      cells: [4, 8, 5, 8, 6, 8, 7, 8, 4, 9],
+    });
+
+    // The saved view is drawn from the server's answer, and is the same rectangles.
+    const saved = page.getByRole("region", { name: "保存されたスキン" });
+    const savedDots = saved.locator('g[data-part="body"] rect');
+    await expect.poll(() => placesOf(savedDots)).toEqual(painted);
+
+    // Opened again from the server's copy, they are dots still: one more beside them joins them.
+    await editor(page).getByRole("button", { name: "新しく描く" }).click();
+    await editor(page).getByRole("button", { name: "本当に全部消す" }).click();
+    await expect(paintedDots(page)).toHaveCount(0);
+    await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(painted);
+    await expect(strokes(page)).toHaveCount(1);
+    await choice(page, "どうぐ", "ドット").click();
+    await drawLines(page, sheet(page), [[dotAt(5, 9)]]);
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["line:4,8,4,1", "line:4,9,2,1"]);
+  });
+
   test("takes back and puts back, with the keyboard and with the buttons", async ({ page }) => {
     const undo = editor(page).getByRole("button", { name: "もどす", exact: true });
     const redo = editor(page).getByRole("button", { name: "やりなおす", exact: true });
@@ -599,6 +762,7 @@ test.describe("the pen editor", () => {
 test.describe("a skin drawn in lines", () => {
   let lines = "";
   let monster = "";
+  let dotted = "";
   let dots = "";
   let otherDots = "";
   const linesName = `せんのスキン-${RUN}`;
@@ -607,6 +771,10 @@ test.describe("a skin drawn in lines", () => {
   test.beforeAll(async ({ request }) => {
     lines = await drawStrokes(request, linesName, LINE_PALETTE);
     monster = await drawStrokes(request, `せんのいきもの-${RUN}`, LINE_PALETTE, "creature");
+    // A row of eight dots across the body, in the palette's second colour, and no line.
+    const cells = [12, 13, 14, 15, 16, 17, 18, 19].flatMap((column) => [column, 16]);
+    const row = { kind: "dots", colour: 2, cells };
+    dotted = await drawStrokes(request, `リグのドット-${RUN}`, LINE_PALETTE, "humanoid", [row]);
     dots = await drawBars(request, dotsName, DOT_PALETTE, 0);
     otherDots = await drawBars(request, `ドットのスキン2-${RUN}`, DOT_PALETTE, 8);
   });
@@ -778,6 +946,55 @@ test.describe("a skin drawn in lines", () => {
 
     await picture.click();
     await expect(wardrobe(page).getByLabel("着るスキン")).toHaveValue(lines);
+  });
+
+  test("is drawn in dots where it was painted in dots, which go where their part goes", async ({
+    page,
+    request,
+  }) => {
+    await wear(request, { skinId: dotted, parts: {}, colours: [{ id: "skin", hex: "#cc3344" }] });
+
+    // On the map: one rectangle for the row of dots, in the colour worn, and no line.
+    await page.goto("/");
+    const player = page.getByRole("region", { name: "マップ" }).locator("[data-player]");
+    const row = player.locator('g[data-part="body"] rect');
+    await expect.poll(() => placesOf(row)).toEqual(["skin:12,16,8,1"]);
+    await expect(row).toHaveCSS("fill", "rgb(204, 51, 68)");
+    await expect(row).toHaveAttribute("shape-rendering", "crispEdges");
+    await expect(player.locator("svg path")).toHaveCount(0);
+    // The body breathes, and the dots are in its group.
+    await expect(player.locator('g[data-part="body"]')).toHaveAttribute("transform", /^matrix\(/);
+
+    // Where it stands in the wardrobe, the transform of a part is all that changes: the dots
+    // are not drawn again for each frame.
+    await page.goto("/#/look");
+    const preview = wardrobe(page).locator("[data-look] svg");
+    await expect(preview.locator("rect")).toHaveCount(1);
+    await expect(preview.locator("g[transform]")).toHaveCount(RIG_SLOTS.length);
+    expect(await changesIn(preview, 500)).toEqual(["attributes:g:transform"]);
+    // "line" is in the palette and on no stroke: the colour offered is the dots'.
+    const colours = wardrobe(page).getByRole("group", { name: "色" });
+    await expect(colours.getByLabel("skin の色")).toHaveCount(1);
+    await expect(colours.getByLabel("line の色")).toHaveCount(0);
+  });
+
+  test("has a picture among the skins to wear when it is painted in dots, and a likeness", async ({
+    page,
+  }) => {
+    await page.goto("/#/look");
+    const picture = wardrobe(page).locator(`[data-shelf] [data-skin-id="${dotted}"]`);
+    await expect(picture.locator("svg rect")).toHaveCount(1);
+
+    // The outline the drawing is compared with is made of the same rectangles.
+    const likeness = wardrobe(page).locator(`[data-shelf] li:has([data-skin-id="${dotted}"])`);
+    const pad = wardrobe(page).getByRole("img", { name: "探す形を描く欄" });
+    await drawLines(page, pad, [
+      [
+        [0.1, 0.5],
+        [0.9, 0.5],
+      ],
+    ]);
+    await expect(likeness.locator("[data-likeness]")).toHaveText(/^近さ [01]\.\d\d$/);
   });
 
   /**

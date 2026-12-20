@@ -15,7 +15,13 @@ import { memo, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 
 import { RIGS, frameAt, pathD, transformOf } from "@mba/sprite";
-import type { PaletteEntry, Pose, RenderableLineSkin, RenderableSkin, Stroke } from "@mba/sprite";
+import type {
+  PaletteEntry,
+  Pose,
+  RenderableLineSkin,
+  RenderableSkin,
+  RenderableStroke,
+} from "@mba/sprite";
 
 function fillOf(palette: PaletteEntry[], index: number): string {
   const entry = palette[index - 1];
@@ -122,11 +128,31 @@ export function useFrameTime(running: boolean): number {
 }
 
 /**
- * One stroke as a `<path>`. The `d` comes from `pathD`, which writes numbers
- * and nothing else, and it goes in as an attribute: there is no string here
- * that the browser reads as markup.
+ * One stroke, as what draws it: a `<path>` for a line or a fill, and a
+ * `<rect>` for each rectangle of dots. The `d` of a path comes from `pathD`,
+ * which writes numbers and nothing else, and it goes in as an attribute:
+ * there is no string here that the browser reads as markup.
  */
-function StrokePath({ stroke, paint }: { stroke: Stroke; paint: string }) {
+function StrokeShape({ stroke, paint }: { stroke: RenderableStroke; paint: string }) {
+  if (stroke.kind === "dots") {
+    // Hard edges, as on a dot skin: softened, two dots side by side show the
+    // paper between them, most of all once their part is turned.
+    return (
+      <>
+        {stroke.rects.map(([x, y, width, height], i) => (
+          <rect
+            key={i}
+            x={x}
+            y={y}
+            width={width}
+            height={height}
+            fill={paint}
+            shapeRendering="crispEdges"
+          />
+        ))}
+      </>
+    );
+  }
   if (stroke.kind === "fill") return <path d={pathD(stroke.points, true)} fill={paint} />;
   return (
     <path
@@ -152,20 +178,23 @@ const Strokes = memo(function Strokes({
   strokes,
   palette,
 }: {
-  strokes: readonly Stroke[];
+  strokes: readonly RenderableStroke[];
   palette: PaletteEntry[];
 }) {
   return (
     <>
-      {/* A stroke has no name of its own, and a path keeps nothing between renders. */}
+      {/* A stroke has no name of its own, and what draws it keeps nothing between renders. */}
       {strokes.map((stroke, i) => (
-        <StrokePath key={i} stroke={stroke} paint={fillOf(palette, stroke.colour)} />
+        <StrokeShape key={i} stroke={stroke} paint={fillOf(palette, stroke.colour)} />
       ))}
     </>
   );
 });
 
-/** A line skin: a `<g>` for each part, back to front, and a `<path>` for each stroke. */
+/**
+ * A line skin: a `<g>` for each part, back to front. In it, a `<path>` for
+ * each line and fill, and `<rect>`s for the dots.
+ */
 function LineSprite({
   skin,
   colours,

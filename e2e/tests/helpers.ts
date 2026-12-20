@@ -176,18 +176,21 @@ export const RIG_SLOTS = ["leg-l", "leg-r", "body", "arm-l", "arm-r", "head"] as
 /** The parts of the rig a monster is drawn to, back to front. */
 export const CREATURE_SLOTS = ["body", "face", "top"] as const;
 
+/** One line across the body, in the palette's first colour. */
+const A_LINE_ACROSS = { kind: "line", colour: 1, width: 32, points: [300, 500, 700, 500] };
+
 /**
- * Saves a skin drawn in lines through the API, the way the pen editor would,
- * and returns its id. One line across the body in the palette's first colour,
- * and nothing on any other part.
+ * Saves a skin drawn to a rig through the API, the way the pen editor would,
+ * and returns its id. On the body, the strokes it is given: one line across,
+ * unless others are asked for. Nothing on any other part.
  */
 export async function drawStrokes(
   request: APIRequestContext,
   name: string,
   palette: PaletteEntry[],
   rig: "humanoid" | "creature" = "humanoid",
+  body: readonly unknown[] = [A_LINE_ACROSS],
 ): Promise<string> {
-  const across = { kind: "line", colour: 1, width: 32, points: [300, 500, 700, 500] };
   const slots = rig === "humanoid" ? RIG_SLOTS : CREATURE_SLOTS;
   const response = await request.post("/api/skins", {
     data: {
@@ -195,7 +198,7 @@ export async function drawStrokes(
       name,
       rig,
       palette,
-      parts: slots.map((slot) => ({ slot, strokes: slot === "body" ? [across] : [] })),
+      parts: slots.map((slot) => ({ slot, strokes: slot === "body" ? body : [] })),
     },
   });
   expect(response.status(), `POST /api/skins (${name})`).toBe(201);
