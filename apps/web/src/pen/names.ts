@@ -25,6 +25,7 @@ export const RIG_PART_NAMES: Record<RigSlot, string> = {
 export const TOOL_NAMES: Record<Tool, string> = {
   pen: "ペン",
   fill: "ぬる",
+  dots: "ドット",
   eraser: "けしゴム",
 };
 

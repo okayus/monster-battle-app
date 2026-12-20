@@ -325,6 +325,13 @@ export const RIGS: Readonly<Record<RigId, Rig>> = {
 export const LINE_SPEC = {
   /** The widest a line may be, in canvas units: an eighth of the canvas. */
   maxStrokeWidth: 128,
+  /**
+   * How many dots there are across a rig's canvas, and as many down it. A part
+   * can be painted in dots as well as drawn in lines, and every dot is a
+   * square of this one grid, so that the dots of two parts line up the way
+   * the cells of a dot skin do.
+   */
+  dotsPerSide: 32,
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -375,19 +382,31 @@ export interface DotSkin {
  * the inside painted and no outline. That is all filling is: nothing goes
  * looking for an enclosed area.
  *
- * Still numbers and nothing else. The `d` attribute that draws a stroke is
- * built from them by `pathD`, on the way to the screen.
+ * `dots` is what the dot pen leaves: squares of the grid that
+ * `LINE_SPEC.dotsPerSide` lays over the canvas, all in one colour. `cells` is
+ * `x0, y0, x1, y1, …` as well, but it counts squares and not canvas units: 0
+ * is the first column or row, and `dotsPerSide - 1` the last. It has another
+ * name than `points` so that nothing reads the one as the other. A square is
+ * one colour, so a part has each square at most once among all its `dots`.
+ *
+ * Still numbers and nothing else. The `d` attribute that draws a line or a
+ * fill is built from them by `pathD`, on the way to the screen. Dots are
+ * drawn as rectangles, and have no `d`.
  */
 export type Stroke =
   | { kind: "line"; colour: number; width: number; points: readonly number[] }
-  | { kind: "fill"; colour: number; points: readonly number[] };
+  | { kind: "fill"; colour: number; points: readonly number[] }
+  | { kind: "dots"; colour: number; cells: readonly number[] };
 
 export interface LinePart {
   slot: RigSlot;
   strokes: readonly Stroke[];
 }
 
-/** A skin drawn as lines, part by part, to one of the `RIGS`. */
+/**
+ * A skin drawn part by part to one of the `RIGS`: in lines, and in dots where
+ * the dot pen was used.
+ */
 export interface LineSkin {
   formatVersion: 2;
   name: string;
@@ -422,15 +441,33 @@ export interface RenderableDotSkin {
 }
 
 /**
- * A line skin as it is drawn — which is its strokes, as they are. Turning
- * points into a path takes one pass over them, so there is no second form
- * worth working out when the skin is saved.
+ * A rectangle of dots as it is drawn: `[x, y, w, h]` in canvas units. Its
+ * colour is its stroke's.
  */
+export type DotRect = readonly [x: number, y: number, w: number, h: number];
+
+/**
+ * A stroke as it is drawn. A line and a fill are drawn from their points as
+ * they are: turning points into a path takes one pass over them, so there is
+ * no second form worth working out when the skin is saved. Dots are the
+ * exception, for the reason the cells of a dot skin are: neighbours are
+ * merged into rectangles once, when the skin is saved, and not on every read.
+ */
+export type RenderableStroke =
+  | Exclude<Stroke, { kind: "dots" }>
+  | { kind: "dots"; colour: number; rects: readonly DotRect[] };
+
+export interface RenderableLinePart {
+  slot: RigSlot;
+  strokes: readonly RenderableStroke[];
+}
+
+/** A line skin as it is drawn: its strokes, part by part, without the name. */
 export interface RenderableLineSkin {
   formatVersion: 2;
   rig: RigId;
   palette: PaletteEntry[];
-  parts: LinePart[];
+  parts: RenderableLinePart[];
 }
 
 export type RenderableSkin = RenderableDotSkin | RenderableLineSkin;
@@ -500,11 +537,13 @@ export function packFrame(grid: CellGrid, durationMs: number): Frame {
  * Not the minimal rectangle cover — finding that is expensive, and this runs on
  * every save. For hand-drawn 16×16 art it removes the great majority of the
  * cells, which is the point. Transparent cells produce no rectangle at all.
+ *
+ * `size` is how many cells the grid has across, and down: 16 for a dot skin,
+ * `LINE_SPEC.dotsPerSide` for the dots of a line skin.
  */
-function toRects(grid: CellGrid): Rect[] {
-  const size = SKIN_SPEC.canvasSize;
+function toRects(grid: CellGrid, size: number): Rect[] {
   const rects: Rect[] = [];
-  const taken = new Array<boolean>(CELLS_PER_FRAME).fill(false);
+  const taken = new Array<boolean>(size * size).fill(false);
 
   /** True if the `width` cells starting at `start` are all free and this colour. */
   const runIsFree = (start: number, width: number, paletteIndex: number): boolean => {
@@ -755,7 +794,7 @@ export type SkinError =
   | { kind: "bad_palette_index"; slot: PartSlot; frame: number; index: number }
   /** A stroke's colour is not in the palette. `stroke` is its place in the part. */
   | { kind: "bad_stroke_colour"; slot: RigSlot; stroke: number; index: number }
-  /** `got` numbers do not make whole points, or too few of them to draw. */
+  /** `got` numbers do not make whole points, or whole dots, or too few of them to draw. */
   | { kind: "bad_point_count"; slot: RigSlot; stroke: number; got: number }
   | { kind: "missing_slot"; slot: PartSlot | RigSlot };
 
@@ -1074,19 +1113,46 @@ function parseStrokes(
   if (!Array.isArray(raw)) return err({ kind: "malformed", at: `${path}.strokes` });
 
   const strokes: Stroke[] = [];
+  // The squares of the grid that dots have been put on so far, on this part.
+  const dotted = new Set<number>();
   for (let s = 0; s < raw.length; s++) {
     const stroke: unknown = raw[s];
     const at = `${path}.strokes[${s}]`;
     if (!isObject(stroke)) return err({ kind: "malformed", at });
 
     const kind = stroke.kind;
-    if (kind !== "line" && kind !== "fill") return err({ kind: "malformed", at: `${at}.kind` });
+    if (kind !== "line" && kind !== "fill" && kind !== "dots") {
+      return err({ kind: "malformed", at: `${at}.kind` });
+    }
 
     const colour = stroke.colour;
     if (!isInt(colour)) return err({ kind: "malformed", at: `${at}.colour` });
     // n is palette[n - 1], as for a cell, but there is no transparent line.
     if (colour < 1 || colour > paletteSize) {
       return err({ kind: "bad_stroke_colour", slot, stroke: s, index: colour });
+    }
+
+    if (kind === "dots") {
+      const cells = parseDots(stroke.cells, `${at}.cells`);
+      if (!cells.ok) return cells;
+      // A column and a row for each dot, and at least one dot: a stroke that
+      // paints nothing is simply not in the list.
+      const count = cells.value.length;
+      if (count % 2 !== 0 || count < 2) {
+        return err({ kind: "bad_point_count", slot, stroke: s, got: count });
+      }
+      // A square is one colour, so it is on a part once. Under another dot it
+      // would never show, and with it a part could hold more to draw than
+      // the grid has squares.
+      for (let c = 0; c < count; c += 2) {
+        const x = cells.value[c] ?? 0;
+        const y = cells.value[c + 1] ?? 0;
+        const square = y * LINE_SPEC.dotsPerSide + x;
+        if (dotted.has(square)) return err({ kind: "malformed", at: `${at}.cells[${c}]` });
+        dotted.add(square);
+      }
+      strokes.push({ kind, colour, cells: cells.value });
+      continue;
     }
 
     const points = parsePoints(stroke.points, canvasSize, `${at}.points`);
@@ -1128,28 +1194,91 @@ function parsePoints(raw: unknown, canvasSize: number, path: string): Result<num
   return ok(points);
 }
 
+function parseDots(raw: unknown, path: string): Result<number[], SkinError> {
+  if (!Array.isArray(raw)) return err({ kind: "malformed", at: path });
+
+  const cells: number[] = [];
+  for (let c = 0; c < raw.length; c++) {
+    const value: unknown = raw[c];
+    // A column or a row of the grid, counted from 0. Whole numbers again:
+    // they are multiplied into the `x` and `y` of a `<rect>`.
+    if (!isInt(value) || value < 0 || value >= LINE_SPEC.dotsPerSide) {
+      return err({ kind: "malformed", at: `${path}[${c}]` });
+    }
+    cells.push(value);
+  }
+  return ok(cells);
+}
+
 // ---------------------------------------------------------------------------
 // Derivation — run once at write time, never on the read path
 // ---------------------------------------------------------------------------
+
+/** A line or a fill: a stroke that is drawn from its points, as they are. */
+function isDrawnAsItIs(stroke: Stroke): stroke is Exclude<Stroke, { kind: "dots" }> {
+  return stroke.kind !== "dots";
+}
+
+/**
+ * The rectangles a stroke of dots is drawn as, in canvas units: its cells
+ * with neighbours merged, the way `toRects` merges the cells of a dot skin.
+ *
+ * A cell that is not on the grid is left out rather than thrown on: cells
+ * that came through `parseSkin` are all on it, and one that is not is a
+ * caller's bug, not untrusted input.
+ */
+function dotRects(cells: readonly number[], rig: Rig): DotRect[] {
+  const side = LINE_SPEC.dotsPerSide;
+  const unit = rig.canvasSize / side;
+  const grid = new Array<number>(side * side).fill(0);
+  for (let i = 0; i < cells.length; i += 2) {
+    const x = cells[i];
+    const y = cells[i + 1];
+    if (!isInt(x) || !isInt(y) || x < 0 || y < 0 || x >= side || y >= side) continue;
+    grid[y * side + x] = 1;
+  }
+  const rects: DotRect[] = [];
+  for (const [x, y, w, h] of toRects(grid, side)) {
+    rects.push([x * unit, y * unit, w * unit, h * unit]);
+  }
+  return rects;
+}
+
+/**
+ * The strokes of one part, as they are drawn. A part with no dots on it is
+ * drawn from the very list it has, so nothing is copied for it.
+ */
+function strokesAsDrawn(strokes: readonly Stroke[], rig: Rig): readonly RenderableStroke[] {
+  if (strokes.every(isDrawnAsItIs)) return strokes;
+  return strokes.map((stroke): RenderableStroke => {
+    if (isDrawnAsItIs(stroke)) return stroke;
+    return { kind: "dots", colour: stroke.colour, rects: dotRects(stroke.cells, rig) };
+  });
+}
 
 /**
  * The form a skin is drawn from.
  *
  * For a dot skin this expands the run-length cells and merges same-coloured
  * neighbours into rects, which is the expensive step and the reason the result
- * is stored. For a line skin there is nothing to work out: it is the strokes,
- * without the name.
+ * is stored. For a line skin there is nothing to work out for its lines and
+ * fills: they are the strokes, without the name. Its dots are merged into
+ * rects as a dot skin's cells are.
  */
 export function toRenderable(skin: DotSkin): RenderableDotSkin;
 export function toRenderable(skin: LineSkin): RenderableLineSkin;
 export function toRenderable(skin: Skin): RenderableSkin;
 export function toRenderable(skin: Skin): RenderableSkin {
   if (skin.formatVersion === 2) {
+    const rig = RIGS[skin.rig];
     return {
       formatVersion: 2,
       rig: skin.rig,
       palette: skin.palette.map((entry) => ({ id: entry.id, hex: entry.hex })),
-      parts: skin.parts.map((part) => ({ slot: part.slot, strokes: part.strokes })),
+      parts: skin.parts.map((part) => ({
+        slot: part.slot,
+        strokes: strokesAsDrawn(part.strokes, rig),
+      })),
     };
   }
   return {
@@ -1159,7 +1288,7 @@ export function toRenderable(skin: Skin): RenderableSkin {
       slot: part.slot,
       frames: part.frames.map((frame) => ({
         durationMs: frame.durationMs,
-        rects: toRects(expandFrame(frame)),
+        rects: toRects(expandFrame(frame), SKIN_SPEC.canvasSize),
       })),
     })),
   };

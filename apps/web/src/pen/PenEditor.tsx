@@ -1,6 +1,6 @@
 /**
- * The pen editor: a character or a monster drawn in lines, one part of a rig
- * at a time.
+ * The pen editor: a character or a monster drawn in lines, or painted in
+ * dots, one part of a rig at a time.
  *
  * The state lives in the caller and everything done to it is a pure function
  * from `model.ts`; this component decides when to call them and what to draw.
@@ -31,6 +31,7 @@ import {
   drawn,
   eraseAt,
   fullness,
+  goOver,
   isBlank,
   newPen,
   pickColour,
@@ -41,6 +42,7 @@ import {
   selectPart,
   shortcutOf,
   toSkin,
+  toolInHand,
   undo,
   whyNotSaved,
 } from "./model.js";
@@ -50,7 +52,7 @@ import { Sheet } from "./Sheet.js";
 
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "failed"; error: ApiError };
 
-const TOOLS: readonly Tool[] = ["pen", "fill", "eraser"];
+const TOOLS: readonly Tool[] = ["pen", "fill", "dots", "eraser"];
 
 /** The rigs there are to draw to, in the order they are offered. */
 const RIG_CHOICES: readonly RigId[] = ["humanoid", "creature"];
@@ -249,10 +251,11 @@ export function PenEditor({
             drawing={drawing}
             slot={state.slot}
             showOthers={showOthers}
-            tool={state.tool}
+            tool={toolInHand(state)}
             colour={state.colour}
             width={state.width}
             onDraw={(line) => onChange((s) => draw(s, line))}
+            onDots={(cells) => onChange((s) => goOver(s, cells))}
             onErase={(x, y, reach) => onChange((s) => eraseAt(s, x, y, reach))}
           />
 
@@ -302,7 +305,7 @@ export function PenEditor({
           </form>
           {save.kind === "failed" && <p role="alert">保存できなかった（{save.error.kind}）</p>}
           {blocked === "too_large" && (
-            <p role="alert">線が多すぎて保存できない。いくつか消すと保存できる。</p>
+            <p role="alert">描いたものが多すぎて保存できない。いくつか消すと保存できる。</p>
           )}
         </div>
 
@@ -312,8 +315,8 @@ export function PenEditor({
               <button
                 key={tool}
                 type="button"
-                aria-pressed={state.tool === tool}
-                style={choice(state.tool === tool)}
+                aria-pressed={toolInHand(state) === tool}
+                style={choice(toolInHand(state) === tool)}
                 onClick={() => onChange((s) => pickTool(s, tool))}
               >
                 {TOOL_NAMES[tool]}
@@ -379,7 +382,7 @@ export function PenEditor({
           </div>
 
           <p style={{ margin: 0 }} data-fullness>
-            線の量{Math.ceil(full * 100)}%（100%まで保存できる）
+            描いた量{Math.ceil(full * 100)}%（100%まで保存できる）
           </p>
         </div>
       </div>

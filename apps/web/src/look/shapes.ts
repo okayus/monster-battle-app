@@ -19,7 +19,7 @@ import { createIndex, match } from "sketch-svg-match";
 import type { SketchIndex } from "sketch-svg-match";
 
 import { RIGS, SKIN_SPEC, pathD } from "@mba/sprite";
-import type { Rect, RenderableSkin, Stroke } from "@mba/sprite";
+import type { DotRect, Rect, RenderableSkin, RenderableStroke } from "@mba/sprite";
 
 import type { Line } from "./model.js";
 
@@ -32,16 +32,18 @@ export interface Likeness {
   score: number;
 }
 
-function rectMarkup([x, y, w, h]: Rect): string {
+function rectMarkup([x, y, w, h]: Rect | DotRect): string {
   return `<rect x="${Number(x)}" y="${Number(y)}" width="${Number(w)}" height="${Number(h)}"/>`;
 }
 
 /**
  * One stroke as a `<path>`: a line stroked at its width, a fill filled. The
  * `d` is `pathD`'s, the same text `<Sprite>` puts on the page, which is made
- * of numerals, spaces and command letters whatever the points held.
+ * of numerals, spaces and command letters whatever the points held. Dots are
+ * rectangles already, and are written as a dot skin's are.
  */
-function strokeMarkup(stroke: Stroke): string {
+function strokeMarkup(stroke: RenderableStroke): string {
+  if (stroke.kind === "dots") return stroke.rects.map(rectMarkup).join("");
   const d = pathD(stroke.points, stroke.kind === "fill");
   if (stroke.kind === "fill") return `<path d="${d}"/>`;
   return `<path d="${d}" fill="none" stroke="#000" stroke-width="${Number(stroke.width)}"/>`;
@@ -49,9 +51,10 @@ function strokeMarkup(stroke: Stroke): string {
 
 /**
  * A skin's outline as the markup the library reads, all in the same paint:
- * one `<rect>` for every rectangle of every part of a dot skin, one `<path>`
- * for every stroke of a skin drawn in lines. A dot skin with several frames
- * is known by its first.
+ * one `<rect>` for every rectangle of every part of a dot skin, and for a
+ * skin drawn to a rig one `<path>` for every line and fill and one `<rect>`
+ * for every rectangle of its dots. A dot skin with several frames is known by
+ * its first.
  *
  * This is the only place in the app that writes SVG as a string, and the
  * string never reaches the page. It goes to the library's own parser, which

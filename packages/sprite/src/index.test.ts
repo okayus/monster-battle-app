@@ -1096,6 +1096,11 @@ function line(points: number[] = [100, 100, 200, 150, 300, 100]): Stroke {
   return { kind: "line", colour: 1, width: 16, points };
 }
 
+/** Dots in the second colour: two side by side, unless others are asked for. */
+function dotsAt(cells: number[] = [3, 4, 4, 4], colour = 2): Stroke {
+  return { kind: "dots", colour, cells };
+}
+
 function slotsOf(rig: RigId): string[] {
   return RIGS[rig].parts.map((part) => part.slot);
 }
@@ -1169,6 +1174,32 @@ describe("parseSkin, for a skin drawn in lines", () => {
     const edge = RIGS.humanoid.canvasSize;
     const stroke = { ...line([0, 0, edge, edge]), width: LINE_SPEC.maxStrokeWidth };
     expect(acceptedLines(bodyDrawn([stroke])).parts[2]?.strokes).toEqual([stroke]);
+  });
+
+  it("takes dots among the lines, in the order they were made", () => {
+    const strokes = [line(), dotsAt(), line([5, 5])];
+    expect(acceptedLines(bodyDrawn(strokes)).parts[2]?.strokes).toEqual(strokes);
+  });
+
+  it("takes the dots in the corners of the grid", () => {
+    const last = LINE_SPEC.dotsPerSide - 1;
+    const stroke = dotsAt([0, 0, last, 0, 0, last, last, last]);
+    expect(acceptedLines(bodyDrawn([stroke])).parts[2]?.strokes).toEqual([stroke]);
+  });
+
+  it("takes every dot of the grid on a part, and the same dot on another part", () => {
+    const side = LINE_SPEC.dotsPerSide;
+    const every: number[] = [];
+    for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) every.push(x, y);
+    const full = dotsAt(every);
+    const parts = slotsOf("humanoid").map((slot) => ({ slot, strokes: [full] }));
+    const skin = acceptedLines({ ...validLines(), parts });
+    expect(skin.parts.map((part) => part.strokes)).toEqual(parts.map(() => [full]));
+  });
+
+  it("keeps nothing for dots that dots do not have: no width, no points, no path", () => {
+    const hostile = { ...dotsAt(), width: 16, points: [1, 2], d: "M0 0", onload: "alert(1)" };
+    expect(acceptedLines(bodyDrawn([hostile])).parts[2]?.strokes).toEqual([dotsAt()]);
   });
 
   describe("refuses", () => {
@@ -1249,6 +1280,16 @@ describe("parseSkin, for a skin drawn in lines", () => {
       ["a point after the canvas ends", [line([1025, 10])], `${BODY}[0].points[0]`],
       ["a point between two whole numbers", [line([10, 10.5])], `${BODY}[0].points[1]`],
       ["a point that is text", [{ ...line(), points: [10, "10"] }], `${BODY}[0].points[1]`],
+      ["dots that are a path", [{ ...dotsAt(), cells: "M0 0L10 10" }], `${BODY}[0].cells`],
+      ["dots given as points", [{ kind: "dots", colour: 1, points: [1, 1] }], `${BODY}[0].cells`],
+      ["a dot before the grid begins", [dotsAt([3, -1])], `${BODY}[0].cells[1]`],
+      ["a dot after the grid ends", [dotsAt([LINE_SPEC.dotsPerSide, 3])], `${BODY}[0].cells[0]`],
+      ["a dot between two whole numbers", [dotsAt([3, 2.5])], `${BODY}[0].cells[1]`],
+      ["a dot that is text", [{ ...dotsAt(), cells: [3, "3"] }], `${BODY}[0].cells[1]`],
+      ["a dot named twice", [dotsAt([3, 4, 4, 4, 3, 4])], `${BODY}[0].cells[4]`],
+      // A dot is one colour: the second stroke to name it is the one refused.
+      ["a dot in two colours", [dotsAt(), dotsAt([9, 9, 4, 4], 1)], `${BODY}[1].cells[2]`],
+      ["a dot named again after a line", [dotsAt(), line(), dotsAt([3, 4])], `${BODY}[2].cells[0]`],
       ["a second stroke that is wrong", [line(), { ...line(), kind: "curve" }], `${BODY}[1].kind`],
     ])("%s", (_label, strokes, at) => {
       expect(rejection(bodyDrawn(strokes))).toEqual({ kind: "malformed", at });
@@ -1264,10 +1305,21 @@ describe("parseSkin, for a skin drawn in lines", () => {
       });
     });
 
+    it("dots in a colour the palette does not have", () => {
+      expect(rejection(bodyDrawn([line(), { ...dotsAt(), colour: 3 }]))).toEqual({
+        kind: "bad_stroke_colour",
+        slot: "body",
+        stroke: 1,
+        index: 3,
+      });
+    });
+
     it.each([
       ["a line with no points", line([]), 0],
       ["a point with no y", line([1, 2, 3]), 3],
       ["a fill that encloses nothing", { kind: "fill", colour: 1, points: [0, 0, 10, 10] }, 4],
+      ["a stroke of no dots", dotsAt([]), 0],
+      ["a dot with no row", dotsAt([1, 2, 3]), 3],
     ])("%s", (_label, stroke, got) => {
       expect(rejection(bodyDrawn([line(), stroke]))).toEqual({
         kind: "bad_point_count",
@@ -1342,6 +1394,115 @@ describe("toRenderable, for a skin drawn in lines", () => {
       palette: LINE_PALETTE,
       parts: skin.parts,
     });
+    // Not a copy: a part with no dots on it is drawn from the list it has.
+    expect(renderable.parts[2]?.strokes).toBe(skin.parts[2]?.strokes);
+  });
+});
+
+describe("toRenderable, for dots painted on a rig", () => {
+  /** How wide a dot is on the humanoid's canvas. */
+  const DOT = RIGS.humanoid.canvasSize / LINE_SPEC.dotsPerSide;
+  const strokesOf = (strokes: Stroke[]) =>
+    toRenderable(acceptedLines(bodyDrawn(strokes))).parts[2]?.strokes;
+
+  it.each(["humanoid", "creature"] as const)("has a whole number of units to a dot (%s)", (rig) => {
+    const unit = RIGS[rig].canvasSize / LINE_SPEC.dotsPerSide;
+    expect(Number.isInteger(unit)).toBe(true);
+    expect(unit).toBeGreaterThan(0);
+  });
+
+  it("merges the dots of a stroke into rectangles, in canvas units", () => {
+    // Two rows of three, and a dot on its own.
+    const block = dotsAt([1, 1, 2, 1, 3, 1, 1, 2, 2, 2, 3, 2, 10, 20]);
+    expect(strokesOf([block])).toEqual([
+      {
+        kind: "dots",
+        colour: 2,
+        rects: [
+          [DOT, DOT, 3 * DOT, 2 * DOT],
+          [10 * DOT, 20 * DOT, DOT, DOT],
+        ],
+      },
+    ]);
+  });
+
+  it("keeps the cells out of what is drawn, and the rectangles out of what is stored", () => {
+    const skin = acceptedLines(bodyDrawn([dotsAt()]));
+    expect(JSON.stringify(skin)).not.toContain("rects");
+    expect(JSON.stringify(toRenderable(skin))).not.toContain("cells");
+  });
+
+  // The editor shows what it holds before it is sent, so what is drawn here
+  // did not come through parseSkin.
+  const unchecked = (strokes: Stroke[]): LineSkin => ({
+    ...acceptedLines(validLines()),
+    parts: RIGS.humanoid.parts.map(({ slot }) => ({
+      slot,
+      strokes: slot === "body" ? strokes : [],
+    })),
+  });
+
+  it("draws a dot that is named twice once", () => {
+    expect(toRenderable(unchecked([dotsAt([3, 3, 3, 3])])).parts[2]?.strokes).toEqual([
+      { kind: "dots", colour: 2, rects: [[3 * DOT, 3 * DOT, DOT, DOT]] },
+    ]);
+  });
+
+  it("leaves out a dot that is not on the grid", () => {
+    // It must not turn up as some other dot that is on it.
+    const side = LINE_SPEC.dotsPerSide;
+    // Half a row down is a whole number of cells along, and the last column has no row.
+    const cells = [side, 0, 0, side, -1, 3, 3, -1, 2.5, 2, side / 2, 0.5, 5, 5, 7];
+    expect(toRenderable(unchecked([dotsAt(cells)])).parts[2]?.strokes).toEqual([
+      { kind: "dots", colour: 2, rects: [[5 * DOT, 5 * DOT, DOT, DOT]] },
+    ]);
+  });
+
+  it("leaves the lines and fills among the dots as they are, in the order they were made", () => {
+    const fill: Stroke = { kind: "fill", colour: 1, points: [0, 0, 9, 0, 9, 9] };
+    expect(strokesOf([line(), dotsAt([0, 0]), fill])).toEqual([
+      line(),
+      { kind: "dots", colour: 2, rects: [[0, 0, DOT, DOT]] },
+      fill,
+    ]);
+  });
+
+  it("merges each stroke of dots on its own: two colours side by side stay two", () => {
+    expect(strokesOf([{ kind: "dots", colour: 1, cells: [0, 0] }, dotsAt([1, 0])])).toEqual([
+      { kind: "dots", colour: 1, rects: [[0, 0, DOT, DOT]] },
+      { kind: "dots", colour: 2, rects: [[DOT, 0, DOT, DOT]] },
+    ]);
+  });
+
+  it("covers every dot of the stroke once, and nothing else, whatever dots they are", () => {
+    const rand = mulberry32(32);
+    const side = LINE_SPEC.dotsPerSide;
+    for (let round = 0; round < 40; round++) {
+      // From a few dots to most of the grid, some of them more than once.
+      const cells: number[] = [];
+      const count = 1 + Math.floor(rand() * side * side * (round % 2 === 0 ? 0.1 : 1.5));
+      for (let n = 0; n < count; n++) {
+        cells.push(Math.floor(rand() * side), Math.floor(rand() * side));
+      }
+      const painted = new Set<number>();
+      for (let i = 0; i < cells.length; i += 2) {
+        painted.add((cells[i + 1] ?? 0) * side + (cells[i] ?? 0));
+      }
+
+      const [drawn] = toRenderable(unchecked([dotsAt(cells)])).parts[2]?.strokes ?? [];
+      if (drawn?.kind !== "dots") throw new Error("dots went in");
+      const covered: number[] = [];
+      for (const [x, y, w, h] of drawn.rects) {
+        for (const edge of [x, y, w, h]) expect(edge % DOT).toBe(0);
+        for (let row = y / DOT; row < (y + h) / DOT; row++) {
+          for (let column = x / DOT; column < (x + w) / DOT; column++) {
+            covered.push(row * side + column);
+          }
+        }
+      }
+      expect(covered.sort((a, b) => a - b)).toEqual([...painted].sort((a, b) => a - b));
+      expect(drawn.rects.length).toBeLessThanOrEqual(painted.size);
+    }
   });
 });
 
@@ -1378,6 +1539,11 @@ describe("a look with a line skin in it", () => {
     const fill = { kind: "fill", colour: 2, points: [0, 0, 9, 0, 9, 9] };
     const both = toRenderable(acceptedLines(bodyDrawn([line(), fill])));
     expect(coloursOf(both)).toEqual(LINE_PALETTE);
+  });
+
+  it("offers the colours its dots are painted in", () => {
+    const dotted = toRenderable(acceptedLines(bodyDrawn([dotsAt()])));
+    expect(coloursOf(dotted)).toEqual([LINE_PALETTE[1]]);
   });
 });
 

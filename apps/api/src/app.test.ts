@@ -49,6 +49,8 @@ function inputWith(patch: Record<string, unknown>): Record<string, unknown> {
 /** A line of two points in the first colour, and a triangle filled with the second. */
 const MOUTH = { kind: "line", colour: 1, width: 16, points: [400, 600, 600, 600] };
 const BELLY = { kind: "fill", colour: 2, points: [200, 400, 800, 400, 500, 900] };
+/** Two dots side by side in the first colour, on the grid a rig's canvas has for them. */
+const SPOTS = { kind: "dots", colour: 1, cells: [3, 4, 4, 4] };
 
 /** A valid skin drawn in lines, as it would arrive from the pen editor. */
 function validLines(body: unknown[] = [BELLY, MOUTH]): Record<string, unknown> {
@@ -270,6 +272,21 @@ describe("POST /api/skins", () => {
         { kind: "malformed", at: "$.parts[2].strokes[0].points" },
       ],
       [
+        "a dot that is not on the grid",
+        validLines([MOUTH, { ...SPOTS, cells: [3, 32] }]),
+        { kind: "malformed", at: "$.parts[2].strokes[1].cells[1]" },
+      ],
+      [
+        "a dot with no row",
+        validLines([{ ...SPOTS, cells: [3, 4, 5] }]),
+        { kind: "bad_point_count", slot: "body", stroke: 0, got: 3 },
+      ],
+      [
+        "a dot that is on its part twice, in two colours",
+        validLines([SPOTS, MOUTH, { ...SPOTS, colour: 2, cells: [9, 9, 4, 4] }]),
+        { kind: "malformed", at: "$.parts[2].strokes[2].cells[2]" },
+      ],
+      [
         "a drawing with a part missing",
         { ...validLines(), parts: (validLines().parts as unknown[]).slice(0, 5) },
         { kind: "missing_slot", slot: "head" },
@@ -372,6 +389,18 @@ describe("GET /api/skins/:id", () => {
     expect(body.parts[2]).toEqual({ slot: "body", strokes: [BELLY, MOUTH] });
   });
 
+  it("returns dots as the rectangles they are drawn as, merged once when they were saved", async () => {
+    const { app, db } = setup();
+    const id = await save(app, validLines([BELLY, SPOTS]));
+
+    const body = (await (await app.request(`/api/skins/${id}`)).json()) as RenderableSkin;
+    // A dot is 32 units wide on a canvas of 1024: two of them are one rectangle.
+    const merged = { kind: "dots", colour: 1, rects: [[96, 128, 64, 32]] };
+    expect(body.parts[2]).toEqual({ slot: "body", strokes: [BELLY, merged] });
+    const skin = parsed(validLines([BELLY, SPOTS]));
+    expect(skinById(db, id)?.renderable).toBe(JSON.stringify(toRenderable(skin)));
+  });
+
   it("answers 404 for an id that was never saved", async () => {
     const { app } = setup();
     const res = await app.request("/api/skins/no-such-skin");
@@ -411,6 +440,13 @@ describe("GET /api/skins/:id/source", () => {
     const second = await save(app, source);
     const again = await (await app.request(`/api/skins/${second}`)).json();
     expect(again).toEqual(toRenderable(parsed(validLines())));
+  });
+
+  it("returns dots as the dots that were painted, not as what they are drawn as", async () => {
+    const { app } = setup();
+    const id = await save(app, validLines([BELLY, SPOTS]));
+    const source: unknown = await (await app.request(`/api/skins/${id}/source`)).json();
+    expect(source).toEqual(validLines([BELLY, SPOTS]));
   });
 
   it("never carries what the validator dropped", async () => {
