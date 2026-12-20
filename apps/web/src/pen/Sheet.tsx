@@ -325,7 +325,7 @@ export function Sheet({
   const dotSize = rig.canvasSize / LINE_SPEC.dotsPerSide;
   const hasDots = current.parts.some((part) => part.strokes.some((each) => each.kind === "dots"));
   // The grid is there whenever a pointer put down now would go by its squares.
-  const bySquares = trailFor(tool, true)?.kind === "dots";
+  const bySquares = trailFor(tool, hasDots)?.kind === "dots";
 
   return (
     <div style={frame}>
