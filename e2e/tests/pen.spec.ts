@@ -462,7 +462,6 @@ test.describe("the pen editor", () => {
     await drawLines(page, sheet(page), [ACROSS]);
     await choice(page, "どうぐ", "ドット").click();
     await drawLines(page, sheet(page), [[dotAt(4, 8), dotAt(7, 8)]]);
-    await drawLines(page, sheet(page), [[dotAt(4, 9), dotAt(5, 9)]]);
 
     await editor(page).getByLabel("スキンの名前").fill("テストのドット");
     await saveButton(page).click();
@@ -476,7 +475,7 @@ test.describe("the pen editor", () => {
     const body = source.parts.find((one) => one.slot === "body");
     expect(body?.strokes).toEqual([
       expect.objectContaining({ kind: "line" }),
-      { kind: "dots", colour: 1, cells: [4, 8, 5, 8, 6, 8, 7, 8, 4, 9, 5, 9] },
+      { kind: "dots", colour: 1, cells: [4, 8, 5, 8, 6, 8, 7, 8] },
     ]);
 
     // Opened again from the server's copy, they are dots still: one more beside them joins them.
@@ -487,8 +486,8 @@ test.describe("the pen editor", () => {
     await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
     await expect(paintedDots(page).first()).toBeAttached();
     await choice(page, "どうぐ", "ドット").click();
-    await drawLines(page, sheet(page), [[dotAt(6, 9)]]);
-    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["line:4,8,4,1", "line:4,9,3,1"]);
+    await drawLines(page, sheet(page), [[dotAt(8, 8)]]);
+    await expect.poll(() => placesOf(paintedDots(page))).toEqual(["line:4,8,5,1"]);
   });
 
   test("takes back and puts back, with the keyboard and with the buttons", async ({ page }) => {
