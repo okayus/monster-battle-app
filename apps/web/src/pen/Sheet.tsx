@@ -224,7 +224,7 @@ function Surface({
     if (event.pointerId !== drawing.current) return;
     const box = event.currentTarget.getBoundingClientRect();
     if (tool === "eraser") erase(box, event.clientX, event.clientY);
-    if (latest.current === null || tool === "eraser") return;
+    if (latest.current === null) return;
     // A pen reports faster than the screen is drawn. The browser hands over
     // one move a frame and keeps the ones in between here, where it can.
     const native = event.nativeEvent;
@@ -232,6 +232,7 @@ function Surface({
       typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [];
     latest.current = carriedOn(latest.current, box, between.length > 0 ? between : [native]);
     setTrail(latest.current);
+    if (latest.current.kind === "dots") onDots(latest.current.cells);
   };
 
   const lift = (event: PointerEvent<SVGSVGElement>) => {
@@ -241,7 +242,7 @@ function Surface({
     latest.current = null;
     setTrail(null);
     if (done === null) return;
-    if (done.kind === "dots") onDots(tool === "eraser" ? done.cells : done.cells.slice(-2));
+    if (done.kind === "dots") onDots(done.cells);
     else onDraw(done.points);
   };
 
@@ -325,7 +326,7 @@ export function Sheet({
   const dotSize = rig.canvasSize / LINE_SPEC.dotsPerSide;
   const hasDots = current.parts.some((part) => part.strokes.some((each) => each.kind === "dots"));
   // The grid is there whenever a pointer put down now would go by its squares.
-  const bySquares = hasDots || tool === "dots";
+  const bySquares = tool === "dots";
 
   return (
     <div style={frame}>

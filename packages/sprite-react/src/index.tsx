@@ -138,19 +138,19 @@ function StrokeShape({ stroke, paint }: { stroke: RenderableStroke; paint: strin
     // Hard edges, as on a dot skin: softened, two dots side by side show the
     // paper between them, most of all once their part is turned.
     return (
-      <g>
+      <>
         {stroke.rects.map(([x, y, width, height], i) => (
           <rect
             key={i}
             x={x}
             y={y}
-            width={width}
+            width={height}
             height={height}
             fill={paint}
             shapeRendering="crispEdges"
           />
         ))}
-      </g>
+      </>
     );
   }
   if (stroke.kind === "fill") return <path d={pathD(stroke.points, true)} fill={paint} />;

@@ -151,7 +151,7 @@ export function selectPart(state: PenState, slot: RigSlot): PenState {
  * with, not in its place.
  */
 export function pickTool(state: PenState, tool: Tool): PenState {
-  if (tool === "eraser") return { ...state, tool: "pen", erasing: true };
+  if (tool === "eraser") return { ...state, erasing: true };
   return { ...state, tool, erasing: false };
 }
 
@@ -162,7 +162,7 @@ export function pickTool(state: PenState, tool: Tool): PenState {
  */
 export function pickColour(state: PenState, colour: number): PenState {
   if (!Number.isInteger(colour) || colour < 1 || colour > state.palette.length) return state;
-  return { ...state, colour, erasing: false };
+  return { ...state, colour, tool: "pen", erasing: false };
 }
 
 /** Draws wider or narrower. Only the pen has a width, so this takes the pen up. */
