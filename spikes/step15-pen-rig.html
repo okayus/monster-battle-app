@@ -1,0 +1,1903 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>描いた絵が動く試作</title>
+<meta name="claude:search" content="ペンやマウスで部位ごとに線を描くと、その絵が歩く・跳ぶ・攻撃する動きで動き出す試作ページ。ひとがたといきものの下絵に合わせて描き、筆圧、点の間引き、解像度、データの大きさ、同時に動かせる数を確かめる。動画用紙とライトテーブルのような画面で、左に道具、中央に描く紙、右に動きの確認と数値が並ぶ。カットアウトアニメーション、パペット、キャラクターリグのお絵描きツール。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Zen+Maru+Gothic:wght@500;700&display=swap">
+<style>
+  /* =====================================================================
+     Step 15 のスパイク（docs/05-roadmap.md）。使い捨て。アプリの一部ではない。
+     形式を決める前に、実際のペンと実際の絵で数を取るためのページ。
+
+     見た目: 動画用紙とライトテーブル。左に道具、中央に紙、右に動きと数値。
+     1 画面版（.fit）は舞台を 1600〜1920 × 860 で組んで transform で合わせる。
+     狭い画面は縦に並べる。
+     ===================================================================== */
+
+  :root {
+    --desk: #EEF2F4;
+    --panel: #FBFCFD;
+    --inset: #E3E9EC;
+    --ink: #17212A;
+    --ink-mid: #3F4E5A;
+    --ink-dim: #687783;
+    --rule: #C7D0D6;
+    --rule-soft: #DCE3E7;
+    --guide: #5FA8E0;     /* 下絵の青 */
+    --mark: #D8452C;      /* 赤鉛筆。選んでいるもの、回る中心 */
+    --ok: #1F7F56;
+    --paper: #FFFFFF;     /* 描く紙。暗い画面でも紙は明るいまま */
+    --grass: #7FBF6A;
+    --path: #D9C79A;
+    --shade: rgba(23, 33, 42, 0.09);
+    --sans: "Zen Maru Gothic", "Hiragino Maru Gothic ProN", "BIZ UDPGothic", "Noto Sans JP", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --s: 1;
+    --W: 1600px;
+    --H: 860px;
+    --ox: 0px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --desk: #0F151A;
+      --panel: #172028;
+      --inset: #1F2A33;
+      --ink: #E3E9ED;
+      --ink-mid: #B3BFC8;
+      --ink-dim: #8493A0;
+      --rule: #33414D;
+      --rule-soft: #24303A;
+      --guide: #4F9AD6;
+      --mark: #F0694F;
+      --ok: #4FBF8C;
+      --paper: #F1F4F5;
+      --shade: rgba(0, 0, 0, 0.4);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --desk: #0F151A;
+    --panel: #172028;
+    --inset: #1F2A33;
+    --ink: #E3E9ED;
+    --ink-mid: #B3BFC8;
+    --ink-dim: #8493A0;
+    --rule: #33414D;
+    --rule-soft: #24303A;
+    --guide: #4F9AD6;
+    --mark: #F0694F;
+    --ok: #4FBF8C;
+    --paper: #F1F4F5;
+    --shade: rgba(0, 0, 0, 0.4);
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  body {
+    margin: 0;
+    background: var(--desk);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-weight: 500;
+    font-size: 15px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, p { margin: 0; }
+  :focus-visible { outline: 2px solid var(--guide); outline-offset: 2px; }
+
+  /* ---------- 並べ方 ---------- */
+
+  .app {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "head" "stage" "tools" "side";
+    gap: 16px;
+    max-width: 640px;
+    margin-inline: auto;
+    padding: 16px 16px 40px;
+  }
+  .pr-head { grid-area: head; }
+  .pr-tools { grid-area: tools; }
+  .pr-stage { grid-area: stage; }
+  .pr-side { grid-area: side; }
+
+  .fit, .fit body { height: 100%; overflow: hidden; }
+  .fit body { position: relative; }
+  .fit .app {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--W);
+    height: var(--H);
+    max-width: none;
+    margin: 0;
+    transform-origin: 0 0;
+    transform: translateX(var(--ox)) scale(var(--s));
+    grid-template-columns: 236px 700px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "head stage side" "tools stage side";
+    column-gap: 26px;
+    row-gap: 12px;
+    padding: 18px 28px 16px;
+  }
+
+  /* ---------- 見出し ---------- */
+
+  .pr-eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em; color: var(--ink-dim); }
+  h1 { font-size: 24px; font-weight: 700; line-height: 1.35; }
+  .pr-lead { margin-top: 4px; font-size: 13px; line-height: 1.6; color: var(--ink-mid); }
+  h2 { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: var(--ink-dim); }
+
+  /* ---------- ボタン ---------- */
+
+  .pr-btn {
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 5px 8px;
+    cursor: pointer;
+    min-width: 0;
+  }
+  .pr-btn:hover:not(:disabled) { border-color: var(--ink-dim); }
+  .pr-btn:disabled { opacity: 0.4; cursor: default; }
+  .pr-btn[aria-pressed="true"] {
+    border-color: var(--mark);
+    box-shadow: inset 0 0 0 1px var(--mark);
+    font-weight: 700;
+  }
+  .pr-btn small { font-family: var(--mono); font-weight: 400; font-size: 11px; color: var(--ink-dim); margin-left: 4px; }
+
+  .pr-seg { display: flex; flex-wrap: wrap; gap: 4px; }
+  .pr-seg .pr-btn { flex: 1 1 auto; }
+
+  /* ---------- 道具 ---------- */
+
+  .pr-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; align-content: start; }
+  .pr-group { display: grid; gap: 5px; align-content: start; }
+  .pr-wide { grid-column: 1 / -1; }
+  .fit .pr-tools { display: flex; flex-direction: column; gap: 11px; }
+
+  .pr-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+
+  .pr-widths { display: flex; gap: 4px; }
+  .pr-widths .pr-btn { flex: 1 1 0; height: 34px; display: grid; place-items: center; padding: 0; }
+  .pr-widths i { display: block; border-radius: 50%; background: var(--ink); }
+
+  .pr-swatches { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .pr-sw {
+    height: 28px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 0;
+    cursor: pointer;
+    background: var(--sw);
+  }
+  .pr-sw[aria-pressed="true"] { border-color: var(--mark); box-shadow: 0 0 0 2px var(--mark); }
+  .pr-recolour { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-mid); }
+  .pr-recolour input { width: 34px; height: 24px; padding: 0; border: 1px solid var(--rule); border-radius: 4px; background: none; }
+
+  /* ---------- 紙 ---------- */
+
+  .pr-stage { display: grid; gap: 6px; align-content: start; }
+  .pr-pegs { display: flex; justify-content: center; align-items: center; gap: 22%; height: 14px; }
+  .pr-pegs i { width: 34px; height: 8px; border: 1.5px solid var(--rule); border-radius: 2px; }
+  .pr-pegs i:nth-child(2) { width: 10px; height: 10px; border-radius: 50%; }
+
+  .pr-sheet {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    box-shadow: 0 1px 0 var(--shade), 0 10px 26px var(--shade);
+    cursor: crosshair;
+    /* 指やペンで紙をなぞっても、ページは動かない */
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .pr-guide { fill: var(--guide); opacity: 0.13; }
+  .pr-guide.on { opacity: 0.32; }
+  .pr-ground { stroke: var(--guide); opacity: 0.5; fill: none; vector-effect: non-scaling-stroke; stroke-width: 1px; stroke-dasharray: 6 6; }
+  .pr-others { opacity: 0.3; }
+  .pr-pivot { stroke: var(--mark); fill: none; vector-effect: non-scaling-stroke; stroke-width: 2px; }
+  .pr-pivot-dot { fill: var(--mark); opacity: 0.35; }
+  .pr-status { font-size: 12px; color: var(--ink-mid); min-height: 1.6em; }
+  .pr-status b { color: var(--mark); font-weight: 700; }
+
+  /* ---------- 右の列 ---------- */
+
+  .pr-side { display: grid; gap: 10px; align-content: start; }
+  .pr-panel {
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 8px 12px 10px;
+    display: grid;
+    gap: 7px;
+    min-width: 0;
+  }
+  .pr-panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+  .pr-note { font-size: 11.5px; line-height: 1.5; color: var(--ink-dim); }
+
+  .pr-motion-body { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 12px; }
+  .pr-big { width: 180px; height: 180px; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; line-height: 0; }
+  .pr-big svg, .pr-size svg { width: 100%; height: 100%; display: block; }
+  .pr-motion-side { display: grid; gap: 8px; align-content: space-between; min-width: 0; }
+  .pr-sizes { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 8px 10px 4px; background: var(--grass); border-radius: 4px; }
+  .pr-size { display: grid; justify-items: center; gap: 1px; }
+  .pr-size div { background: var(--path); line-height: 0; }
+  .pr-size span { font-family: var(--mono); font-size: 10px; color: #17212A; }
+  .pr-shadow { fill: #17212A; opacity: 0.14; }
+
+  .pr-readout { font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--ink-mid); }
+  .pr-strip {
+    position: relative;
+    height: 84px;
+    overflow: hidden;
+    background: var(--path);
+    border-radius: 4px;
+  }
+  .pr-strip svg { position: absolute; }
+
+  .pr-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .pr-stat { background: var(--inset); border-radius: 6px; padding: 5px 8px 6px; min-width: 0; }
+  .pr-stat small { display: block; font-size: 10.5px; color: var(--ink-dim); }
+  .pr-stat b { display: block; font-family: var(--mono); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .pr-pill { display: inline-block; font-family: var(--sans); font-size: 10.5px; font-weight: 700; line-height: 1.5; padding: 0 6px; border-radius: 999px; border: 1px solid var(--rule); color: var(--ink-dim); }
+  .pr-pill.ok { color: var(--ok); border-color: var(--ok); }
+
+  .pr-knobs { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 10px; align-items: center; font-size: 12px; color: var(--ink-mid); }
+  .pr-knobs .pr-btn { padding: 2px 6px; font-family: var(--mono); font-size: 12px; }
+  .pr-checks { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--ink-mid); }
+  .pr-checks label { display: inline-flex; align-items: center; gap: 5px; }
+
+  .pr-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .pr-table th { text-align: left; font-weight: 500; color: var(--ink-mid); padding: 2px 8px 2px 0; white-space: nowrap; }
+  .pr-table td { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; padding: 2px 0; }
+  .pr-table tr + tr > * { border-top: 1px solid var(--rule-soft); }
+  .pr-bar { height: 5px; background: var(--inset); border-radius: 3px; overflow: hidden; }
+  .pr-bar i { display: block; height: 100%; background: var(--guide); }
+  .pr-bar.over i { background: var(--mark); }
+
+  .pr-io { width: 100%; height: 36px; resize: none; font-family: var(--mono); font-size: 11px; line-height: 1.4; color: var(--ink); background: var(--inset); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 6px; }
+
+  @media (max-width: 460px) {
+    .pr-motion-body { grid-template-columns: minmax(0, 1fr); }
+    .pr-big { width: 100%; height: auto; aspect-ratio: 1; max-width: 240px; }
+  }
+</style>
+</head>
+<body>
+<script>
+  /* 画面が十分に大きいときは 1 画面版にして、舞台を画面に合わせる。 */
+  (function () {
+    var root = document.documentElement;
+    var MIN_W = 1600, MAX_W = 1920, BASE_H = 860, MIN_S = 0.76;
+    var mq = window.matchMedia('(min-width: ' + Math.ceil(MIN_W * MIN_S) + 'px) and (min-height: ' + Math.ceil(BASE_H * MIN_S) + 'px)');
+    function fit() {
+      var on = mq.matches;
+      root.classList.toggle('fit', on);
+      if (!on) return false;
+      var b = document.body;
+      var vw = b.clientWidth, vh = b.clientHeight;
+      var s = Math.min(vh / BASE_H, vw / MIN_W);
+      var w = Math.min(MAX_W, vw / s);
+      root.style.setProperty('--s', s.toFixed(5));
+      root.style.setProperty('--W', w.toFixed(2) + 'px');
+      root.style.setProperty('--H', (vh / s).toFixed(2) + 'px');
+      root.style.setProperty('--ox', ((vw - w * s) / 2).toFixed(2) + 'px');
+      return true;
+    }
+    window.addEventListener('resize', fit);
+    fit();
+  })();
+</script>
+
+<div class="app" id="app">
+
+  <header class="pr-head">
+    <p class="pr-eyebrow">STEP 15 スパイク</p>
+    <h1>描いた絵が動く</h1>
+    <p class="pr-lead">部位をえらんで、青い下絵に合わせて描く。描くそばから動く。</p>
+  </header>
+
+  <section class="pr-tools" aria-label="どうぐ">
+    <div class="pr-group pr-wide">
+      <h2>かた</h2>
+      <div class="pr-seg" id="pr-rigs" role="group" aria-label="かた"></div>
+    </div>
+    <div class="pr-group pr-wide">
+      <h2>ぶい</h2>
+      <div class="pr-two" id="pr-parts" role="group" aria-label="ぶい"></div>
+    </div>
+    <div class="pr-group">
+      <h2>どうぐ</h2>
+      <div class="pr-two" id="pr-toolset" role="group" aria-label="どうぐ">
+        <button type="button" class="pr-btn" data-tool="pen">ペン</button>
+        <button type="button" class="pr-btn" data-tool="fill" title="かこんだ中をぬる">ぬり</button>
+        <button type="button" class="pr-btn" data-tool="eraser" title="さわった線を消す">けしゴム</button>
+        <button type="button" class="pr-btn" data-tool="pivot" title="この部位が回る中心を動かす">じく</button>
+      </div>
+    </div>
+    <div class="pr-group">
+      <h2>ふとさ</h2>
+      <div class="pr-widths" id="pr-widths" role="group" aria-label="ふとさ"></div>
+    </div>
+    <div class="pr-group pr-wide">
+      <h2>いろ</h2>
+      <div class="pr-swatches" id="pr-swatches" role="group" aria-label="いろ"></div>
+      <label class="pr-recolour"><input type="color" id="pr-recolour" value="#000000"><span>えらんだ色を作り直す</span></label>
+    </div>
+    <div class="pr-group pr-wide">
+      <div class="pr-two">
+        <button type="button" class="pr-btn" id="pr-undo">もどす</button>
+        <button type="button" class="pr-btn" id="pr-redo">やりなおす</button>
+        <button type="button" class="pr-btn" id="pr-clear-part">この部位を消す</button>
+        <button type="button" class="pr-btn" id="pr-clear-all">ぜんぶ消す</button>
+      </div>
+      <button type="button" class="pr-btn" id="pr-sample">みほんにもどす</button>
+    </div>
+  </section>
+
+  <section class="pr-stage" aria-label="描くところ">
+    <div class="pr-pegs" aria-hidden="true"><i></i><i></i><i></i></div>
+    <svg class="pr-sheet" id="pr-sheet" role="img" aria-label="描く紙" xmlns="http://www.w3.org/2000/svg"></svg>
+    <p class="pr-status" id="pr-status" role="status"></p>
+  </section>
+
+  <section class="pr-side" aria-label="たしかめる">
+    <div class="pr-panel">
+      <div class="pr-panel-head">
+        <h2>うごき</h2>
+        <button type="button" class="pr-btn" id="pr-play" style="padding: 1px 8px; font-size: 12px"></button>
+      </div>
+      <div class="pr-motion-body">
+        <div class="pr-big" id="pr-big"></div>
+        <div class="pr-motion-side">
+          <div class="pr-seg" id="pr-clips" role="group" aria-label="うごきの種類"></div>
+          <div>
+            <p class="pr-note">マップでの大きさ（1 辺の px）</p>
+            <div class="pr-sizes" id="pr-sizes"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pr-panel">
+      <div class="pr-panel-head">
+        <h2>たくさん動かす</h2>
+        <div class="pr-seg" id="pr-crowd" role="group" aria-label="動かす数"></div>
+      </div>
+      <p class="pr-readout" id="pr-fps">–</p>
+      <div class="pr-strip" id="pr-strip"></div>
+    </div>
+
+    <div class="pr-panel">
+      <div class="pr-panel-head">
+        <h2>数値</h2>
+        <span class="pr-note" id="pr-say" role="status">形式を決めるために見る</span>
+      </div>
+      <div class="pr-stats">
+        <div class="pr-stat"><small>入力</small><b id="pr-d-type">まだ</b></div>
+        <div class="pr-stat"><small>筆圧 <span class="pr-pill" id="pr-d-pill">–</span></small><b id="pr-d-press">–</b></div>
+        <div class="pr-stat"><small>1 回の移動に入る点</small><b id="pr-d-coal">–</b></div>
+      </div>
+      <div class="pr-knobs">
+        <span>解像度</span><div class="pr-seg" id="pr-res" role="group" aria-label="解像度"></div>
+        <span>間引き</span><div class="pr-seg" id="pr-eps" role="group" aria-label="間引き"></div>
+      </div>
+      <div class="pr-checks">
+        <label><input type="checkbox" id="pr-smooth">なめらかにつなぐ</label>
+        <label><input type="checkbox" id="pr-pressure">筆圧を太さに使う</label>
+        <label><input type="checkbox" id="pr-penonly">ペンのあとは指で描かない</label>
+      </div>
+      <table class="pr-table">
+        <tbody>
+          <tr><th>線</th><td id="pr-n-strokes">–</td></tr>
+          <tr><th>点（描いたまま → 保存する数）</th><td id="pr-n-points">–</td></tr>
+          <tr><th>大きさ（そのまま ／ 差分で持つ）</th><td id="pr-n-bytes">–</td></tr>
+          <tr><th>v1 の上限 64 KB に対して</th><td><div class="pr-bar" id="pr-n-bar"><i></i></div></td></tr>
+        </tbody>
+      </table>
+      <div class="pr-seg">
+        <button type="button" class="pr-btn" id="pr-copy-report">結果をコピー</button>
+        <button type="button" class="pr-btn" id="pr-copy-drawing">絵をコピー</button>
+        <button type="button" class="pr-btn" id="pr-load">貼った絵を読みこむ</button>
+      </div>
+      <textarea class="pr-io" id="pr-io" aria-label="コピーした中身。絵を読みこむときは、ここに貼る" placeholder="コピーした中身がここに出る。絵を読みこむときは、ここに貼る" spellcheck="false"></textarea>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* =====================================================================
+     決まり
+     ===================================================================== */
+
+  /** 描いた点を覚えておく細かさ。どの候補の解像度よりも細かい。 */
+  const RAW = 4096;
+  /** ペンの太さ。解像度 1024 のキャンバスでの単位。 */
+  const WIDTHS = [8, 16, 32, 64];
+  const RES = [256, 512, 1024];
+  const EPS = [0, 0.5, 1, 2, 4];
+  const CROWD = [1, 10, 30, 100];
+  const SIZES = [32, 48, 64, 96];
+  const V1_MAX_BYTES = 64 * 1024;
+  const ID_PATTERN = /^[a-z0-9-]{1,32}$/;
+  const HEX_PATTERN = /^#[0-9a-fA-F]{6}$/;
+  const STORE_KEY = 'mba-step15-pen-rig:v1';
+
+  /** 色の id は役割。v1 のスキンと同じ名前（skin・hair・shirt・pants）を先頭に置く。 */
+  const PALETTE = [
+    { id: 'line', label: 'せん', hex: '#26323b' },
+    { id: 'skin', label: 'はだ', hex: '#f2c9a5' },
+    { id: 'hair', label: 'かみ', hex: '#7a4b2a' },
+    { id: 'shirt', label: 'ふく', hex: '#3f7bd6' },
+    { id: 'pants', label: 'ズボン', hex: '#36425e' },
+    { id: 'shoes', label: 'くつ', hex: '#8a5a3c' },
+    { id: 'white', label: 'しろ', hex: '#ffffff' },
+    { id: 'color-1', label: 'あか', hex: '#e2553f' },
+    { id: 'color-2', label: 'きいろ', hex: '#f2c230' },
+  ];
+  const COLOUR_LABEL = Object.fromEntries(PALETTE.map((e) => [e.id, e.label]));
+
+  /*
+   * リグのテンプレート。スキンの規格にあたるもの。
+   *
+   *   slots   奥から手前の順。この順が描画順
+   *   pivot   その部位が回る中心。キャンバスに対する割合（0〜1）
+   *   parent  親の部位。親が動くと一緒に動く
+   *   guide   下絵。['ellipse', cx, cy, rx, ry] / ['rect', x, y, w, h, r] / ['capsule', x1, y1, x2, y2, r]
+   *   clips   動き。部位ごとに、時刻（0〜1）と値の並び。rot は度、dx・dy はキャンバスに対する割合、sx・sy は倍率
+   *
+   * 回転は時計回りが正。下に垂れた腕は、正で左へ、負で右へ上がる。
+   */
+  const RIGS = {
+    humanoid: {
+      label: 'ひとがた',
+      list: ['head', 'body', 'arm-l', 'arm-r', 'leg-l', 'leg-r'],
+      slots: [
+        { id: 'leg-l', label: 'あし（左）', parent: 'body', pivot: [0.445, 0.665], guide: ['capsule', 0.445, 0.69, 0.435, 0.9, 0.046] },
+        { id: 'leg-r', label: 'あし（右）', parent: 'body', pivot: [0.555, 0.665], guide: ['capsule', 0.555, 0.69, 0.565, 0.9, 0.046] },
+        { id: 'body', label: 'からだ', parent: null, pivot: [0.5, 0.66], guide: ['rect', 0.38, 0.405, 0.24, 0.275, 0.05] },
+        { id: 'arm-l', label: 'うで（左）', parent: 'body', pivot: [0.385, 0.445], guide: ['capsule', 0.375, 0.455, 0.295, 0.63, 0.036] },
+        { id: 'arm-r', label: 'うで（右）', parent: 'body', pivot: [0.615, 0.445], guide: ['capsule', 0.625, 0.455, 0.705, 0.63, 0.036] },
+        { id: 'head', label: 'あたま', parent: 'body', pivot: [0.5, 0.4], guide: ['ellipse', 0.5, 0.245, 0.16, 0.155] },
+      ],
+      clips: {
+        idle: {
+          label: 'とまる', ms: 1800,
+          tracks: {
+            body: { dy: [[0, 0], [0.5, 0.006], [1, 0]] },
+            head: { rot: [[0, -1.2], [0.5, 1.2], [1, -1.2]] },
+            'arm-l': { rot: [[0, 1.5], [0.5, -1.5], [1, 1.5]] },
+            'arm-r': { rot: [[0, -1.5], [0.5, 1.5], [1, -1.5]] },
+          },
+        },
+        walk: {
+          label: 'あるく', ms: 640,
+          tracks: {
+            body: { dy: [[0, 0], [0.25, -0.012], [0.5, 0], [0.75, -0.012], [1, 0]], rot: [[0, -1.5], [0.5, 1.5], [1, -1.5]] },
+            head: { rot: [[0, 2], [0.5, -2], [1, 2]] },
+            'leg-l': { rot: [[0, 22], [0.5, -22], [1, 22]] },
+            'leg-r': { rot: [[0, -22], [0.5, 22], [1, -22]] },
+            'arm-l': { rot: [[0, -18], [0.5, 18], [1, -18]] },
+            'arm-r': { rot: [[0, 18], [0.5, -18], [1, 18]] },
+          },
+        },
+        jump: {
+          label: 'ジャンプ', ms: 900,
+          tracks: {
+            body: {
+              dy: [[0, 0], [0.15, 0.03], [0.45, -0.15], [0.8, 0.02], [1, 0]],
+              sy: [[0, 1], [0.15, 0.92], [0.3, 1.06], [0.8, 0.94], [1, 1]],
+            },
+            'arm-l': { rot: [[0, 0], [0.15, -15], [0.45, 130], [0.8, 20], [1, 0]] },
+            'arm-r': { rot: [[0, 0], [0.15, 15], [0.45, -130], [0.8, -20], [1, 0]] },
+            'leg-l': { rot: [[0, 0], [0.45, 14], [0.8, 0], [1, 0]] },
+            'leg-r': { rot: [[0, 0], [0.45, -14], [0.8, 0], [1, 0]] },
+          },
+        },
+        attack: {
+          label: 'こうげき', ms: 560,
+          tracks: {
+            body: { dx: [[0, 0], [0.2, -0.02], [0.45, 0.06], [0.7, 0.02], [1, 0]], rot: [[0, 0], [0.2, -6], [0.45, 10], [1, 0]] },
+            head: { rot: [[0, 0], [0.2, -5], [0.45, 6], [1, 0]] },
+            'arm-r': { rot: [[0, 0], [0.2, -150], [0.45, -40], [0.7, -20], [1, 0]] },
+            'arm-l': { rot: [[0, 0], [0.45, 25], [1, 0]] },
+          },
+        },
+        hurt: {
+          label: 'やられ', ms: 520,
+          tracks: {
+            body: { dx: [[0, 0], [0.15, -0.035], [0.35, 0.02], [0.55, -0.012], [1, 0]], rot: [[0, 0], [0.15, -9], [0.5, 3], [1, 0]] },
+            head: { rot: [[0, 0], [0.15, 12], [0.5, -4], [1, 0]] },
+            'arm-l': { rot: [[0, 0], [0.15, 35], [1, 0]] },
+            'arm-r': { rot: [[0, 0], [0.15, -35], [1, 0]] },
+          },
+        },
+      },
+    },
+    creature: {
+      label: 'いきもの',
+      list: ['body', 'face', 'top'],
+      slots: [
+        { id: 'body', label: 'からだ', parent: null, pivot: [0.5, 0.9], guide: ['ellipse', 0.5, 0.63, 0.3, 0.27] },
+        { id: 'face', label: 'かお', parent: 'body', pivot: [0.5, 0.62], guide: ['ellipse', 0.5, 0.62, 0.17, 0.11] },
+        { id: 'top', label: 'つの・みみ', parent: 'body', pivot: [0.5, 0.38], guide: ['capsule', 0.5, 0.34, 0.5, 0.22, 0.075] },
+      ],
+      clips: {
+        idle: {
+          label: 'とまる', ms: 1600,
+          tracks: {
+            body: { sy: [[0, 1], [0.5, 0.955], [1, 1]], sx: [[0, 1], [0.5, 1.03], [1, 1]] },
+            face: { dy: [[0, 0], [0.5, 0.006], [1, 0]] },
+            top: { rot: [[0, -4], [0.5, 4], [1, -4]] },
+          },
+        },
+        walk: {
+          label: 'あるく', ms: 560,
+          tracks: {
+            body: {
+              dy: [[0, 0], [0.35, -0.07], [0.7, 0], [1, 0]],
+              sy: [[0, 0.92], [0.2, 1.08], [0.35, 1.04], [0.7, 0.9], [1, 0.92]],
+              sx: [[0, 1.06], [0.2, 0.95], [0.7, 1.08], [1, 1.06]],
+              rot: [[0, 0], [0.35, 5], [0.7, 0], [1, 0]],
+            },
+            top: { rot: [[0, 6], [0.35, -10], [0.7, 8], [1, 6]] },
+          },
+        },
+        jump: {
+          label: 'ジャンプ', ms: 900,
+          tracks: {
+            body: {
+              dy: [[0, 0], [0.15, 0.02], [0.45, -0.2], [0.8, 0], [1, 0]],
+              sy: [[0, 1], [0.15, 0.82], [0.3, 1.15], [0.45, 1.05], [0.8, 0.85], [1, 1]],
+              sx: [[0, 1], [0.15, 1.12], [0.3, 0.9], [0.45, 0.97], [0.8, 1.1], [1, 1]],
+            },
+            top: { rot: [[0, 0], [0.3, -12], [0.6, 12], [1, 0]] },
+          },
+        },
+        attack: {
+          label: 'こうげき', ms: 520,
+          tracks: {
+            body: {
+              dx: [[0, 0], [0.2, -0.03], [0.45, 0.09], [1, 0]],
+              sx: [[0, 1], [0.2, 0.92], [0.45, 1.15], [1, 1]],
+              sy: [[0, 1], [0.2, 1.06], [0.45, 0.9], [1, 1]],
+            },
+            face: { dx: [[0, 0], [0.45, 0.02], [1, 0]] },
+            top: { rot: [[0, 0], [0.2, -14], [0.45, 16], [1, 0]] },
+          },
+        },
+        hurt: {
+          label: 'やられ', ms: 520,
+          tracks: {
+            body: { dx: [[0, 0], [0.15, -0.04], [0.35, 0.025], [0.55, -0.012], [1, 0]], rot: [[0, 0], [0.15, -10], [0.5, 4], [1, 0]], sy: [[0, 1], [0.15, 0.93], [1, 1]] },
+            top: { rot: [[0, 0], [0.15, 18], [0.5, -8], [1, 0]] },
+          },
+        },
+      },
+    },
+  };
+  for (const rig of Object.values(RIGS)) rig.byId = Object.fromEntries(rig.slots.map((slot) => [slot.id, slot]));
+  const CLIPS = ['idle', 'walk', 'jump', 'attack', 'hurt'];
+
+  /* =====================================================================
+     純粋な関数。アプリに持っていくときは @mba/sprite に入る形
+     ===================================================================== */
+
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  /** 描いたままの線を、解像度 R の格子に乗せる。同じ格子に落ちた続きの点は 1 つにする。 */
+  function quantize(raw, R) {
+    const k = R / RAW;
+    const out = [];
+    const P = raw.pts;
+    for (let i = 0; i + 2 < P.length; i += 3) {
+      const x = Math.round(P[i] * k);
+      const y = Math.round(P[i + 1] * k);
+      const last = out[out.length - 1];
+      if (last && last[0] === x && last[1] === y) {
+        if (P[i + 2] > last[2]) last[2] = P[i + 2];
+        continue;
+      }
+      out.push([x, y, P[i + 2]]);
+    }
+    return out;
+  }
+
+  /** 点の間引き（Ramer–Douglas–Peucker）。折れ線から eps より近い点を落とす。 */
+  function rdp(points, eps) {
+    const n = points.length;
+    if (n <= 2 || !(eps > 0)) return points.slice();
+    const keep = new Uint8Array(n);
+    keep[0] = keep[n - 1] = 1;
+    const stack = [[0, n - 1]];
+    while (stack.length) {
+      const [a, b] = stack.pop();
+      const [ax, ay] = points[a];
+      const [bx, by] = points[b];
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len = Math.hypot(dx, dy);
+      let far = -1;
+      let most = eps;
+      for (let i = a + 1; i < b; i++) {
+        const [px, py] = points[i];
+        const d = len === 0 ? Math.hypot(px - ax, py - ay) : Math.abs(dy * (px - ax) - dx * (py - ay)) / len;
+        if (d > most) {
+          most = d;
+          far = i;
+        }
+      }
+      if (far !== -1) {
+        keep[far] = 1;
+        stack.push([a, far], [far, b]);
+      }
+    }
+    return points.filter((_, i) => keep[i] === 1);
+  }
+
+  /** 保存する形の候補の、線 1 本。数だけでできている。 */
+  function candidateStroke(raw, R, eps, withPressure) {
+    const kept = rdp(quantize(raw, R), eps);
+    const stroke = {
+      colour: raw.c,
+      width: Math.max(1, Math.round((WIDTHS[raw.w] * R) / 1024)),
+      fill: raw.fill,
+      points: [],
+    };
+    for (const [x, y] of kept) stroke.points.push(x, y);
+    if (withPressure && !raw.fill) stroke.pressure = kept.map((q) => q[2] >> 4);
+    return stroke;
+  }
+
+  const r2 = (v) => Math.round(v * 100) / 100;
+
+  /**
+   * 点の並びを path の d にする。入るのは数だけ。
+   * smooth のときは、点を通る曲線（Catmull-Rom を 3 次ベジェに直したもの）でつなぐ。
+   */
+  function pathD(P, smooth, closed) {
+    const n = P.length >> 1;
+    if (n === 0) return '';
+    if (n === 1) return `M${Number(P[0])} ${Number(P[1])}l0.01 0`;
+    let d = `M${Number(P[0])} ${Number(P[1])}`;
+    if (!smooth || n === 2) {
+      for (let i = 1; i < n; i++) d += `L${Number(P[2 * i])} ${Number(P[2 * i + 1])}`;
+      return closed ? d + 'Z' : d;
+    }
+    const at = (i) => {
+      const j = closed ? ((i % n) + n) % n : clamp(i, 0, n - 1);
+      return [P[2 * j], P[2 * j + 1]];
+    };
+    const segments = closed ? n : n - 1;
+    for (let i = 0; i < segments; i++) {
+      const [x0, y0] = at(i - 1);
+      const [x1, y1] = at(i);
+      const [x2, y2] = at(i + 1);
+      const [x3, y3] = at(i + 2);
+      d += `C${r2(x1 + (x2 - x0) / 6)} ${r2(y1 + (y2 - y0) / 6)} ${r2(x2 - (x3 - x1) / 6)} ${r2(y2 - (y3 - y1) / 6)} ${Number(x2)} ${Number(y2)}`;
+    }
+    return closed ? d + 'Z' : d;
+  }
+
+  /** 2 次元のアフィン変換。[a, b, c, d, e, f] は SVG の matrix() と同じ並び。 */
+  function mul(m, n) {
+    return [
+      m[0] * n[0] + m[2] * n[1],
+      m[1] * n[0] + m[3] * n[1],
+      m[0] * n[2] + m[2] * n[3],
+      m[1] * n[2] + m[3] * n[3],
+      m[0] * n[4] + m[2] * n[5] + m[4],
+      m[1] * n[4] + m[3] * n[5] + m[5],
+    ];
+  }
+
+  /** (px, py) を中心に、拡大して、回して、(dx, dy) だけ動かす変換。 */
+  function about(px, py, dx, dy, rotDeg, sx, sy) {
+    const t = (rotDeg * Math.PI) / 180;
+    const cos = Math.cos(t);
+    const sin = Math.sin(t);
+    const a = cos * sx;
+    const b = sin * sx;
+    const c = -sin * sy;
+    const d = cos * sy;
+    return [a, b, c, d, px + dx - (a * px + c * py), py + dy - (b * px + d * py)];
+  }
+
+  /** キーフレームの並びから、時刻 u（0〜1）の値を読む。間は、ゆっくり始まってゆっくり終わる。 */
+  function sample(keys, u) {
+    if (u <= keys[0][0]) return keys[0][1];
+    for (let i = 1; i < keys.length; i++) {
+      const [t1, v1] = keys[i];
+      if (u <= t1) {
+        const [t0, v0] = keys[i - 1];
+        const f = t1 === t0 ? 1 : (u - t0) / (t1 - t0);
+        return v0 + (v1 - v0) * ((1 - Math.cos(Math.PI * f)) / 2);
+      }
+    }
+    return keys[keys.length - 1][1];
+  }
+
+  /**
+   * その時刻の姿勢。部位ごとの変換（matrix）を返す。frameAt() と同じで、時計は持たない。
+   * pivots は部位ごとの回る中心（割合）。R はキャンバスの解像度。
+   */
+  function poseAt(rig, clipId, elapsedMs, pivots, R) {
+    const clip = rig.clips[clipId];
+    const u = clip.ms > 0 && Number.isFinite(elapsedMs) ? (((elapsedMs % clip.ms) + clip.ms) % clip.ms) / clip.ms : 0;
+    const world = {};
+    const solve = (slot) => {
+      if (world[slot.id]) return world[slot.id];
+      const track = clip.tracks[slot.id] || {};
+      const v = (key, rest) => (track[key] ? sample(track[key], u) : rest);
+      const [px, py] = pivots[slot.id] || slot.pivot;
+      const local = about(px * R, py * R, v('dx', 0) * R, v('dy', 0) * R, v('rot', 0), v('sx', 1), v('sy', 1));
+      const parent = slot.parent ? rig.byId[slot.parent] : null;
+      return (world[slot.id] = parent ? mul(solve(parent), local) : local);
+    };
+    for (const slot of rig.slots) solve(slot);
+    return world;
+  }
+
+  const matrixAttr = (m) => `matrix(${m.map((v) => Math.round(v * 1e4) / 1e4).join(' ')})`;
+
+  const utf8 = new TextEncoder();
+  const bytesOf = (value) => utf8.encode(JSON.stringify(value)).length;
+
+  /** 点を「最初の点と、そこからの差」で持つ形にしたスキン。小さな数が並ぶので短くなる。 */
+  function deltaEncoded(skin) {
+    return {
+      ...skin,
+      parts: skin.parts.map((part) => ({
+        slot: part.slot,
+        strokes: part.strokes.map((stroke) => {
+          const P = stroke.points;
+          const points = P.slice(0, 2);
+          for (let i = 2; i < P.length; i += 2) points.push(P[i] - P[i - 2], P[i + 1] - P[i - 1]);
+          return { ...stroke, points };
+        }),
+      })),
+    };
+  }
+
+  function withoutPressure(skin) {
+    return {
+      ...skin,
+      parts: skin.parts.map((part) => ({
+        slot: part.slot,
+        strokes: part.strokes.map(({ pressure, ...rest }) => rest),
+      })),
+    };
+  }
+
+  /* =====================================================================
+     みほんの絵。コードで引いた線で、人が描いたものではない
+     ===================================================================== */
+
+  const P_MID = 128;
+  const rawOf = (fx, fy) => [Math.round(clamp(fx, 0, 1) * RAW), Math.round(clamp(fy, 0, 1) * RAW), P_MID];
+
+  function arc(cx, cy, rx, ry, from, to, n) {
+    const pts = [];
+    for (let i = 0; i <= n; i++) {
+      const t = from + ((to - from) * i) / n;
+      pts.push(...rawOf(cx + rx * Math.cos(t), cy + ry * Math.sin(t)));
+    }
+    return pts;
+  }
+  function line(x1, y1, x2, y2, n) {
+    const pts = [];
+    for (let i = 0; i <= n; i++) pts.push(...rawOf(x1 + ((x2 - x1) * i) / n, y1 + ((y2 - y1) * i) / n));
+    return pts;
+  }
+  function roundRect(x, y, w, h, r, n) {
+    const q = Math.PI / 2;
+    return [
+      ...arc(x + w - r, y + r, r, r, -q, 0, n),
+      ...arc(x + w - r, y + h - r, r, r, 0, q, n),
+      ...arc(x + r, y + h - r, r, r, q, 2 * q, n),
+      ...arc(x + r, y + r, r, r, 2 * q, 3 * q, n),
+    ];
+  }
+  const TAU = Math.PI * 2;
+  const stroke = (c, w, fill, pts) => ({ c, w, fill, pts });
+  const C = Object.fromEntries(PALETTE.map((e, i) => [e.id, i + 1]));
+
+  function sampleParts(rigId) {
+    if (rigId === 'creature') {
+      return {
+        body: [
+          stroke(C['color-2'], 1, true, arc(0.5, 0.635, 0.285, 0.26, 0, TAU, 44)),
+          stroke(C.line, 1, false, arc(0.5, 0.635, 0.285, 0.26, 0, TAU, 44)),
+        ],
+        face: [
+          stroke(C.white, 1, true, arc(0.42, 0.59, 0.045, 0.055, 0, TAU, 18)),
+          stroke(C.white, 1, true, arc(0.58, 0.59, 0.045, 0.055, 0, TAU, 18)),
+          stroke(C.line, 2, false, rawOf(0.425, 0.6)),
+          stroke(C.line, 2, false, rawOf(0.575, 0.6)),
+          stroke(C.line, 1, false, arc(0.5, 0.67, 0.05, 0.03, 0.12 * Math.PI, 0.88 * Math.PI, 10)),
+        ],
+        top: [
+          stroke(C['color-1'], 2, false, line(0.43, 0.385, 0.385, 0.25, 8)),
+          stroke(C['color-1'], 2, false, line(0.57, 0.385, 0.615, 0.25, 8)),
+        ],
+      };
+    }
+    return {
+      head: [
+        stroke(C.skin, 1, true, arc(0.5, 0.245, 0.15, 0.145, 0, TAU, 40)),
+        stroke(C.hair, 1, true, [...arc(0.5, 0.245, 0.156, 0.152, 1.04 * Math.PI, 1.96 * Math.PI, 22), ...arc(0.5, 0.2, 0.15, 0.045, 0, Math.PI, 12)]),
+        stroke(C.line, 0, false, arc(0.5, 0.245, 0.15, 0.145, 0, TAU, 40)),
+        stroke(C.line, 2, false, rawOf(0.445, 0.262)),
+        stroke(C.line, 2, false, rawOf(0.555, 0.262)),
+        stroke(C.line, 0, false, arc(0.5, 0.305, 0.042, 0.026, 0.14 * Math.PI, 0.86 * Math.PI, 8)),
+      ],
+      body: [
+        stroke(C.shirt, 1, true, roundRect(0.385, 0.41, 0.23, 0.265, 0.045, 6)),
+        stroke(C.line, 0, false, [...roundRect(0.385, 0.41, 0.23, 0.265, 0.045, 6), ...rawOf(0.57, 0.41)]),
+      ],
+      'arm-l': [stroke(C.skin, 3, false, line(0.378, 0.46, 0.3, 0.62, 10))],
+      'arm-r': [stroke(C.skin, 3, false, line(0.622, 0.46, 0.7, 0.62, 10))],
+      'leg-l': [
+        stroke(C.pants, 3, false, line(0.445, 0.69, 0.437, 0.865, 10)),
+        stroke(C.shoes, 3, false, line(0.435, 0.9, 0.412, 0.903, 3)),
+      ],
+      'leg-r': [
+        stroke(C.pants, 3, false, line(0.555, 0.69, 0.563, 0.865, 10)),
+        stroke(C.shoes, 3, false, line(0.565, 0.9, 0.588, 0.903, 3)),
+      ],
+    };
+  }
+
+  function sampleDrawing(rigId) {
+    const made = sampleParts(rigId);
+    const parts = {};
+    for (const slot of RIGS[rigId].slots) parts[slot.id] = made[slot.id] || [];
+    return { parts, pivots: {}, sample: true };
+  }
+
+  /* =====================================================================
+     読みこんだものの検査。数と、決まった形の文字列しか通さない
+     ===================================================================== */
+
+  const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+  const isInt = (v) => typeof v === 'number' && Number.isInteger(v);
+  const bad = (at) => ({ ok: false, at });
+
+  function parsePalette(input) {
+    if (!Array.isArray(input) || input.length === 0 || input.length > 32) return bad('palette');
+    const palette = [];
+    const seen = new Set();
+    for (let i = 0; i < input.length; i++) {
+      const entry = input[i];
+      if (!isObject(entry) || typeof entry.id !== 'string' || typeof entry.hex !== 'string') return bad(`palette[${i}]`);
+      if (!ID_PATTERN.test(entry.id) || seen.has(entry.id) || !HEX_PATTERN.test(entry.hex)) return bad(`palette[${i}]`);
+      seen.add(entry.id);
+      palette.push({ id: entry.id, hex: entry.hex.toLowerCase() });
+    }
+    return { ok: true, value: palette };
+  }
+
+  function parseStroke(input, colours, at) {
+    if (!isObject(input)) return bad(at);
+    const { c, w, fill, pts } = input;
+    if (!isInt(c) || c < 1 || c > colours) return bad(`${at}.c`);
+    if (!isInt(w) || w < 0 || w >= WIDTHS.length) return bad(`${at}.w`);
+    if (typeof fill !== 'boolean') return bad(`${at}.fill`);
+    if (!Array.isArray(pts) || pts.length === 0 || pts.length % 3 !== 0 || pts.length > 60000) return bad(`${at}.pts`);
+    const out = [];
+    for (let i = 0; i < pts.length; i += 3) {
+      const [x, y, p] = [pts[i], pts[i + 1], pts[i + 2]];
+      if (!isInt(x) || !isInt(y) || !isInt(p) || x < 0 || y < 0 || x > RAW || y > RAW || p < 0 || p > 255) return bad(`${at}.pts[${i}]`);
+      out.push(x, y, p);
+    }
+    return { ok: true, value: { c, w, fill, pts: out } };
+  }
+
+  /** 1 つのかたの絵。部位は、そのかたのものだけ。検査した項目だけを拾って組み直す。 */
+  function parseDrawing(input, rigId, colours, at) {
+    const rig = RIGS[rigId];
+    if (!isObject(input) || !isObject(input.parts)) return bad(at);
+    for (const key of Object.keys(input.parts)) if (!rig.byId[key]) return bad(`${at}.parts.${key}`);
+    const parts = {};
+    for (const slot of rig.slots) {
+      const list = input.parts[slot.id] === undefined ? [] : input.parts[slot.id];
+      if (!Array.isArray(list) || list.length > 4000) return bad(`${at}.parts.${slot.id}`);
+      parts[slot.id] = [];
+      for (let i = 0; i < list.length; i++) {
+        const parsed = parseStroke(list[i], colours, `${at}.parts.${slot.id}[${i}]`);
+        if (!parsed.ok) return parsed;
+        parts[slot.id].push(parsed.value);
+      }
+    }
+    const pivots = {};
+    if (input.pivots !== undefined) {
+      if (!isObject(input.pivots)) return bad(`${at}.pivots`);
+      for (const slot of rig.slots) {
+        const pivot = input.pivots[slot.id];
+        if (pivot === undefined) continue;
+        if (!Array.isArray(pivot) || pivot.length !== 2 || !pivot.every((v) => typeof v === 'number' && v >= 0 && v <= 1)) {
+          return bad(`${at}.pivots.${slot.id}`);
+        }
+        pivots[slot.id] = [pivot[0], pivot[1]];
+      }
+    }
+    return { ok: true, value: { parts, pivots, sample: input.sample === true } };
+  }
+
+  /** 「絵をコピー」で出したもの。 */
+  function parseExport(text) {
+    let input;
+    try {
+      input = JSON.parse(text);
+    } catch {
+      return bad('JSON ではない');
+    }
+    if (!isObject(input) || input.kind !== 'step15-spike-drawing') return bad('kind');
+    if (typeof input.rig !== 'string' || !Object.hasOwn(RIGS, input.rig)) return bad('rig');
+    const palette = parsePalette(input.palette);
+    if (!palette.ok) return palette;
+    const drawing = parseDrawing(input, input.rig, palette.value.length, '$');
+    if (!drawing.ok) return drawing;
+    return { ok: true, value: { rig: input.rig, palette: palette.value, drawing: { ...drawing.value, sample: false } } };
+  }
+
+  /* =====================================================================
+     状態
+     ===================================================================== */
+
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  const state = {
+    rig: 'humanoid',
+    palette: PALETTE.map(({ id, hex }) => ({ id, hex })),
+    drawings: { humanoid: sampleDrawing('humanoid'), creature: sampleDrawing('creature') },
+    slot: { humanoid: 'head', creature: 'body' },
+    tool: 'pen',
+    width: 1,
+    brush: 1,
+    clip: 'walk',
+    playing: !reduced.matches,
+    R: 1024,
+    eps: 1,
+    smooth: true,
+    pressure: false,
+    penOnly: true,
+    crowd: 10,
+  };
+
+  const history = { humanoid: { undo: [], redo: [] }, creature: { undo: [], redo: [] } };
+  /** 入力の記録。ポインタの種類ごと。 */
+  const diag = { last: null, coalesced: typeof PointerEvent !== 'undefined' && 'getCoalescedEvents' in PointerEvent.prototype };
+  let sawPen = false;
+
+  const rig = () => RIGS[state.rig];
+  const drawing = () => state.drawings[state.rig];
+  const slotId = () => state.slot[state.rig];
+  const pivotOf = (slot) => drawing().pivots[slot.id] || slot.pivot;
+  const pivots = () => Object.fromEntries(rig().slots.map((slot) => [slot.id, pivotOf(slot)]));
+
+  /** 線は書き換えないので、覚えておくのは配列の写しだけで済む。 */
+  function snapshot() {
+    const d = drawing();
+    return {
+      parts: Object.fromEntries(Object.entries(d.parts).map(([id, list]) => [id, list.slice()])),
+      pivots: { ...d.pivots },
+      sample: d.sample,
+    };
+  }
+
+  /** 絵を変える。変える前の絵を、もどすために積む。 */
+  function change(mutate) {
+    const h = history[state.rig];
+    h.undo.push(snapshot());
+    if (h.undo.length > 300) h.undo.shift();
+    h.redo.length = 0;
+    mutate(drawing());
+    drawing().sample = false;
+    refresh();
+  }
+
+  function undo() {
+    const h = history[state.rig];
+    if (h.undo.length === 0) return;
+    h.redo.push(snapshot());
+    state.drawings[state.rig] = h.undo.pop();
+    refresh();
+  }
+
+  function redo() {
+    const h = history[state.rig];
+    if (h.redo.length === 0) return;
+    h.undo.push(snapshot());
+    state.drawings[state.rig] = h.redo.pop();
+    refresh();
+  }
+
+  /** 保存する形の候補。いまのかたの絵を、解像度 R・間引き eps で。 */
+  function candidateSkin(R, eps, withPressure) {
+    const d = drawing();
+    const skin = {
+      formatVersion: 2,
+      name: 'spike',
+      rig: state.rig,
+      palette: state.palette.map(({ id, hex }) => ({ id, hex })),
+      parts: rig().slots.map((slot) => ({
+        slot: slot.id,
+        strokes: d.parts[slot.id].map((raw) => candidateStroke(raw, R, eps, withPressure)),
+      })),
+    };
+    const moved = Object.keys(d.pivots);
+    if (moved.length > 0) {
+      skin.pivots = Object.fromEntries(moved.map((id) => [id, d.pivots[id].map((v) => Math.round(v * R))]));
+    }
+    return skin;
+  }
+
+  const pointsIn = (skin) => skin.parts.reduce((n, part) => n + part.strokes.reduce((m, s) => m + (s.points.length >> 1), 0), 0);
+
+  /* =====================================================================
+     DOM
+     ===================================================================== */
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const $ = (selector) => document.querySelector(selector);
+
+  function svg(name, attrs, children) {
+    const node = document.createElementNS(NS, name);
+    if (attrs) for (const key of Object.keys(attrs)) node.setAttribute(key, String(attrs[key]));
+    if (children) node.append(...children);
+    return node;
+  }
+
+  function button(text, props) {
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = 'pr-btn';
+    node.textContent = text;
+    if (props) for (const key of Object.keys(props)) node.setAttribute(key, String(props[key]));
+    return node;
+  }
+
+  /** 色番号を塗りにする。<Sprite> と同じで、CSS 変数を、描いた色を控えにして指す。 */
+  function paintOf(index) {
+    const entry = state.palette[index - 1];
+    return entry ? `var(--c-${entry.id}, ${entry.hex})` : 'magenta';
+  }
+
+  /** 候補の線 1 本を、SVG の要素にする。 */
+  function strokeNode(s) {
+    const paint = paintOf(s.colour);
+    const round = { fill: 'none', stroke: paint, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+    if (s.fill && s.points.length >= 6) return svg('path', { d: pathD(s.points, state.smooth, true), fill: paint });
+    if (s.pressure && s.points.length >= 4) {
+      // 筆圧の下見。区間ごとに太さを変えた短い線を並べる。保存する形ではない
+      const group = svg('g', round);
+      for (let i = 0; i + 3 < s.points.length; i += 2) {
+        const p = (s.pressure[i >> 1] + s.pressure[(i >> 1) + 1]) / 2 / 15;
+        group.append(svg('path', {
+          d: `M${s.points[i]} ${s.points[i + 1]}L${s.points[i + 2]} ${s.points[i + 3]}`,
+          'stroke-width': r2(s.width * (0.4 + 1.2 * p)),
+        }));
+      }
+      return group;
+    }
+    return svg('path', { ...round, d: pathD(s.points, state.smooth, false), 'stroke-width': s.width });
+  }
+
+  function guideNode(guide, R, on) {
+    const cls = on ? 'pr-guide on' : 'pr-guide';
+    const [kind, a, b, c, d, e] = guide;
+    if (kind === 'ellipse') return svg('ellipse', { class: cls, cx: a * R, cy: b * R, rx: c * R, ry: d * R });
+    if (kind === 'rect') return svg('rect', { class: cls, x: a * R, y: b * R, width: c * R, height: d * R, rx: e * R });
+    // capsule: 太い線の両端を丸めたもの
+    return svg('line', {
+      class: cls, x1: a * R, y1: b * R, x2: c * R, y2: d * R,
+      style: `stroke: var(--guide); stroke-width: ${2 * e * R}; stroke-linecap: round; fill: none`,
+    });
+  }
+
+  /* ---------- 紙 ---------- */
+
+  const sheet = $('#pr-sheet');
+  const layer = {
+    guides: svg('g'),
+    others: svg('g', { class: 'pr-others' }),
+    current: svg('g'),
+    live: svg('path', { fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+    pivots: svg('g'),
+  };
+  sheet.append(layer.guides, layer.others, layer.current, layer.live, layer.pivots);
+
+  /** 部位ごとの、候補の線。紙と、動きの確認の両方が、ここから描く。 */
+  let derived = {};
+
+  function derive() {
+    const d = drawing();
+    derived = {};
+    for (const slot of rig().slots) {
+      derived[slot.id] = d.parts[slot.id].map((raw) => candidateStroke(raw, state.R, state.eps, state.pressure));
+    }
+  }
+
+  function drawSheet() {
+    const R = state.R;
+    const now = slotId();
+    sheet.setAttribute('viewBox', `0 0 ${R} ${R}`);
+
+    layer.guides.replaceChildren(
+      ...rig().slots.map((slot) => guideNode(slot.guide, R, slot.id === now)),
+      svg('line', { class: 'pr-ground', x1: 0.06 * R, y1: 0.93 * R, x2: 0.94 * R, y2: 0.93 * R }),
+    );
+    layer.others.replaceChildren(
+      ...rig().slots.filter((slot) => slot.id !== now).map((slot) => svg('g', null, derived[slot.id].map(strokeNode))),
+    );
+    layer.current.replaceChildren(...derived[now].map(strokeNode));
+
+    const marks = [];
+    for (const slot of rig().slots) {
+      const [px, py] = pivotOf(slot);
+      if (slot.id === now) {
+        const r = 0.017 * R;
+        marks.push(
+          svg('circle', { class: 'pr-pivot', cx: px * R, cy: py * R, r }),
+          svg('path', { class: 'pr-pivot', d: `M${px * R - r * 1.7} ${py * R}h${r * 3.4}M${px * R} ${py * R - r * 1.7}v${r * 3.4}` }),
+        );
+      } else {
+        marks.push(svg('circle', { class: 'pr-pivot-dot', cx: px * R, cy: py * R, r: 0.007 * R }));
+      }
+    }
+    layer.pivots.replaceChildren(...marks);
+  }
+
+  /* ---------- 動きの確認 ---------- */
+
+  /** 動いている絵 1 つ。svg と、部位ごとの <g>。 */
+  let instances = [];
+  /** 部位ごとの、線の要素のひな形。動いている絵は、これを写して持つ。 */
+  let protos = {};
+
+  function makeInstance(host, px) {
+    const R = state.R;
+    const root = svg('svg', { viewBox: `0 0 ${R} ${R}`, 'aria-hidden': 'true' });
+    if (px) {
+      root.setAttribute('width', px);
+      root.setAttribute('height', px);
+    }
+    root.append(svg('ellipse', { class: 'pr-shadow', cx: 0.5 * R, cy: 0.935 * R, rx: 0.2 * R, ry: 0.022 * R }));
+    const groups = {};
+    for (const slot of rig().slots) {
+      groups[slot.id] = svg('g', { 'data-part': slot.id });
+      root.append(groups[slot.id]);
+    }
+    host.append(root);
+    const instance = { root, groups, offset: instances.length * 137 };
+    instances.push(instance);
+    return instance;
+  }
+
+  function fillInstances() {
+    protos = {};
+    for (const slot of rig().slots) protos[slot.id] = derived[slot.id].map(strokeNode);
+    for (const instance of instances) {
+      for (const slot of rig().slots) {
+        instance.groups[slot.id].replaceChildren(...protos[slot.id].map((node) => node.cloneNode(true)));
+      }
+    }
+  }
+
+  /**
+   * たくさん動かすときの絵の 1 辺。遊ぶときの大きさのままにして、帯の中に重ねて置く。
+   * 小さくして並べると、描く面積が減って、実際より軽く見える。
+   */
+  const CROWD_PX = 48;
+  const frac = (v) => v - Math.floor(v);
+
+  function buildInstances() {
+    instances = [];
+    const big = $('#pr-big');
+    big.replaceChildren();
+    makeInstance(big, 0);
+
+    const sizes = $('#pr-sizes');
+    sizes.replaceChildren();
+    for (const px of SIZES) {
+      const wrap = document.createElement('div');
+      wrap.className = 'pr-size';
+      const box = document.createElement('div');
+      box.style.width = `${px}px`;
+      box.style.height = `${px}px`;
+      const label = document.createElement('span');
+      label.textContent = String(px);
+      wrap.append(box, label);
+      sizes.append(wrap);
+      makeInstance(box, 0);
+    }
+
+    const strip = $('#pr-strip');
+    strip.replaceChildren();
+    for (let i = 0; i < state.crowd; i++) {
+      const { root } = makeInstance(strip, CROWD_PX);
+      // 決まった並びでばらまく。何度開いても同じ場所
+      root.style.left = `calc(${frac((i + 0.5) * 0.618034).toFixed(4)} * (100% - ${CROWD_PX}px))`;
+      root.style.top = `calc(${frac((i + 0.5) * 0.754878).toFixed(4)} * (100% - ${CROWD_PX}px))`;
+    }
+    fillInstances();
+    pose(lastTime);
+  }
+
+  let lastTime = 0;
+  function pose(time) {
+    const r = rig();
+    const pv = pivots();
+    for (const instance of instances) {
+      const world = poseAt(r, state.clip, time + instance.offset, pv, state.R);
+      for (const slot of r.slots) instance.groups[slot.id].setAttribute('transform', matrixAttr(world[slot.id]));
+    }
+  }
+
+  /** 1 フレームにかかった時間の記録。 */
+  const meter = { gaps: [], work: [], prev: 0 };
+
+  function tick(now) {
+    if (state.playing) {
+      const started = performance.now();
+      lastTime = now;
+      pose(now);
+      meter.work.push(performance.now() - started);
+      if (meter.prev > 0) meter.gaps.push(now - meter.prev);
+      meter.prev = now;
+      if (meter.gaps.length > 120) meter.gaps.shift();
+      if (meter.work.length > 120) meter.work.shift();
+    } else {
+      meter.prev = 0;
+    }
+    requestAnimationFrame(tick);
+  }
+
+  const mean = (list) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : 0);
+
+  function meterText() {
+    if (!state.playing) return '止めている';
+    if (meter.gaps.length < 10) return '計っている…';
+    const gap = mean(meter.gaps);
+    return `${state.crowd} 体（1 辺 ${CROWD_PX}px、重ねて置く）  フレーム間隔 平均 ${gap.toFixed(1)}ms・最大 ${Math.max(...meter.gaps).toFixed(1)}ms（${(1000 / gap).toFixed(0)}fps）  姿勢の計算 ${mean(meter.work).toFixed(2)}ms`;
+  }
+
+  /* =====================================================================
+     紙に描く
+     ===================================================================== */
+
+  /** 描いている途中の線。離したときに絵に入る。 */
+  let live = null;
+  let pointer = null;
+  let pivotBefore = null;
+
+  function rawPoint(event) {
+    const box = sheet.getBoundingClientRect();
+    const x = Math.round(clamp((event.clientX - box.left) / box.width, 0, 1) * RAW);
+    const y = Math.round(clamp((event.clientY - box.top) / box.height, 0, 1) * RAW);
+    // マウスと、筆圧を返さない指は、まんなかの強さにする
+    const none = event.pointerType === 'mouse' || (event.pointerType !== 'pen' && event.pressure === 0);
+    return [x, y, none ? P_MID : Math.round(clamp(event.pressure, 0, 1) * 255)];
+  }
+
+  function note(event, count) {
+    const type = event.pointerType || 'mouse';
+    const d = (diag[type] ||= { strokes: 0, min: 1, max: 0, moves: 0, points: 0 });
+    d.moves += 1;
+    d.points += count;
+    d.min = Math.min(d.min, event.pressure);
+    d.max = Math.max(d.max, event.pressure);
+    diag.last = { type, pressure: event.pressure };
+  }
+
+  function drawLive() {
+    if (live === null) {
+      layer.live.setAttribute('d', '');
+      return;
+    }
+    const k = state.R / RAW;
+    const points = [];
+    for (let i = 0; i < live.pts.length; i += 3) points.push(r2(live.pts[i] * k), r2(live.pts[i + 1] * k));
+    layer.live.setAttribute('d', pathD(points, false, false));
+    layer.live.setAttribute('stroke', paintOf(live.c));
+    layer.live.setAttribute('stroke-width', live.fill ? Math.max(1, state.R / 512) : (WIDTHS[live.w] * state.R) / 1024);
+    layer.live.setAttribute('fill', live.fill ? paintOf(live.c) : 'none');
+    layer.live.setAttribute('fill-opacity', live.fill ? 0.45 : 1);
+  }
+
+  function segmentDistance(x, y, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 === 0 ? 0 : clamp(((x - ax) * dx + (y - ay) * dy) / len2, 0, 1);
+    return Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+  }
+
+  function inside(P, x, y) {
+    let hit = false;
+    for (let i = 0, j = P.length - 3; i < P.length; j = i, i += 3) {
+      if (P[i + 1] > y !== P[j + 1] > y && x < ((P[j] - P[i]) * (y - P[i + 1])) / (P[j + 1] - P[i + 1]) + P[i]) hit = !hit;
+    }
+    return hit;
+  }
+
+  /** けしゴムが線に触れているか。座標は、描いたままの細かさ。 */
+  function touches(s, x, y, reach) {
+    const P = s.pts;
+    const near = reach + (s.fill ? 0 : (WIDTHS[s.w] * RAW) / 1024 / 2);
+    if (P.length === 3) return Math.hypot(P[0] - x, P[1] - y) <= near;
+    for (let i = 0; i + 5 < P.length; i += 3) {
+      if (segmentDistance(x, y, P[i], P[i + 1], P[i + 3], P[i + 4]) <= near) return true;
+    }
+    return s.fill && inside(P, x, y);
+  }
+
+  function eraseAt([x, y]) {
+    const box = sheet.getBoundingClientRect();
+    const reach = (10 / box.width) * RAW;
+    const list = drawing().parts[slotId()];
+    const hit = list.filter((s) => touches(s, x, y, reach));
+    if (hit.length === 0) return;
+    change((d) => {
+      d.parts[slotId()] = d.parts[slotId()].filter((s) => !hit.includes(s));
+    });
+  }
+
+  function movePivot([x, y]) {
+    drawing().pivots[slotId()] = [x / RAW, y / RAW];
+    drawSheet();
+    pose(lastTime);
+  }
+
+  sheet.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || pointer !== null) return;
+    if (event.pointerType === 'pen') sawPen = true;
+    if (event.pointerType === 'touch' && sawPen && state.penOnly) return;
+    event.preventDefault();
+    // 捕まえておくと、紙の外へ出ても、離すまでここに届く
+    sheet.setPointerCapture(event.pointerId);
+    pointer = event.pointerId;
+    const at = rawPoint(event);
+    note(event, 1);
+    if (state.tool === 'eraser') {
+      eraseAt(at);
+    } else if (state.tool === 'pivot') {
+      pivotBefore = snapshot();
+      movePivot(at);
+    } else {
+      live = { c: state.brush, w: state.width, fill: state.tool === 'fill', pts: at };
+      drawLive();
+    }
+    showDiag();
+  });
+
+  sheet.addEventListener('pointermove', (event) => {
+    if (event.pointerId !== pointer) return;
+    // ブラウザが 1 回にまとめた移動を、ばらして全部もらう。速い線が角ばらない
+    const batch = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
+    const events = batch.length > 0 ? batch : [event];
+    note(event, events.length);
+    if (state.tool === 'eraser') {
+      eraseAt(rawPoint(event));
+    } else if (state.tool === 'pivot') {
+      movePivot(rawPoint(event));
+    } else if (live !== null) {
+      for (const each of events) {
+        const [x, y, p] = rawPoint(each);
+        const n = live.pts.length;
+        if (live.pts[n - 3] === x && live.pts[n - 2] === y) continue;
+        live.pts.push(x, y, p);
+      }
+      drawLive();
+    }
+    showDiag();
+  });
+
+  function lift(event) {
+    if (event.pointerId !== pointer) return;
+    pointer = null;
+    const type = event.pointerType || 'mouse';
+    if (state.tool === 'pivot' && pivotBefore !== null) {
+      const h = history[state.rig];
+      h.undo.push(pivotBefore);
+      h.redo.length = 0;
+      pivotBefore = null;
+      drawing().sample = false;
+      refresh();
+    } else if (live !== null) {
+      const done = live;
+      live = null;
+      drawLive();
+      if (diag[type]) diag[type].strokes += 1;
+      change((d) => d.parts[slotId()].push(done));
+    }
+    showDiag();
+  }
+  sheet.addEventListener('pointerup', lift);
+  sheet.addEventListener('pointercancel', lift);
+  // ペンの横のボタンや長押しで、メニューを出さない。描いている線が切れる
+  sheet.addEventListener('contextmenu', (event) => event.preventDefault());
+
+  /* =====================================================================
+     画面の部品
+     ===================================================================== */
+
+  function pressed(container, isOn) {
+    for (const node of container.children) node.setAttribute('aria-pressed', String(isOn(node)));
+  }
+
+  function buildControls() {
+    const rigs = $('#pr-rigs');
+    for (const [id, r] of Object.entries(RIGS)) rigs.append(button(r.label, { 'data-rig': id }));
+    rigs.addEventListener('click', (event) => {
+      const id = event.target.closest('[data-rig]')?.dataset.rig;
+      if (!id || id === state.rig) return;
+      state.rig = id;
+      rebuild();
+    });
+
+    $('#pr-parts').addEventListener('click', (event) => {
+      const id = event.target.closest('[data-slot]')?.dataset.slot;
+      if (!id) return;
+      state.slot[state.rig] = id;
+      refresh();
+    });
+
+    $('#pr-toolset').addEventListener('click', (event) => {
+      const tool = event.target.closest('[data-tool]')?.dataset.tool;
+      if (!tool) return;
+      state.tool = tool;
+      showControls();
+    });
+
+    const widths = $('#pr-widths');
+    WIDTHS.forEach((w, i) => {
+      const node = button('', { 'data-width': i, 'aria-label': `ふとさ ${w}`, title: `ふとさ ${w}（1024 のキャンバスで）` });
+      const dot = document.createElement('i');
+      const px = Math.max(3, Math.round((w * 700) / 1024 / 2));
+      dot.style.width = `${px}px`;
+      dot.style.height = `${px}px`;
+      node.append(dot);
+      widths.append(node);
+    });
+    widths.addEventListener('click', (event) => {
+      const w = event.target.closest('[data-width]')?.dataset.width;
+      if (w === undefined) return;
+      state.width = Number(w);
+      showControls();
+    });
+
+    $('#pr-swatches').addEventListener('click', (event) => {
+      const index = event.target.closest('[data-brush]')?.dataset.brush;
+      if (index === undefined) return;
+      state.brush = Number(index);
+      if (state.tool === 'eraser' || state.tool === 'pivot') state.tool = 'pen';
+      showControls();
+    });
+    $('#pr-recolour').addEventListener('input', (event) => {
+      const hex = event.target.value;
+      const entry = state.palette[state.brush - 1];
+      if (!entry || !HEX_PATTERN.test(hex)) return;
+      // 色を作り直す。線は色番号を持っているだけなので、絵のデータは 1 バイトも変わらない
+      entry.hex = hex.toLowerCase();
+      applyPalette();
+      showControls();
+      showNumbers();
+      save();
+    });
+
+    $('#pr-undo').addEventListener('click', undo);
+    $('#pr-redo').addEventListener('click', redo);
+    $('#pr-clear-part').addEventListener('click', () => {
+      if (drawing().parts[slotId()].length > 0) change((d) => (d.parts[slotId()] = []));
+    });
+    $('#pr-clear-all').addEventListener('click', () => {
+      change((d) => {
+        for (const slot of rig().slots) d.parts[slot.id] = [];
+        d.pivots = {};
+      });
+    });
+    $('#pr-sample').addEventListener('click', () => {
+      change((d) => Object.assign(d, sampleDrawing(state.rig)));
+      drawing().sample = true;
+      showStatus();
+    });
+
+    const clips = $('#pr-clips');
+    for (const id of CLIPS) clips.append(button(RIGS.humanoid.clips[id].label, { 'data-clip': id }));
+    clips.addEventListener('click', (event) => {
+      const id = event.target.closest('[data-clip]')?.dataset.clip;
+      if (!id) return;
+      state.clip = id;
+      pose(lastTime);
+      showControls();
+      save();
+    });
+    $('#pr-play').addEventListener('click', () => {
+      state.playing = !state.playing;
+      meter.gaps.length = 0;
+      meter.work.length = 0;
+      showControls();
+    });
+
+    const crowd = $('#pr-crowd');
+    for (const n of CROWD) crowd.append(button(String(n), { 'data-crowd': n, style: 'padding: 1px 8px; font-size: 12px' }));
+    crowd.addEventListener('click', (event) => {
+      const n = event.target.closest('[data-crowd]')?.dataset.crowd;
+      if (n === undefined) return;
+      state.crowd = Number(n);
+      meter.gaps.length = 0;
+      meter.work.length = 0;
+      buildInstances();
+      showControls();
+      save();
+    });
+
+    const res = $('#pr-res');
+    for (const R of RES) res.append(button(String(R), { 'data-res': R }));
+    res.addEventListener('click', (event) => {
+      const R = event.target.closest('[data-res]')?.dataset.res;
+      if (R === undefined) return;
+      state.R = Number(R);
+      rebuild();
+    });
+    const eps = $('#pr-eps');
+    for (const e of EPS) eps.append(button(e === 0 ? 'なし' : String(e), { 'data-eps': e }));
+    eps.addEventListener('click', (event) => {
+      const e = event.target.closest('[data-eps]')?.dataset.eps;
+      if (e === undefined) return;
+      state.eps = Number(e);
+      refresh();
+    });
+
+    $('#pr-smooth').addEventListener('change', (event) => {
+      state.smooth = event.target.checked;
+      refresh();
+    });
+    $('#pr-pressure').addEventListener('change', (event) => {
+      state.pressure = event.target.checked;
+      refresh();
+    });
+    $('#pr-penonly').addEventListener('change', (event) => {
+      state.penOnly = event.target.checked;
+      save();
+    });
+
+    $('#pr-copy-report').addEventListener('click', () => copy(report(), '結果'));
+    $('#pr-copy-drawing').addEventListener('click', () => copy(JSON.stringify(exported()), '絵'));
+    $('#pr-load').addEventListener('click', () => {
+      const parsed = parseExport($('#pr-io').value);
+      if (!parsed.ok) {
+        say(`読みこめなかった（${parsed.at}）`);
+        return;
+      }
+      state.rig = parsed.value.rig;
+      state.palette = parsed.value.palette;
+      state.brush = Math.min(state.brush, state.palette.length);
+      const h = history[state.rig];
+      h.undo.push(snapshot());
+      h.redo.length = 0;
+      state.drawings[state.rig] = parsed.value.drawing;
+      applyPalette();
+      rebuild();
+      say('読みこんだ。');
+    });
+
+    window.addEventListener('keydown', (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === 'z' && !event.shiftKey) undo();
+      else if ((key === 'z' && event.shiftKey) || key === 'y') redo();
+      else return;
+      event.preventDefault();
+    });
+  }
+
+  function applyPalette() {
+    const root = document.documentElement;
+    for (const { id, hex } of state.palette) root.style.setProperty(`--c-${id}`, hex);
+  }
+
+  function showParts() {
+    const host = $('#pr-parts');
+    const d = drawing();
+    host.replaceChildren(
+      ...rig().list.map((id) => {
+        const slot = rig().byId[id];
+        const node = button(slot.label, { 'data-slot': id, 'aria-pressed': String(id === slotId()) });
+        const count = document.createElement('small');
+        count.textContent = String(d.parts[id].length);
+        node.append(count);
+        return node;
+      }),
+    );
+  }
+
+  function showSwatches() {
+    const host = $('#pr-swatches');
+    host.replaceChildren(
+      ...state.palette.map((entry, i) => {
+        const node = document.createElement('button');
+        node.type = 'button';
+        node.className = 'pr-sw';
+        node.style.setProperty('--sw', entry.hex);
+        node.dataset.brush = String(i + 1);
+        node.title = COLOUR_LABEL[entry.id] || entry.id;
+        node.setAttribute('aria-label', COLOUR_LABEL[entry.id] || entry.id);
+        node.setAttribute('aria-pressed', String(i + 1 === state.brush));
+        return node;
+      }),
+    );
+    const entry = state.palette[state.brush - 1];
+    if (entry) $('#pr-recolour').value = entry.hex;
+  }
+
+  function showStatus() {
+    const slot = rig().byId[slotId()];
+    const tool = { pen: 'ペンで描く', fill: 'かこんだ中をぬる', eraser: 'さわった線を消す', pivot: '回る中心（◎）を動かす' }[state.tool];
+    const status = $('#pr-status');
+    status.replaceChildren();
+    const name = document.createElement('b');
+    name.textContent = slot.label;
+    status.append(name, `　${tool}。◎ は、この部位が回る中心。`, drawing().sample ? '　いまの絵は、コードで引いたみほん。' : '');
+  }
+
+  function showControls() {
+    pressed($('#pr-rigs'), (node) => node.dataset.rig === state.rig);
+    pressed($('#pr-toolset'), (node) => node.dataset.tool === state.tool);
+    pressed($('#pr-widths'), (node) => Number(node.dataset.width) === state.width);
+    pressed($('#pr-clips'), (node) => node.dataset.clip === state.clip);
+    pressed($('#pr-crowd'), (node) => Number(node.dataset.crowd) === state.crowd);
+    pressed($('#pr-res'), (node) => Number(node.dataset.res) === state.R);
+    pressed($('#pr-eps'), (node) => Number(node.dataset.eps) === state.eps);
+    $('#pr-smooth').checked = state.smooth;
+    $('#pr-pressure').checked = state.pressure;
+    $('#pr-penonly').checked = state.penOnly;
+    $('#pr-play').textContent = state.playing ? '止める' : '動かす';
+    const h = history[state.rig];
+    $('#pr-undo').disabled = h.undo.length === 0;
+    $('#pr-redo').disabled = h.redo.length === 0;
+    sheet.style.cursor = state.tool === 'pivot' ? 'move' : state.tool === 'eraser' ? 'cell' : 'crosshair';
+    showSwatches();
+    showStatus();
+  }
+
+  const TYPE_LABEL = { pen: 'ペン', mouse: 'マウス', touch: 'ゆび' };
+  const number = (n) => n.toLocaleString('ja-JP');
+
+  function showDiag() {
+    const last = diag.last;
+    if (last === null) return;
+    const d = diag[last.type];
+    $('#pr-d-type').textContent = TYPE_LABEL[last.type] || last.type;
+    $('#pr-d-press').textContent = `${last.pressure.toFixed(2)}（${d.min.toFixed(2)}〜${d.max.toFixed(2)}）`;
+    const varies = d.max - d.min > 0.15;
+    const pill = $('#pr-d-pill');
+    pill.textContent = varies ? '届いている' : '一定';
+    pill.classList.toggle('ok', varies);
+    $('#pr-d-coal').textContent = diag.coalesced ? `平均 ${(d.points / Math.max(1, d.moves)).toFixed(1)}` : '取れない';
+  }
+
+  function showNumbers() {
+    const d = drawing();
+    const all = Object.values(d.parts).flat();
+    const rawPoints = all.reduce((n, s) => n + s.pts.length / 3, 0);
+    const skin = candidateSkin(state.R, state.eps, state.pressure);
+    const plain = bytesOf(skin);
+    const delta = bytesOf(deltaEncoded(skin));
+    $('#pr-n-strokes').textContent = `${number(all.length)} 本（ぬり ${number(all.filter((s) => s.fill).length)}）`;
+    $('#pr-n-points').textContent = `${number(rawPoints)} → ${number(pointsIn(skin))}`;
+    $('#pr-n-bytes').textContent = `${number(plain)} B ／ ${number(delta)} B`;
+    const bar = $('#pr-n-bar');
+    bar.classList.toggle('over', plain > V1_MAX_BYTES);
+    bar.firstElementChild.style.width = `${Math.min(100, (plain / V1_MAX_BYTES) * 100).toFixed(1)}%`;
+    bar.title = `${((plain / V1_MAX_BYTES) * 100).toFixed(0)}%`;
+  }
+
+  function say(text) {
+    $('#pr-say').textContent = text;
+  }
+
+  /* ---------- 書き出し ---------- */
+
+  function exported() {
+    const d = drawing();
+    return {
+      kind: 'step15-spike-drawing',
+      v: 1,
+      rig: state.rig,
+      palette: state.palette.map(({ id, hex }) => ({ id, hex })),
+      pivots: d.pivots,
+      parts: d.parts,
+    };
+  }
+
+  function report() {
+    const d = drawing();
+    const all = Object.values(d.parts).flat();
+    const lines = ['[Step 15 スパイクの結果]', `かた: ${rig().label}（${state.rig}）${d.sample ? '。絵はみほんのまま' : ''}`];
+    for (const type of ['pen', 'mouse', 'touch']) {
+      const t = diag[type];
+      if (!t) continue;
+      lines.push(
+        `入力 ${type}: 線 ${t.strokes} 本、筆圧 ${t.min.toFixed(2)}〜${t.max.toFixed(2)}（${t.max - t.min > 0.15 ? '変わる' : '一定'}）、1 回の移動に平均 ${(t.points / Math.max(1, t.moves)).toFixed(2)} 点`,
+      );
+    }
+    lines.push(`getCoalescedEvents: ${diag.coalesced ? 'あり' : 'なし'}`);
+    lines.push(`えらんだ設定: 解像度 ${state.R}、間引き ${state.eps}、なめらか ${state.smooth ? 'あり' : 'なし'}、筆圧を太さに ${state.pressure ? '使う' : '使わない'}`);
+    lines.push(`線 ${all.length} 本（ぬり ${all.filter((s) => s.fill).length}）、描いたままの点 ${all.reduce((n, s) => n + s.pts.length / 3, 0)}`);
+    lines.push('解像度 / 間引き → 保存する点、バイト（そのまま / 差分 / 差分＋筆圧）');
+    for (const R of RES) {
+      for (const eps of EPS) {
+        const full = candidateSkin(R, eps, true);
+        const skin = withoutPressure(full);
+        lines.push(`  ${R} / ${eps} → ${pointsIn(skin)} 点、${bytesOf(skin)} / ${bytesOf(deltaEncoded(skin))} / ${bytesOf(deltaEncoded(full))}`);
+      }
+    }
+    const moved = rig().slots.filter((slot) => d.pivots[slot.id]);
+    lines.push(
+      moved.length === 0
+        ? '回る中心: どの部位も動かしていない'
+        : '回る中心を動かした部位: ' +
+            moved.map((slot) => `${slot.id}（${((d.pivots[slot.id][0] - slot.pivot[0]) * 100).toFixed(1)}%、${((d.pivots[slot.id][1] - slot.pivot[1]) * 100).toFixed(1)}%）`).join('、'),
+    );
+    lines.push(`たくさん動かす: ${meterText()}`);
+    lines.push(`画面: ${window.innerWidth}x${window.innerHeight}、dpr ${window.devicePixelRatio}`);
+    lines.push(navigator.userAgent);
+    return lines.join('\n');
+  }
+
+  function copy(text, what) {
+    const box = $('#pr-io');
+    box.value = text;
+    const fallback = () => {
+      box.focus();
+      box.select();
+      say(`コピーできなかった。下の欄からコピーする（${what}）。`);
+    };
+    try {
+      navigator.clipboard.writeText(text).then(() => say(`${what}をコピーした（${number(text.length)} 文字）。`), fallback);
+    } catch {
+      fallback();
+    }
+  }
+
+  /* ---------- 覚えておく ---------- */
+
+  const persisted = () => ({
+    v: 1,
+    rig: state.rig,
+    palette: state.palette,
+    drawings: state.drawings,
+    slot: state.slot,
+    ui: { clip: state.clip, R: state.R, eps: state.eps, smooth: state.smooth, pressure: state.pressure, penOnly: state.penOnly, crowd: state.crowd, width: state.width, brush: state.brush },
+  });
+
+  let saving = 0;
+  function save() {
+    clearTimeout(saving);
+    saving = setTimeout(() => {
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify(persisted()));
+      } catch {
+        // 覚えておけなくても、描くことはできる
+      }
+    }, 400);
+  }
+
+  /** 覚えておいたものを戻す。読みこむ絵と同じ検査を通す。通らなければ、何もしない。 */
+  function restore(saved) {
+    if (!isObject(saved) || saved.v !== 1 || !Object.hasOwn(RIGS, saved.rig)) return false;
+    const palette = parsePalette(saved.palette);
+    if (!palette.ok || !isObject(saved.drawings)) return false;
+    const drawings = {};
+    for (const id of Object.keys(RIGS)) {
+      const parsed = parseDrawing(saved.drawings[id], id, palette.value.length, id);
+      if (!parsed.ok) return false;
+      drawings[id] = parsed.value;
+    }
+    state.rig = saved.rig;
+    state.palette = palette.value;
+    state.drawings = drawings;
+    if (isObject(saved.slot)) {
+      for (const id of Object.keys(RIGS)) if (RIGS[id].byId[saved.slot[id]]) state.slot[id] = saved.slot[id];
+    }
+    const ui = isObject(saved.ui) ? saved.ui : {};
+    if (CLIPS.includes(ui.clip)) state.clip = ui.clip;
+    if (RES.includes(ui.R)) state.R = ui.R;
+    if (EPS.includes(ui.eps)) state.eps = ui.eps;
+    if (CROWD.includes(ui.crowd)) state.crowd = ui.crowd;
+    if (isInt(ui.width) && ui.width >= 0 && ui.width < WIDTHS.length) state.width = ui.width;
+    if (isInt(ui.brush) && ui.brush >= 1 && ui.brush <= state.palette.length) state.brush = ui.brush;
+    for (const key of ['smooth', 'pressure', 'penOnly']) if (typeof ui[key] === 'boolean') state[key] = ui[key];
+    return true;
+  }
+
+  /* =====================================================================
+     組み立て
+     ===================================================================== */
+
+  /** 絵か、絵の見せ方が変わった。紙と、動いている絵と、数を描き直す。 */
+  function refresh() {
+    derive();
+    drawSheet();
+    fillInstances();
+    pose(lastTime);
+    showParts();
+    showControls();
+    showNumbers();
+    save();
+  }
+
+  /** かたか解像度が変わった。動いている絵を作り直すところから。 */
+  function rebuild() {
+    derive();
+    drawSheet();
+    buildInstances();
+    showParts();
+    showControls();
+    showNumbers();
+    save();
+  }
+
+  function start(hot) {
+    let restored = restore(hot);
+    if (!restored) {
+      try {
+        restored = restore(JSON.parse(localStorage.getItem(STORE_KEY) || 'null'));
+      } catch {
+        restored = false;
+      }
+    }
+    buildControls();
+    applyPalette();
+    rebuild();
+    setInterval(() => {
+      $('#pr-fps').textContent = meterText();
+    }, 500);
+    requestAnimationFrame(tick);
+    if (restored) say('前に描いた絵を戻した。');
+  }
+
+  // ページが新しい版に差し替わっても、描いた絵が消えないように預けておく
+  const hot = window.claude && window.claude.hot;
+  if (hot && typeof hot.snapshot === 'function') hot.snapshot(() => persisted());
+  if (hot && typeof hot.ready === 'function') hot.ready(start);
+  else start((hot && hot.data) || {});
+
+  // 確かめるための入口
+  window.__spike = {
+    state, diag, RIGS, RAW, WIDTHS,
+    pure: { quantize, rdp, candidateStroke, pathD, mul, about, sample, poseAt, deltaEncoded, parseExport },
+    drawing, candidateSkin, report, exported,
+    get instances() { return instances.length; },
+  };
+})();
+</script>
+</body>
+</html>

@@ -10,7 +10,7 @@
  * keep the screen from sending something it could have known would be refused.
  */
 
-import { PART_SLOTS, coloursOf } from "@mba/sprite";
+import { PART_SLOTS, coloursOf, partsFit } from "@mba/sprite";
 import type { Appearance, PaletteEntry, PartSlot, RenderableSkin } from "@mba/sprite";
 
 /**
@@ -37,6 +37,48 @@ export function takePart(
   for (const each of PART_SLOTS) {
     const from = each === slot ? (skinId ?? undefined) : appearance.parts[each];
     if (from !== undefined && from !== appearance.skinId) parts[each] = from;
+  }
+  return { ...appearance, parts };
+}
+
+/**
+ * The skins a part can be taken from: every other skin whose parts go onto
+ * the one that is worn. For a skin that is worn whole — one drawn in lines —
+ * there are none.
+ */
+export function swappable<T extends { id: string }>(
+  skins: readonly T[],
+  wornId: string,
+  drawings: ReadonlyMap<string, RenderableSkin>,
+): T[] {
+  const worn = drawings.get(wornId);
+  if (worn === undefined) return [];
+  return skins.filter((skin) => {
+    const drawing = drawings.get(skin.id);
+    return skin.id !== wornId && drawing !== undefined && partsFit(worn, drawing);
+  });
+}
+
+/**
+ * The recipe without the parts that do not go onto the worn skin.
+ *
+ * A part chosen for one skin stays in the recipe on screen while other skins
+ * are tried on, the way a colour does (`trimmed`). The server refuses a part
+ * that does not fit, so those are left out on the way out.
+ */
+export function fitting(
+  appearance: Appearance,
+  drawings: ReadonlyMap<string, RenderableSkin>,
+): Appearance {
+  const worn = drawings.get(appearance.skinId);
+  if (worn === undefined) return appearance;
+  const parts: Appearance["parts"] = {};
+  for (const slot of PART_SLOTS) {
+    const from = appearance.parts[slot];
+    if (from === undefined) continue;
+    const drawing = drawings.get(from);
+    // A skin there is no drawing of here is left in, for the server to refuse.
+    if (drawing === undefined || partsFit(worn, drawing)) parts[slot] = from;
   }
   return { ...appearance, parts };
 }

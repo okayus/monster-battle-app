@@ -30,6 +30,7 @@ import { Playing } from "../Playing.js";
 import { hrefs } from "../route.js";
 import { createSaver } from "../saver.js";
 import type { SaveStatus } from "../saver.js";
+import type { Stance } from "../stance.js";
 import {
   arrived,
   canSearch,
@@ -37,6 +38,7 @@ import {
   hasMoved,
   inGrass,
   leaving,
+  stanceAt,
   walk,
   wantsExit,
 } from "./model.js";
@@ -162,11 +164,18 @@ const door: CSSProperties = {
  * a plain dot until that has loaded — and for good if it cannot be. A missing
  * picture is not worth stopping a walk for.
  */
-function PlayerMarker({ worn }: { worn: WornLook | null }) {
+function PlayerMarker({
+  worn,
+  stanceAt,
+}: {
+  worn: WornLook | null;
+  /** Whether the player is walking or standing at a time on the clock (`stanceAt` in the model). */
+  stanceAt: (nowMs: number) => Stance;
+}) {
   if (worn === null) return <div data-player style={dot} />;
   return (
     <div data-player style={figure}>
-      <Playing skin={worn.look} colours={worn.appearance.colours} />
+      <Playing skin={worn.look} colours={worn.appearance.colours} stanceAt={stanceAt} />
     </div>
   );
 }
@@ -227,7 +236,7 @@ function MapView({
       // Leave browser shortcuts alone (Alt+Left is "back", for one).
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       event.preventDefault(); // otherwise the arrow keys scroll the page
-      dispatch({ kind: "stepped", dir });
+      dispatch({ kind: "stepped", dir, atMs: performance.now() });
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -258,7 +267,7 @@ function MapView({
     window.location.hash = hrefs.battle(result.value.id);
   };
 
-  const move = (dir: Direction) => dispatch({ kind: "stepped", dir });
+  const move = (dir: Direction) => dispatch({ kind: "stepped", dir, atMs: performance.now() });
 
   const playerIndex = position.y * map.width + position.x;
   /** Which tiles have a way out, by their place in the grid. */
@@ -284,7 +293,7 @@ function MapView({
         {map.tiles.map((kind, i) => (
           <div key={i} data-tile={kind} style={{ ...tile, background: TILE_COLOURS[kind] }}>
             {i === playerIndex ? (
-              <PlayerMarker worn={worn} />
+              <PlayerMarker worn={worn} stanceAt={(nowMs) => stanceAt(state, nowMs)} />
             ) : (
               exits.has(i) && <div data-exit style={door} />
             )}

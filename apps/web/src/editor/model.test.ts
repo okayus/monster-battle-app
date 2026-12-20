@@ -8,7 +8,7 @@ import {
   parseSkin,
   toRenderable,
 } from "@mba/sprite";
-import type { PartSlot, Skin } from "@mba/sprite";
+import type { DotSkin, PartSlot } from "@mba/sprite";
 
 import {
   DEFAULT_FRAME_MS,
@@ -50,13 +50,14 @@ function mulberry32(seed: number): () => number {
 }
 
 /** The skin as the server would see it: after the trip through JSON. */
-function received(skin: Skin): unknown {
+function received(skin: DotSkin): unknown {
   return JSON.parse(JSON.stringify(skin));
 }
 
-function accepted(state: EditorState): Skin {
+function accepted(state: EditorState): DotSkin {
   const result = parseSkin(received(toSkin(state)));
   if (!result.ok) throw new Error(`the validator rejected it: ${JSON.stringify(result.error)}`);
+  if (result.value.formatVersion !== 1) throw new Error("a dot skin went in");
   return result.value;
 }
 
@@ -411,6 +412,7 @@ describe("fromSkin", () => {
       })),
     });
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
+    if (parsed.value.formatVersion !== 1) throw new Error("a dot skin went in");
 
     const state = fromSkin(parsed.value);
     expect(state.frames).toHaveLength(3);
@@ -444,6 +446,7 @@ describe("fromSkin", () => {
       })),
     });
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
+    if (parsed.value.formatVersion !== 1) throw new Error("a dot skin went in");
     const state = fromSkin(parsed.value);
     expect(state.frames).toHaveLength(1);
     expect(painted(state, "body", 0)).toBe(CELLS_PER_FRAME);

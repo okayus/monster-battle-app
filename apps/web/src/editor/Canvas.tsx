@@ -10,7 +10,7 @@
 import type { CSSProperties, PointerEvent } from "react";
 
 import { SKIN_SPEC } from "@mba/sprite";
-import type { PaletteEntry, RenderableSkin } from "@mba/sprite";
+import type { PaletteEntry, RenderableDotSkin } from "@mba/sprite";
 import { Sprite } from "@mba/sprite-react";
 
 import type { Grid } from "./model.js";
@@ -60,7 +60,7 @@ export function Canvas({
   grid: Grid;
   palette: readonly PaletteEntry[];
   /** The other parts, drawn faintly behind the cells. Null leaves them out. */
-  ghost: RenderableSkin | null;
+  ghost: RenderableDotSkin | null;
   ghostFrame: number;
   onPaint: (cell: number) => void;
 }) {

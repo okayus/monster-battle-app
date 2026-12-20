@@ -4,12 +4,23 @@ import { describe, expect, it } from "vitest";
 import {
   CELLS_PER_FRAME,
   PART_SLOTS,
+  RIGS,
   SKIN_SPEC,
   packFrame,
   parseSkin,
+  pathD,
+  poseAt,
   toRenderable,
+  transformOf,
 } from "@mba/sprite";
-import type { PartSlot, RenderableSkin, Skin } from "@mba/sprite";
+import type {
+  DotSkin,
+  PartSlot,
+  Pose,
+  RenderableLineSkin,
+  RenderableSkin,
+  Stroke,
+} from "@mba/sprite";
 
 import { Sprite } from "./index.js";
 
@@ -147,9 +158,10 @@ function sampleInput(): unknown {
   };
 }
 
-function sampleSkin(): Skin {
+function sampleSkin(): DotSkin {
   const result = parseSkin(sampleInput());
   if (!result.ok) throw new Error(`sample skin is invalid: ${JSON.stringify(result.error)}`);
+  if (result.value.formatVersion !== 1) throw new Error("a dot skin went in");
   return result.value;
 }
 
@@ -300,5 +312,119 @@ describe("Sprite", () => {
   it("still goes by the frame number when there is no time", () => {
     const byFrame = renderToStaticMarkup(<Sprite skin={TWO_CLOCKS} frame={1} />);
     expect([...byFrame.matchAll(/<rect x="(\d+)"/g)].map((m) => m[1])).toEqual(["1", "11"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A skin drawn in lines
+// ---------------------------------------------------------------------------
+
+const BELLY: Stroke = { kind: "fill", colour: 2, points: [200, 400, 800, 400, 500, 900] };
+const MOUTH: Stroke = { kind: "line", colour: 1, width: 16, points: [400, 600, 600, 600] };
+
+/** A creature with a filled body and a line for a mouth. Its third part has nothing on it. */
+const LINES: RenderableLineSkin = {
+  formatVersion: 2,
+  rig: "creature",
+  palette: [
+    { id: "line", hex: "#26323b" },
+    { id: "skin", hex: "#f2c9a5" },
+  ],
+  parts: [
+    { slot: "body", strokes: [BELLY] },
+    { slot: "face", strokes: [MOUTH] },
+    { slot: "top", strokes: [] },
+  ],
+};
+
+describe("Sprite, for a skin drawn in lines", () => {
+  it("draws on the rig's canvas, without snapping the edges to dots", () => {
+    const size = RIGS.creature.canvasSize;
+    const markup = markupOf(LINES);
+    expect(markup).toContain(`viewBox="0 0 ${size} ${size}"`);
+    expect(markup).not.toContain("shape-rendering");
+  });
+
+  it("gives every part of the rig a group, back to front, drawn on or not", () => {
+    const groups = [...markupOf(LINES).matchAll(/data-part="([a-z-]+)"/g)].map((m) => m[1]);
+    expect(groups).toEqual(RIGS.creature.parts.map((part) => part.slot));
+  });
+
+  it("draws a line as a stroked path with round ends", () => {
+    const markup = markupOf(LINES);
+    expect(markup).toContain(`d="${pathD(MOUTH.points, false)}"`);
+    expect(markup).toContain('fill="none"');
+    expect(markup).toContain('stroke-width="16"');
+    expect(markup).toContain('stroke-linecap="round"');
+    expect(markup).toContain('stroke-linejoin="round"');
+  });
+
+  it("draws a fill as a closed path, painted inside and with no outline", () => {
+    const filled: RenderableLineSkin = { ...LINES, parts: [{ slot: "body", strokes: [BELLY] }] };
+    const markup = markupOf(filled);
+    expect(markup).toContain(`d="${pathD(BELLY.points, true)}"`);
+    expect(markup).not.toContain("stroke");
+  });
+
+  it("addresses colours through CSS variables, as a dot skin does", () => {
+    const markup = markupOf(LINES);
+    expect(markup).toContain('stroke="var(--c-line, #26323b)"');
+    expect(markup).toContain('fill="var(--c-skin, #f2c9a5)"');
+  });
+
+  it("wears other colours by setting those variables, without touching what is drawn", () => {
+    const red = [{ id: "line", hex: "#cc3344" }];
+    const worn = renderToStaticMarkup(<Sprite skin={LINES} colours={red} />);
+    expect(worn).toContain('style="--c-line:#cc3344"');
+    expect(worn.replace(' style="--c-line:#cc3344"', "")).toBe(markupOf(LINES));
+  });
+
+  it("emits only svg, g and path — there is nowhere for markup to appear", () => {
+    const tags = new Set([...markupOf(LINES).matchAll(/<([a-zA-Z-]+)/g)].map((m) => m[1]));
+    expect([...tags].sort()).toEqual(["g", "path", "svg"]);
+  });
+
+  it("makes a corrupt colour number obvious instead of drawing it silently", () => {
+    const stray: Stroke = { ...MOUTH, colour: 9 };
+    const corrupt: RenderableLineSkin = { ...LINES, parts: [{ slot: "body", strokes: [stray] }] };
+    expect(markupOf(corrupt)).toContain('stroke="magenta"');
+  });
+});
+
+describe("Sprite, for a skin drawn in lines that is given a pose", () => {
+  // Part-way through the hop: the body is off the ground and turned, and carries the rest.
+  const HOPPING = poseAt(RIGS.creature, "walk", 0.3);
+
+  it("puts every part where the pose says, as a transform on its group", () => {
+    const markup = renderToStaticMarkup(<Sprite skin={LINES} pose={HOPPING} />);
+    for (const { slot } of LINES.parts) {
+      const at = HOPPING.get(slot);
+      if (at === undefined) throw new Error(`the pose has no ${slot}`);
+      expect(markup).toContain(`<g data-part="${slot}" transform="${transformOf(at)}">`);
+    }
+    // And the pose is one that moves something.
+    expect(markup).not.toContain('transform="matrix(1 0 0 1 0 0)"');
+  });
+
+  it("changes nothing else: without the transforms, it is the drawing as it stands", () => {
+    const markup = renderToStaticMarkup(<Sprite skin={LINES} pose={HOPPING} />);
+    expect(markup.replaceAll(/ transform="[^"]*"/g, "")).toBe(markupOf(LINES));
+  });
+
+  it("has no transform anywhere when it is given no pose", () => {
+    expect(markupOf(LINES)).not.toContain("transform");
+  });
+
+  it("leaves a part the pose does not have where it was drawn", () => {
+    const onlyTheFace: Pose = new Map([["face", [1, 0, 0, 1, 0, -20]]]);
+    const markup = renderToStaticMarkup(<Sprite skin={LINES} pose={onlyTheFace} />);
+    expect(markup).toContain('<g data-part="face" transform="matrix(1 0 0 1 0 -20)">');
+    expect(markup).toContain('<g data-part="body">');
+    expect(markup).toContain('<g data-part="top">');
+  });
+
+  it("does not pose a skin painted in dots: it has frames, and no rig", () => {
+    const dots = toRenderable(sampleSkin());
+    expect(renderToStaticMarkup(<Sprite skin={dots} pose={HOPPING} />)).toBe(markupOf(dots));
   });
 });

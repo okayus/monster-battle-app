@@ -7,7 +7,7 @@ import { useState } from "react";
 import type { CSSProperties } from "react";
 
 import { SKIN_SPEC } from "@mba/sprite";
-import type { RenderableSkin } from "@mba/sprite";
+import type { RenderableDotSkin } from "@mba/sprite";
 import { Sprite } from "@mba/sprite-react";
 
 import {
@@ -94,7 +94,7 @@ export function FramesPanel({
   state: EditorState;
   apply: Apply;
   /** The whole drawing, for the thumbnails. */
-  drawn: RenderableSkin;
+  drawn: RenderableDotSkin;
   playing: boolean;
   onTogglePlaying: () => void;
 }) {

@@ -23,9 +23,10 @@ import {
   coloursOf,
   composeAppearance,
   parseAppearance,
+  partsFit,
   skinsNamedBy,
 } from "@mba/sprite";
-import type { Appearance, AppearanceError, PaletteEntry } from "@mba/sprite";
+import type { Appearance, AppearanceError, PaletteEntry, PartSlot } from "@mba/sprite";
 
 import type { UserId } from "./auth.js";
 import { resolved } from "./changes.js";
@@ -88,17 +89,20 @@ export type LookError =
   | AppearanceError
   /** A skin the recipe names does not exist — or has been retired, which to a player is the same. */
   | { kind: "unknown_skin"; skinId: string }
+  /** A part is taken from a skin whose parts do not go onto the one that is worn. */
+  | { kind: "part_does_not_fit"; slot: PartSlot; skinId: string }
   /** A colour the recipe changes is not one this look is painted with. */
   | { kind: "unknown_colour"; id: string };
 
 /**
  * Replaces the player's recipe with the one in `body`.
  *
- * Three checks, each only if the one before passed. What a recipe may say at
+ * Four checks, each only if the one before passed. What a recipe may say at
  * all is `parseAppearance`'s to decide (docs/02-sprite-format.md), and from
  * there on only the value it rebuilt is used — never `body`. What only the
- * database can say comes after: whether the skins it names can be worn, and
- * whether the look they make has the colours the recipe changes.
+ * database can say comes after: whether the skins it names can be worn,
+ * whether their parts go together, and whether the look they make has the
+ * colours the recipe changes.
  */
 export function chooseLook(
   { read }: Pick<World, "read">,
@@ -115,6 +119,17 @@ export function chooseLook(
   const skins = renderablesOf(read, named);
   for (const skinId of named) {
     if (!skins.has(skinId)) return err({ kind: "unknown_skin", skinId });
+  }
+
+  // Do the parts go onto the worn skin? `composeAppearance` would leave out
+  // one that does not, and the recipe would then say more than the look
+  // shows. So a recipe like that is not stored.
+  const worn = skins.get(appearance.skinId);
+  for (const slot of PART_SLOTS) {
+    const skinId = appearance.parts[slot];
+    const from = skinId === undefined ? undefined : skins.get(skinId);
+    if (worn === undefined || skinId === undefined || from === undefined) continue;
+    if (!partsFit(worn, from)) return err({ kind: "part_does_not_fit", slot, skinId });
   }
 
   // And does the look have the colours the recipe changes? The look is put

@@ -6,14 +6,16 @@
  *   settings — account / preferences, and the entry point to the skin editor
  *   editor   — the dot-art editor that produces a skin
  *
- * Five slices are wired up so far: the map you can walk on, battles against
- * what lives in the grass, the monsters you own, the skin editor, and
- * choosing what to wear. See docs/05-roadmap.md for the order they were
- * built in.
+ * Six slices are wired up so far: the map you can walk on, battles against
+ * what lives in the grass, the monsters you own, the two editors that produce
+ * a skin — one paints dots, one draws lines — and choosing what to wear. See
+ * docs/05-roadmap.md for the order they were built in.
  */
 
 import { useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
+
+import type { Skin } from "@mba/sprite";
 
 import { BattleScreen } from "./battle/BattleScreen.js";
 import { fromSkin, newEditor } from "./editor/model.js";
@@ -22,6 +24,8 @@ import { useSettled } from "./loaded.js";
 import { LookScreen } from "./look/LookScreen.js";
 import { MapScreen } from "./map/MapScreen.js";
 import { MonstersScreen } from "./MonstersScreen.js";
+import { fromSkin as penFromSkin, newPen } from "./pen/model.js";
+import { PenEditor } from "./pen/PenEditor.js";
 import { hrefs, parseRoute } from "./route.js";
 import type { Route } from "./route.js";
 import { SavedSkin } from "./SavedSkin.js";
@@ -67,9 +71,24 @@ export function App() {
   const [checking] = useState(checkHealth);
   const health = useSettled(checking) ?? "...";
   const route = useRoute();
-  // The drawing in progress is kept up here, above the screens, so that a look
-  // at the map does not throw it away. It does not survive a reload.
+  // The drawings in progress are kept up here, above the screens, so that a
+  // look at the map does not throw them away. They do not survive a reload.
   const [editor, setEditor] = useState(newEditor);
+  const [pen, setPen] = useState(newPen);
+
+  /**
+   * Opens a saved skin in the editor that draws its kind, and goes there. A
+   * skin is dots or lines for good, so there is only ever one editor for it.
+   */
+  const open = (id: string, skin: Skin) => {
+    if (skin.formatVersion === 1) {
+      setEditor(fromSkin(skin));
+      window.location.hash = hrefs.skin(id);
+    } else {
+      setPen(penFromSkin(skin));
+      window.location.hash = hrefs.drawn(id);
+    }
+  };
 
   return (
     <main style={page}>
@@ -86,6 +105,9 @@ export function App() {
         </a>
         <a href={hrefs.editor} aria-current={route.screen === "editor" ? "page" : undefined}>
           スキンエディタ
+        </a>
+        <a href={hrefs.pen} aria-current={route.screen === "pen" ? "page" : undefined}>
+          ペンエディタ
         </a>
       </nav>
       <p>
@@ -113,11 +135,24 @@ export function App() {
             }}
           />
           {route.skinId !== null && (
-            <SavedSkin
-              key={route.skinId}
-              id={route.skinId}
-              onOpen={(skin) => setEditor(fromSkin(skin))}
-            />
+            <SavedSkin key={route.skinId} id={route.skinId} onOpen={open} />
+          )}
+        </div>
+      )}
+
+      {route.screen === "pen" && (
+        <div style={columns}>
+          <PenEditor
+            state={pen}
+            onChange={setPen}
+            // The same evidence as the dot editor's: the address shows what
+            // came back out of the database.
+            onSaved={(id) => {
+              window.location.hash = hrefs.drawn(id);
+            }}
+          />
+          {route.skinId !== null && (
+            <SavedSkin key={route.skinId} id={route.skinId} onOpen={open} />
           )}
         </div>
       )}

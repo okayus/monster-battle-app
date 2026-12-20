@@ -12,6 +12,8 @@
  *   #/look          choosing what to wear
  *   #/editor        the skin editor
  *   #/skins/<id>    the skin editor, showing a saved skin
+ *   #/pen           the pen editor
+ *   #/pen/<id>      the pen editor, showing a saved skin
  */
 
 export type Route =
@@ -19,21 +21,26 @@ export type Route =
   | { screen: "battle"; battleId: string }
   | { screen: "monsters" }
   | { screen: "look" }
-  | { screen: "editor"; skinId: string | null };
+  | { screen: "editor"; skinId: string | null }
+  | { screen: "pen"; skinId: string | null };
 
 /**
  * Only admits the characters an id is made of, so whatever else someone types
  * into the address bar never reaches a request.
  */
 const SKIN_HASH = /^#\/skins\/([0-9a-f-]{1,64})$/;
+const PEN_HASH = /^#\/pen\/([0-9a-f-]{1,64})$/;
 const BATTLE_HASH = /^#\/battles\/([0-9a-f-]{1,64})$/;
 
 export function parseRoute(hash: string): Route {
   if (hash === "#/editor") return { screen: "editor", skinId: null };
+  if (hash === "#/pen") return { screen: "pen", skinId: null };
   if (hash === "#/look") return { screen: "look" };
   if (hash === "#/monsters") return { screen: "monsters" };
   const skinId = SKIN_HASH.exec(hash)?.[1];
   if (skinId !== undefined) return { screen: "editor", skinId };
+  const drawnId = PEN_HASH.exec(hash)?.[1];
+  if (drawnId !== undefined) return { screen: "pen", skinId: drawnId };
   const battleId = BATTLE_HASH.exec(hash)?.[1];
   if (battleId !== undefined) return { screen: "battle", battleId };
   return { screen: "map" };
@@ -46,5 +53,7 @@ export const hrefs = {
   look: "#/look",
   editor: "#/editor",
   skin: (id: string) => `#/skins/${id}`,
+  pen: "#/pen",
+  drawn: (id: string) => `#/pen/${id}`,
   battle: (id: string) => `#/battles/${id}`,
 } as const;

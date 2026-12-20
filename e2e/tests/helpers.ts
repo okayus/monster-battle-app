@@ -170,6 +170,38 @@ export async function drawBars(
   return ((await response.json()) as { id: string }).id;
 }
 
+/** The parts of the rig a person is drawn to, back to front. */
+export const RIG_SLOTS = ["leg-l", "leg-r", "body", "arm-l", "arm-r", "head"] as const;
+
+/** The parts of the rig a monster is drawn to, back to front. */
+export const CREATURE_SLOTS = ["body", "face", "top"] as const;
+
+/**
+ * Saves a skin drawn in lines through the API, the way the pen editor would,
+ * and returns its id. One line across the body in the palette's first colour,
+ * and nothing on any other part.
+ */
+export async function drawStrokes(
+  request: APIRequestContext,
+  name: string,
+  palette: PaletteEntry[],
+  rig: "humanoid" | "creature" = "humanoid",
+): Promise<string> {
+  const across = { kind: "line", colour: 1, width: 32, points: [300, 500, 700, 500] };
+  const slots = rig === "humanoid" ? RIG_SLOTS : CREATURE_SLOTS;
+  const response = await request.post("/api/skins", {
+    data: {
+      formatVersion: 2,
+      name,
+      rig,
+      palette,
+      parts: slots.map((slot) => ({ slot, strokes: slot === "body" ? [across] : [] })),
+    },
+  });
+  expect(response.status(), `POST /api/skins (${name})`).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+}
+
 /** Dresses the player, the way a visit to the dressing screen would have. */
 export async function wear(request: APIRequestContext, appearance: Appearance): Promise<void> {
   const response = await request.put("/api/appearance", { data: appearance });
@@ -310,6 +342,36 @@ export interface MonsterView {
   attack: number;
   defense: number;
   battleId: string | null;
+}
+
+interface AdminSpecies {
+  id: string;
+  name: string;
+  maxHp: number;
+  attack: number;
+  defense: number;
+  skinId: string;
+  moves: { id: string }[];
+}
+
+/**
+ * Gives a species another look through the admin API, and returns the one it
+ * had. A battle keeps the looks its two monsters had when it began.
+ */
+export async function dressSpecies(
+  request: APIRequestContext,
+  speciesId: string,
+  skinId: string,
+): Promise<string> {
+  const all = (await (await request.get("/api/admin/species")).json()) as AdminSpecies[];
+  const kind = all.find((one) => one.id === speciesId);
+  if (kind === undefined) throw new Error(`there is no species ${speciesId}`);
+  const { name, maxHp, attack, defense, moves } = kind;
+  const response = await request.put(`/api/admin/species/${speciesId}`, {
+    data: { name, maxHp, attack, defense, skinId, moveIds: moves.map((move) => move.id) },
+  });
+  expect(response.ok(), `PUT the look of the species ${speciesId}`).toBe(true);
+  return kind.skinId;
 }
 
 /** The monster the player fights with, as the server has it. */

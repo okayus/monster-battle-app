@@ -6,9 +6,11 @@ import type { Appearance, RenderableSkin } from "@mba/sprite";
 import {
   colourWorn,
   dye,
+  fitting,
   inOrderOf,
   penDown,
   penMoved,
+  swappable,
   takePart,
   trimmed,
   undye,
@@ -145,6 +147,68 @@ describe("trimmed", () => {
     const dyed = dye(PLAIN, "hat", "#111111");
     trimmed(dyed, LOOK);
     expect(dyed.colours).toEqual([{ id: "hat", hex: "#111111" }]);
+  });
+});
+
+describe("which parts go onto which skin", () => {
+  const dots = (): RenderableSkin => ({
+    formatVersion: 1,
+    palette: [{ id: "skin", hex: "#e8b98a" }],
+    parts: [{ slot: "body", frames: [{ durationMs: 120, rects: [[0, 0, 1, 1, 1]] }] }],
+  });
+  const LINES: RenderableSkin = {
+    formatVersion: 2,
+    rig: "creature",
+    palette: [{ id: "line", hex: "#26323b" }],
+    parts: [
+      { slot: "body", strokes: [{ kind: "line", colour: 1, width: 16, points: [1, 1, 9, 9] }] },
+      { slot: "face", strokes: [] },
+      { slot: "top", strokes: [] },
+    ],
+  };
+  const DRAWINGS = new Map<string, RenderableSkin>([
+    ["a", dots()],
+    ["b", dots()],
+    ["c", dots()],
+    ["lines", LINES],
+  ]);
+  const LIST = [{ id: "a" }, { id: "lines" }, { id: "b" }, { id: "c" }];
+
+  it("offers a dot skin the parts of every other dot skin, in the list's order", () => {
+    expect(swappable(LIST, "a", DRAWINGS)).toEqual([{ id: "b" }, { id: "c" }]);
+  });
+
+  it("offers a skin drawn in lines no parts at all: it is worn whole", () => {
+    expect(swappable(LIST, "lines", DRAWINGS)).toEqual([]);
+  });
+
+  it("offers nothing when the worn skin has no drawing here", () => {
+    expect(swappable(LIST, "gone", DRAWINGS)).toEqual([]);
+  });
+
+  it("sends a dot skin's parts as they were chosen", () => {
+    const chosen: Appearance = { skinId: "a", parts: { hair: "b", shoes: "c" }, colours: [] };
+    expect(fitting(chosen, DRAWINGS)).toEqual(chosen);
+  });
+
+  it("leaves out the parts chosen before a skin drawn in lines was put on", () => {
+    const tried = wear({ skinId: "a", parts: { hair: "b", shoes: "c" }, colours: [] }, "lines");
+    const sent = fitting(tried, DRAWINGS);
+    expect(sent).toEqual({ skinId: "lines", parts: {}, colours: [] });
+    expectSendable(sent);
+    // On screen they are still there, for when a dot skin is put back on.
+    expect(tried.parts).toEqual({ hair: "b", shoes: "c" });
+  });
+
+  it("leaves out a part taken from a skin drawn in lines", () => {
+    const odd: Appearance = { skinId: "a", parts: { hair: "lines", shoes: "b" }, colours: [] };
+    expect(fitting(odd, DRAWINGS).parts).toEqual({ shoes: "b" });
+  });
+
+  it("leaves a part in when there is no drawing to tell by, for the server to refuse", () => {
+    const stale: Appearance = { skinId: "a", parts: { hair: "gone" }, colours: [] };
+    expect(fitting(stale, DRAWINGS)).toEqual(stale);
+    expect(fitting({ ...stale, skinId: "gone" }, DRAWINGS).parts).toEqual({ hair: "gone" });
   });
 });
 

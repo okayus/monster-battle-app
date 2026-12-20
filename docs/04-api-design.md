@@ -469,6 +469,7 @@ Hono インスタンスの中にあり、その先頭に `requireAdmin` があ�
 | 400 | `bad_palette_id` / `bad_hex` | 色の id・色がパターンに合わない（docs/02） |
 | 400 | `duplicate_palette_id` / `too_many` | 同じ id が 2 回ある / 色が多すぎる |
 | 400 | `unknown_skin` | 着るスキン、またはパーツの元のスキンが無い、または retire されている（`skinId` にどれか） |
+| 400 | `part_does_not_fit` | そのパーツを、着ているスキンに載せられない。線のスキンはまるごと着る（`slot` と `skinId` にどれか。docs/02） |
 | 400 | `unknown_colour` | その見た目のどこにも使われていない色の id（`id` にどれか） |
 | 413 | `body_too_large` | ボディが上限を超えた |
 

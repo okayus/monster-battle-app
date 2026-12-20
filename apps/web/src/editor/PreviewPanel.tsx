@@ -14,7 +14,7 @@ import { useState } from "react";
 import type { CSSProperties } from "react";
 
 import { PART_SLOTS } from "@mba/sprite";
-import type { PaletteEntry, PartSlot, RenderableSkin } from "@mba/sprite";
+import type { PaletteEntry, PartSlot, RenderableDotSkin } from "@mba/sprite";
 import { Sprite, useElapsedMs } from "@mba/sprite-react";
 
 import { colourWorn, withColour } from "../look/model.js";
@@ -41,7 +41,7 @@ export function PreviewPanel({
   frame,
   playing,
 }: {
-  drawn: RenderableSkin;
+  drawn: RenderableDotSkin;
   palette: readonly PaletteEntry[];
   /** The frame to show while the animation is not playing. */
   frame: number;

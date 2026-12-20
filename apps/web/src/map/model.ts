@@ -26,6 +26,14 @@ import type { Direction, GameMap, Position, TileKind } from "@mba/core";
 
 import type { ApiError } from "../api.js";
 import type { SaveStatus } from "../saver.js";
+import type { Stance } from "../stance.js";
+
+/**
+ * How long one stride takes on the map. A step is one pass of the walk,
+ * however long the rig's own walk is when it is played against a clock: on a
+ * map, a walk goes by the ground covered.
+ */
+export const STRIDE_MS = 480;
 
 /** Something the screen asks the server for, one at a time. */
 export type Attempt = { kind: "idle" } | { kind: "asking" } | { kind: "failed"; error: ApiError };
@@ -54,6 +62,12 @@ export interface Walk {
    * exit they arrived on.
    */
   asked: Position | null;
+  /**
+   * When the stride the figure is in, or was last in, began: a time on the
+   * clock the steps come in with. Null until the first step. What the figure
+   * is doing now follows from it (`stanceAt`).
+   */
+  strideStartedMs: number | null;
 }
 
 /** A player who has just arrived: on the map, where the server put them, with nothing going on. */
@@ -67,12 +81,13 @@ export function arrived(map: GameMap, start: Position): Walk {
     search: { kind: "idle" },
     travel: { kind: "idle" },
     asked: null,
+    strideStartedMs: null,
   };
 }
 
 export type WalkEvent =
-  /** An arrow key, WASD, or one of the buttons. */
-  | { kind: "stepped"; dir: Direction }
+  /** An arrow key, WASD, or one of the buttons, and when it was pressed. */
+  | { kind: "stepped"; dir: Direction; atMs: number }
   /** The saver reporting on the request it has out. */
   | { kind: "save_reported"; status: SaveStatus<ApiError> }
   /** The server stored this position. */
@@ -93,7 +108,8 @@ export function walk(state: Walk, event: WalkEvent): Walk {
       // A step taken now would be a save on a map they are about to have left.
       if (leaving(state)) return state;
       const position = step(state.position, event.dir, state.map);
-      return position === state.position ? state : { ...state, position };
+      if (position === state.position) return state;
+      return { ...state, position, strideStartedMs: strideAfter(state, event.atMs) };
     }
     case "save_reported":
       return { ...state, saving: event.status };
@@ -110,10 +126,42 @@ export function walk(state: Walk, event: WalkEvent): Walk {
   }
 }
 
+/**
+ * When the stride began, after a step taken at `atMs`. A step taken during a
+ * stride is part of that stride: the legs keep the swing they have, and the
+ * stride is no longer for it. Any other step starts one.
+ */
+function strideAfter(state: Walk, atMs: number): number {
+  const startedMs = state.strideStartedMs;
+  return startedMs !== null && atMs < startedMs + STRIDE_MS ? startedMs : atMs;
+}
+
 // ---------------------------------------------------------------------------
 // What follows from a state. None of these is stored: each is worked out from
 // the state whenever it is asked for, so none of them can disagree with it.
 // ---------------------------------------------------------------------------
+
+/**
+ * What the player's figure is doing at `nowMs`: walking, from the step that
+ * started a stride until that stride is over, and standing the rest of the
+ * time.
+ *
+ * A stride is always walked to its end, where the figure is at rest. So it
+ * never stops with a leg in the air, however the steps were timed, and the
+ * next stride can start from there without a jump.
+ *
+ * The state does not change when a stride ends: the time passes, and the
+ * answer is different.
+ */
+export function stanceAt(state: Walk, nowMs: number): Stance {
+  const startedMs = state.strideStartedMs;
+  if (startedMs === null) return { kind: "standing", forMs: nowMs };
+  const sinceEnd = nowMs - (startedMs + STRIDE_MS);
+  if (sinceEnd >= 0) return { kind: "standing", forMs: sinceEnd };
+  // A frame can be drawn by a time from just before the step's own: the
+  // frame's time is when it began, and the key was pressed during it.
+  return { kind: "walking", phase: Math.max(0, nowMs - startedMs) / STRIDE_MS };
+}
 
 /** Whether there is a position that has not been sent to be saved since arriving. */
 export function hasMoved(state: Walk): boolean {

@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   APPEARANCE_SPEC,
   CELLS_PER_FRAME,
+  CLIP_IDS,
+  LINE_SPEC,
   PART_SLOTS,
+  RIGS,
   SKIN_SPEC,
   coloursOf,
   composeAppearance,
@@ -12,21 +15,39 @@ import {
   packFrame,
   parseAppearance,
   parseSkin,
+  partsFit,
+  pathD,
+  phaseAt,
+  poseAt,
   skinsNamedBy,
   toRenderable,
+  transformOf,
 } from "./index.js";
 import type {
   Appearance,
   AppearanceError,
   CellGrid,
+  Clip,
+  ClipId,
+  DotSkin,
   Frame,
+  LineSkin,
+  Matrix,
   PaletteEntry,
   Parsed,
   PartSlot,
+  Pose,
   Rect,
+  RenderableDotSkin,
+  RenderableLineSkin,
   RenderableSkin,
+  Rig,
+  RigId,
+  RigSlot,
   Skin,
   SkinError,
+  Stroke,
+  Track,
 } from "./index.js";
 
 // ---------------------------------------------------------------------------
@@ -77,7 +98,7 @@ function frameOf(grid: CellGrid, durationMs = 120): Frame {
 }
 
 /** A one-part-visible skin, so a single grid can be pushed through the real API. */
-function skinFromGrid(grid: CellGrid, colours: number): Skin {
+function skinFromGrid(grid: CellGrid, colours: number): DotSkin {
   const blank = frameOf(new Array<number>(CELLS_PER_FRAME).fill(0));
   return {
     formatVersion: 1,
@@ -340,8 +361,8 @@ describe("parseSkin", () => {
       expect(error.kind).toBe("too_large");
     });
 
-    it("an unknown format version", () => {
-      expect(rejection(inputWith({ formatVersion: 2 }))).toEqual({
+    it.each([0, 3, "1", null, undefined])("a format version there is not (%s)", (formatVersion) => {
+      expect(rejection(inputWith({ formatVersion }))).toEqual({
         kind: "malformed",
         at: "$.formatVersion",
       });
@@ -557,6 +578,7 @@ describe("parseSkin", () => {
       })),
     };
     const skin = accepted(input);
+    if (skin.formatVersion !== 1) throw new Error("a dot skin went in");
     expect(skin.parts).toHaveLength(PART_SLOTS.length);
     expect(skin.parts[0]?.frames).toHaveLength(SKIN_SPEC.maxFramesPerPart);
   });
@@ -842,7 +864,7 @@ describe("parseAppearance", () => {
 });
 
 /** A skin with something different drawn on every part, through the real pipeline. */
-function drawnSkin(seed: number, palette: PaletteEntry[], frames = 1): RenderableSkin {
+function drawnSkin(seed: number, palette: PaletteEntry[], frames = 1): RenderableDotSkin {
   const rand = mulberry32(seed);
   const parsed = parseSkin({
     formatVersion: 1,
@@ -856,6 +878,7 @@ function drawnSkin(seed: number, palette: PaletteEntry[], frames = 1): Renderabl
     })),
   });
   if (!parsed.ok) throw new Error(`fixture is invalid: ${JSON.stringify(parsed.error)}`);
+  if (parsed.value.formatVersion !== 1) throw new Error("a dot skin went in");
   return toRenderable(parsed.value);
 }
 
@@ -864,7 +887,7 @@ function drawnSkin(seed: number, palette: PaletteEntry[], frames = 1): Renderabl
  * cell is painted with. This is what has to survive being composed: not the
  * colour numbers, which are renumbered, but what they stand for.
  */
-function shown(skin: RenderableSkin, slot: PartSlot, frame = 0): (string | null)[] {
+function shown(skin: RenderableDotSkin, slot: PartSlot, frame = 0): (string | null)[] {
   const rects = skin.parts.find((part) => part.slot === slot)?.frames[frame]?.rects;
   if (rects === undefined) throw new Error(`no frame ${frame} for ${slot}`);
   return gridFromRects(rects).map((index) => {
@@ -922,7 +945,7 @@ describe("composeAppearance", () => {
       });
 
       const look = composeAppearance({ skinId: "a", parts }, skins);
-      if (look === undefined) throw new Error("the worn skin was there");
+      if (look === undefined || look.formatVersion !== 1) throw new Error("two dot skins went in");
 
       for (const slot of PART_SLOTS) {
         const source = parts[slot] === undefined ? a : b;
@@ -1054,5 +1077,621 @@ describe("coloursOf", () => {
     // A comes first, so where both have an id it is A's colour that is shown.
     expect(coloursOf(look).find((entry) => entry.id === "hair")?.hex).toBe("#5a3921");
     expect(ids).toContain("hat");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Line skins
+// ---------------------------------------------------------------------------
+
+const LINE_PALETTE: PaletteEntry[] = [
+  { id: "line", hex: "#26323b" },
+  { id: "skin", hex: "#f2c9a5" },
+];
+
+/** Where a humanoid's body keeps its strokes, as the errors name the place. */
+const BODY = "$.parts[2].strokes";
+
+function line(points: number[] = [100, 100, 200, 150, 300, 100]): Stroke {
+  return { kind: "line", colour: 1, width: 16, points };
+}
+
+function slotsOf(rig: RigId): string[] {
+  return RIGS[rig].parts.map((part) => part.slot);
+}
+
+/** A structurally valid line skin, as the editor would send it: one line, on the body. */
+function validLines(rig: RigId = "humanoid"): Record<string, unknown> {
+  return {
+    formatVersion: 2,
+    name: "fixture",
+    rig,
+    palette: LINE_PALETTE.map((entry) => ({ ...entry })),
+    parts: RIGS[rig].parts.map(({ slot }) => ({ slot, strokes: slot === "body" ? [line()] : [] })),
+  };
+}
+
+/** The valid humanoid, with whatever is given where the body's strokes go. */
+function bodyDrawn(strokes: unknown): Record<string, unknown> {
+  return {
+    ...validLines(),
+    parts: slotsOf("humanoid").map((slot) => ({ slot, strokes: slot === "body" ? strokes : [] })),
+  };
+}
+
+function acceptedLines(input: unknown): LineSkin {
+  const skin = accepted(input);
+  if (skin.formatVersion !== 2) throw new Error("a line skin went in");
+  return skin;
+}
+
+describe("parseSkin, for a skin drawn in lines", () => {
+  it.each(["humanoid", "creature"] as const)("accepts a drawing to the %s rig", (rig) => {
+    const skin = acceptedLines(validLines(rig));
+    expect(skin.rig).toBe(rig);
+    expect(skin.parts.map((part) => part.slot)).toEqual(slotsOf(rig));
+  });
+
+  it("hands back the drawing it was given, when there is nothing wrong with it", () => {
+    const input = validLines();
+    expect(accepted(input)).toEqual(input);
+  });
+
+  it("puts the parts in the rig's order, whatever order they arrived in", () => {
+    const input = validLines();
+    const backwards = { ...input, parts: [...(input.parts as unknown[])].reverse() };
+    expect(acceptedLines(backwards).parts.map((part) => part.slot)).toEqual(slotsOf("humanoid"));
+  });
+
+  it("rebuilds every stroke, so nothing it did not check rides along", () => {
+    const hostile = {
+      ...bodyDrawn([{ ...line(), d: "M0 0", onload: "alert(1)" }]),
+      evil: "<script>alert(1)</script>",
+    };
+    const text = JSON.stringify(accepted(hostile));
+    expect(text).not.toContain("alert");
+    expect(text).not.toContain("M0 0");
+    expect(JSON.parse(text)).toEqual(validLines());
+  });
+
+  it("keeps no width for a fill, which has no outline", () => {
+    const fill = { kind: "fill", colour: 2, points: [0, 0, 10, 0, 10, 10] };
+    const skin = acceptedLines(bodyDrawn([{ ...fill, width: 16 }]));
+    expect(skin.parts[2]?.strokes).toEqual([fill]);
+  });
+
+  it("takes a single point as a line: a dot", () => {
+    const skin = acceptedLines(bodyDrawn([line([5, 5])]));
+    expect(skin.parts[2]?.strokes).toEqual([line([5, 5])]);
+  });
+
+  it("takes points on the very edge of the canvas, and the widest line there may be", () => {
+    const edge = RIGS.humanoid.canvasSize;
+    const stroke = { ...line([0, 0, edge, edge]), width: LINE_SPEC.maxStrokeWidth };
+    expect(acceptedLines(bodyDrawn([stroke])).parts[2]?.strokes).toEqual([stroke]);
+  });
+
+  describe("refuses", () => {
+    it.each([
+      ["a rig there is not", "dragon"],
+      ["a name every object answers to", "constructor"],
+      ["no rig", undefined],
+      ["a rig that is not a name", 1],
+    ])("%s", (_label, rig) => {
+      expect(rejection({ ...validLines(), rig })).toEqual({ kind: "malformed", at: "$.rig" });
+    });
+
+    it("a dot skin under the version line skins have", () => {
+      expect(rejection(inputWith({ formatVersion: 2 }))).toEqual({
+        kind: "malformed",
+        at: "$.rig",
+      });
+    });
+
+    it("a line skin under the version dot skins have", () => {
+      expect(rejection({ ...validLines("creature"), formatVersion: 1 })).toEqual({
+        kind: "malformed",
+        at: "$.parts[0].frames",
+      });
+    });
+
+    // "shirt" is a dot skin's, "face" is the other rig's.
+    it.each(["shirt", "face", "constructor"])("a part the rig does not have (%s)", (slot) => {
+      const parts = slotsOf("humanoid").map((own, i) => ({
+        slot: i === 0 ? slot : own,
+        strokes: [],
+      }));
+      expect(rejection({ ...validLines(), parts })).toEqual({
+        kind: "malformed",
+        at: "$.parts[0].slot",
+      });
+    });
+
+    it("the same part twice", () => {
+      const parts = slotsOf("humanoid").map(() => ({ slot: "head", strokes: [] }));
+      expect(rejection({ ...validLines(), parts })).toEqual({
+        kind: "malformed",
+        at: "$.parts[1].slot",
+      });
+    });
+
+    it("a drawing with a part missing", () => {
+      const parts = (validLines().parts as unknown[]).slice(0, -1);
+      expect(rejection({ ...validLines(), parts })).toEqual({ kind: "missing_slot", slot: "head" });
+    });
+
+    it("more parts than the rig has", () => {
+      const parts = [...(validLines().parts as unknown[]), { slot: "head", strokes: [] }];
+      expect(rejection({ ...validLines(), parts })).toEqual({
+        kind: "too_many",
+        what: "parts",
+        got: 7,
+        max: 6,
+      });
+    });
+
+    it.each([
+      ["strokes that are a path", "M0 0L10 10", BODY],
+      ["a stroke that is a path", ["M0 0L10 10"], `${BODY}[0]`],
+      ["a kind of stroke there is not", [{ ...line(), kind: "curve" }], `${BODY}[0].kind`],
+      ["a colour that is not a whole number", [{ ...line(), colour: 1.5 }], `${BODY}[0].colour`],
+      ["a colour given by name", [{ ...line(), colour: "red" }], `${BODY}[0].colour`],
+      ["a line without a width", [{ kind: "line", colour: 1, points: [1, 1] }], `${BODY}[0].width`],
+      ["a line of no width", [{ ...line(), width: 0 }], `${BODY}[0].width`],
+      [
+        "a line wider than a line may be",
+        [{ ...line(), width: LINE_SPEC.maxStrokeWidth + 1 }],
+        `${BODY}[0].width`,
+      ],
+      ["a width that is not a whole number", [{ ...line(), width: 2.5 }], `${BODY}[0].width`],
+      ["points that are a path", [{ ...line(), points: "M0 0L10 10" }], `${BODY}[0].points`],
+      ["a point before the canvas begins", [line([10, -1])], `${BODY}[0].points[1]`],
+      ["a point after the canvas ends", [line([1025, 10])], `${BODY}[0].points[0]`],
+      ["a point between two whole numbers", [line([10, 10.5])], `${BODY}[0].points[1]`],
+      ["a point that is text", [{ ...line(), points: [10, "10"] }], `${BODY}[0].points[1]`],
+      ["a second stroke that is wrong", [line(), { ...line(), kind: "curve" }], `${BODY}[1].kind`],
+    ])("%s", (_label, strokes, at) => {
+      expect(rejection(bodyDrawn(strokes))).toEqual({ kind: "malformed", at });
+    });
+
+    // The palette has two colours, and no line is transparent.
+    it.each([0, 3, -1])("a stroke in a colour the palette does not have (%s)", (index) => {
+      expect(rejection(bodyDrawn([{ ...line(), colour: index }]))).toEqual({
+        kind: "bad_stroke_colour",
+        slot: "body",
+        stroke: 0,
+        index,
+      });
+    });
+
+    it.each([
+      ["a line with no points", line([]), 0],
+      ["a point with no y", line([1, 2, 3]), 3],
+      ["a fill that encloses nothing", { kind: "fill", colour: 1, points: [0, 0, 10, 10] }, 4],
+    ])("%s", (_label, stroke, got) => {
+      expect(rejection(bodyDrawn([line(), stroke]))).toEqual({
+        kind: "bad_point_count",
+        slot: "body",
+        stroke: 1,
+        got,
+      });
+    });
+
+    it("a drawing over the byte cap, as it does a dot skin", () => {
+      // Four bytes for each number, with its comma: twice the cap.
+      const points = new Array<number>(SKIN_SPEC.maxBytes / 2).fill(512);
+      expect(rejection(bodyDrawn([line(points)])).kind).toBe("too_large");
+    });
+
+    it("a palette a dot skin could not have either", () => {
+      const palette = [{ id: "line", hex: "url(#evil)" }];
+      expect(rejection({ ...validLines(), palette })).toEqual({
+        kind: "bad_hex",
+        hex: "url(#evil)",
+      });
+    });
+  });
+});
+
+describe("pathD", () => {
+  it("draws nothing for no points", () => {
+    expect(pathD([], false)).toBe("");
+  });
+
+  it("makes one point a stroke too short to see, which a round cap turns into a dot", () => {
+    expect(pathD([10, 20], false)).toBe("M10 20l0.01 0");
+  });
+
+  it("joins two points with a straight line", () => {
+    expect(pathD([10, 20, 30, 40], false)).toBe("M10 20L30 40");
+  });
+
+  it("curves through every point of a longer line, and ends on the last", () => {
+    expect(pathD([0, 0, 60, 60, 120, 0], false)).toBe("M0 0C10 10 40 60 60 60C80 60 110 10 120 0");
+  });
+
+  it("closes a fill back onto its first point", () => {
+    const d = pathD([0, 0, 60, 0, 60, 60], true);
+    expect(d.startsWith("M0 0C")).toBe(true);
+    expect(d.endsWith(" 0 0Z")).toBe(true);
+    // One stretch for each point, the last of them back to the start.
+    expect(d.match(/C/g)).toHaveLength(3);
+  });
+
+  it("rounds to a hundredth of a unit", () => {
+    expect(pathD([0, 0, 1, 0, 2, 0], false)).toBe("M0 0C0.17 0 0.67 0 1 0C1.33 0 1.83 0 2 0");
+  });
+
+  it("writes the text of numbers and nothing else, whatever it is handed", () => {
+    // What a response could hold if it had not come from this server. The
+    // type says numbers, and the function does not count on it.
+    const hostile = ['"><script>', "10", null, {}, 5, 6, 7, 8] as unknown as number[];
+    for (const closed of [false, true]) {
+      expect(pathD(hostile, closed)).toMatch(/^[A-Za-z0-9 .+-]+$/);
+    }
+  });
+});
+
+describe("toRenderable, for a skin drawn in lines", () => {
+  it("is the strokes as they are, without the name", () => {
+    const skin = acceptedLines(validLines());
+    const renderable: RenderableLineSkin = toRenderable(skin);
+    expect(renderable).toEqual({
+      formatVersion: 2,
+      rig: "humanoid",
+      palette: LINE_PALETTE,
+      parts: skin.parts,
+    });
+  });
+});
+
+describe("a look with a line skin in it", () => {
+  const dots = drawnSkin(5, PALETTE_A);
+  const lines = toRenderable(acceptedLines(validLines()));
+  const skins = new Map<string, RenderableSkin>([
+    ["dots", dots],
+    ["lines", lines],
+  ]);
+
+  it("is the line skin itself, when that is what is worn", () => {
+    expect(composeAppearance({ skinId: "lines", parts: {} }, skins)).toEqual(lines);
+  });
+
+  it("puts no part of a dot skin onto a line skin", () => {
+    expect(composeAppearance({ skinId: "lines", parts: { hair: "dots" } }, skins)).toEqual(lines);
+  });
+
+  it("puts no part of a line skin onto a dot skin", () => {
+    expect(composeAppearance({ skinId: "dots", parts: { body: "lines" } }, skins)).toEqual(dots);
+  });
+
+  it("says which parts fit: a dot skin's, on a dot skin", () => {
+    expect(partsFit(dots, dots)).toBe(true);
+    expect(partsFit(dots, lines)).toBe(false);
+    expect(partsFit(lines, dots)).toBe(false);
+    expect(partsFit(lines, lines)).toBe(false);
+  });
+
+  it("offers the colours its strokes are drawn in, and no others", () => {
+    expect(coloursOf(lines)).toEqual([LINE_PALETTE[0]]);
+
+    const fill = { kind: "fill", colour: 2, points: [0, 0, 9, 0, 9, 9] };
+    const both = toRenderable(acceptedLines(bodyDrawn([line(), fill])));
+    expect(coloursOf(both)).toEqual(LINE_PALETTE);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Motion
+// ---------------------------------------------------------------------------
+
+const AT_REST = [1, 0, 0, 1, 0, 0];
+
+/** One part's transform. Every pose has one for every part of its rig. */
+function partOf(pose: Pose, slot: RigSlot): Matrix {
+  const matrix = pose.get(slot);
+  if (matrix === undefined) throw new Error(`no ${slot} in the pose`);
+  return matrix;
+}
+
+/** Where a transform puts a point. */
+function moved(matrix: Matrix, x: number, y: number): [number, number] {
+  return [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]];
+}
+
+/** Six numbers, compared loosely enough that a turn's rounding and a minus zero do not matter. */
+function expectMatrix(actual: readonly number[], expected: readonly number[]): void {
+  expect(actual).toHaveLength(6);
+  expected.forEach((value, i) => expect(actual[i]).toBeCloseTo(value, 6));
+}
+
+describe("the rigs, as figures that move", () => {
+  for (const id of Object.keys(RIGS) as RigId[]) {
+    const rig = RIGS[id];
+    const slots = rig.parts.map((part) => part.slot);
+
+    describe(id, () => {
+      it("has one part that carries the rest, and hangs every other from a part it has", () => {
+        expect(rig.parts.filter((part) => part.parent === null)).toHaveLength(1);
+
+        const parentOf = new Map<RigSlot, RigSlot | null>(
+          rig.parts.map((part) => [part.slot, part.parent]),
+        );
+        for (const part of rig.parts) {
+          // Following the parents ends at the one that has none. It does not go round.
+          let at: RigSlot | null = part.slot;
+          for (let hops = 0; at !== null; hops++) {
+            expect(parentOf.has(at)).toBe(true);
+            expect(hops).toBeLessThan(rig.parts.length);
+            at = parentOf.get(at) ?? null;
+          }
+        }
+      });
+
+      it("turns every part about a point on the canvas", () => {
+        for (const part of rig.parts) {
+          expect(part.pivot).toHaveLength(2);
+          for (const value of part.pivot) {
+            expect(Number.isInteger(value)).toBe(true);
+            expect(value).toBeGreaterThanOrEqual(0);
+            expect(value).toBeLessThanOrEqual(rig.canvasSize);
+          }
+        }
+      });
+
+      for (const clipId of CLIP_IDS) {
+        const clip = rig.clips[clipId];
+        const tracks = Object.entries(clip.tracks) as [RigSlot, Track][];
+
+        describe(`in the clip ${clipId}`, () => {
+          it("takes time, and moves only parts the rig has", () => {
+            expect(clip.durationMs).toBeGreaterThan(0);
+            expect(tracks.length).toBeGreaterThan(0);
+            for (const [slot] of tracks) expect(slots).toContain(slot);
+          });
+
+          it("has keys from the start of the clip to its end, in order", () => {
+            for (const [, track] of tracks) {
+              for (const keys of Object.values(track)) {
+                expect(keys.length % 2).toBe(0);
+                expect(keys.every((value) => Number.isFinite(value))).toBe(true);
+                const places = keys.filter((_, i) => i % 2 === 0);
+                expect(places[0]).toBe(0);
+                expect(places[places.length - 1]).toBe(1);
+                for (let i = 1; i < places.length; i++) {
+                  expect(places[i]).toBeGreaterThan(places[i - 1] ?? 1);
+                }
+              }
+            }
+          });
+
+          it("starts and ends at rest, so that one clip can follow another without a jump", () => {
+            for (const phase of [0, 1]) {
+              const pose = poseAt(rig, clipId, phase);
+              for (const slot of slots) expectMatrix(partOf(pose, slot), AT_REST);
+            }
+          });
+
+          it("moves something in between", () => {
+            const pose = poseAt(rig, clipId, 0.25);
+            const still = slots.every((slot) =>
+              partOf(pose, slot).every((value, i) => Math.abs(value - (AT_REST[i] ?? 0)) < 1e-9),
+            );
+            expect(still).toBe(false);
+          });
+        });
+      }
+
+      /** How far right of where it rests the part that carries the rest is, all through a clip. */
+      function reachOf(clipId: ClipId): number[] {
+        const root = rig.parts.find((part) => part.parent === null);
+        if (root === undefined) return [];
+        const [x, y] = root.pivot;
+        return Array.from({ length: 101 }, (_, i) => {
+          const [a = 1, , c = 0, , e = 0] = partOf(poseAt(rig, clipId, i / 100), root.slot);
+          return a * x + c * y + e - x;
+        });
+      }
+
+      // Whoever shows a figure facing left turns the picture over. That only
+      // comes out right if every rig strikes the same way.
+      it("strikes to the right: it draws back first, and then goes further forward", () => {
+        const reach = reachOf("attack");
+        const back = Math.min(...reach);
+        const forward = Math.max(...reach);
+        expect(back).toBeLessThan(-10);
+        expect(forward).toBeGreaterThan(-back);
+        expect(reach.indexOf(back)).toBeLessThan(reach.indexOf(forward));
+      });
+
+      it("is knocked back to the left when it is hit, before it sways the other way", () => {
+        const reach = reachOf("hurt");
+        const back = Math.min(...reach);
+        const forward = Math.max(...reach);
+        expect(back).toBeLessThan(-10);
+        expect(forward).toBeGreaterThan(0);
+        expect(reach.indexOf(back)).toBeLessThan(reach.indexOf(forward));
+      });
+
+      it("stays where it is when it stands and when it walks", () => {
+        for (const clipId of ["idle", "walk"] as const) {
+          for (const x of reachOf(clipId)) expect(Math.abs(x)).toBeLessThan(1e-9);
+        }
+      });
+    });
+  }
+});
+
+describe("phaseAt", () => {
+  const clip: Clip = { durationMs: 400, tracks: {} };
+
+  it("goes from 0 towards 1 over one pass, and round again", () => {
+    expect(phaseAt(clip, 0)).toBe(0);
+    expect(phaseAt(clip, 100)).toBe(0.25);
+    expect(phaseAt(clip, 300)).toBe(0.75);
+    expect(phaseAt(clip, 400)).toBe(0);
+    expect(phaseAt(clip, 900)).toBe(0.25);
+  });
+
+  it("counts back from the end for a time before the start", () => {
+    expect(phaseAt(clip, -100)).toBe(0.75);
+  });
+
+  it("is the start for a time that is not one, and for a clip that takes no time", () => {
+    expect(phaseAt(clip, Number.NaN)).toBe(0);
+    expect(phaseAt(clip, Number.POSITIVE_INFINITY)).toBe(0);
+    expect(phaseAt({ durationMs: 0, tracks: {} }, 100)).toBe(0);
+  });
+});
+
+describe("poseAt", () => {
+  const guide = { shape: "ellipse", cx: 50, cy: 50, rx: 10, ry: 10 } as const;
+
+  /**
+   * A rig small enough to work out by hand: an arm on a body. The arm is
+   * listed first, as the humanoid's legs are: what is drawn behind comes
+   * before what carries it.
+   */
+  function toy(idle: Clip["tracks"], walk: Clip["tracks"] = {}): Rig {
+    return {
+      canvasSize: 100,
+      parts: [
+        { slot: "arm-l", guide, pivot: [50, 20], parent: "body" },
+        { slot: "body", guide, pivot: [50, 50], parent: null },
+      ],
+      clips: {
+        idle: { durationMs: 1000, tracks: idle },
+        walk: { durationMs: 1000, tracks: walk },
+        attack: { durationMs: 1000, tracks: {} },
+        hurt: { durationMs: 1000, tracks: {} },
+      },
+    };
+  }
+
+  it("gives every part of the rig a transform, and leaves alone what no track moves", () => {
+    const pose = poseAt(toy({}), "idle", 0.5);
+    expect([...pose.keys()].sort()).toEqual(["arm-l", "body"]);
+    expectMatrix(partOf(pose, "arm-l"), AT_REST);
+    expectMatrix(partOf(pose, "body"), AT_REST);
+  });
+
+  it("shifts a part by its own track, in canvas units", () => {
+    const rig = toy({ body: { dx: [0, 0, 0.5, 30, 1, 0], dy: [0, 0, 0.5, 10, 1, 0] } });
+    expectMatrix(partOf(poseAt(rig, "idle", 0.5), "body"), [1, 0, 0, 1, 30, 10]);
+  });
+
+  it("carries a part with the part it hangs from", () => {
+    const pose = poseAt(toy({ body: { dy: [0, 0, 0.5, 10, 1, 0] } }), "idle", 0.5);
+    expectMatrix(partOf(pose, "arm-l"), [1, 0, 0, 1, 0, 10]);
+  });
+
+  it("turns a part with the part it hangs from: two quarter turns make a half turn", () => {
+    const rig = toy({
+      body: { turn: [0, 0, 0.5, 90, 1, 0] },
+      "arm-l": { turn: [0, 0, 0.5, 90, 1, 0] },
+    });
+    const arm = partOf(poseAt(rig, "idle", 0.5), "arm-l");
+    expectMatrix(arm, [-1, 0, 0, -1, 130, 70]);
+    // The arm's own turn puts (60, 20) under its pivot, at (50, 30). That is
+    // 20 above the body's pivot, and the body's turn puts it 20 to the right.
+    const [x, y] = moved(arm, 60, 20);
+    expect(x).toBeCloseTo(70, 6);
+    expect(y).toBeCloseTo(50, 6);
+  });
+
+  it("does not move a parent with its child", () => {
+    const pose = poseAt(toy({ "arm-l": { dy: [0, 0, 0.5, 10, 1, 0] } }), "idle", 0.5);
+    expectMatrix(partOf(pose, "body"), AT_REST);
+    expectMatrix(partOf(pose, "arm-l"), [1, 0, 0, 1, 0, 10]);
+  });
+
+  it("turns a part clockwise about its pivot: the pivot stays, and what is beside it goes round", () => {
+    const pose = poseAt(toy({ "arm-l": { turn: [0, 0, 0.5, 90, 1, 0] } }), "idle", 0.5);
+    const arm = partOf(pose, "arm-l");
+    const [px, py] = moved(arm, 50, 20);
+    expect(px).toBeCloseTo(50, 6);
+    expect(py).toBeCloseTo(20, 6);
+    // A point to the right of the pivot ends up below it: the screen's y runs down.
+    const [x, y] = moved(arm, 60, 20);
+    expect(x).toBeCloseTo(50, 6);
+    expect(y).toBeCloseTo(30, 6);
+  });
+
+  it("stretches a part about its pivot", () => {
+    const rig = toy({ body: { sx: [0, 1, 0.5, 2, 1, 1], sy: [0, 1, 0.5, 0.5, 1, 1] } });
+    const body = partOf(poseAt(rig, "idle", 0.5), "body");
+    expect(moved(body, 50, 50)).toEqual([50, 50]);
+    expect(moved(body, 60, 60)).toEqual([70, 55]);
+  });
+
+  it("stretches, then turns, then shifts, and the parent's movement comes after the part's own", () => {
+    const rig = toy(
+      {},
+      {
+        body: { dx: [0, 0, 0.5, 30, 1, 0] },
+        "arm-l": { turn: [0, 0, 0.5, 90, 1, 0], sx: [0, 1, 0.5, 2, 1, 1] },
+      },
+    );
+    const arm = partOf(poseAt(rig, "walk", 0.5), "arm-l");
+    // (60, 20) is 10 right of the pivot: stretched to 20 right, turned to 20
+    // below, and carried 30 to the right by the body.
+    const [x, y] = moved(arm, 60, 20);
+    expect(x).toBeCloseTo(80, 6);
+    expect(y).toBeCloseTo(40, 6);
+    // (50, 30) is 10 below the pivot, and the stretch is across only: turned
+    // to 10 left of the pivot, and carried 30 to the right.
+    const [u, v] = moved(arm, 50, 30);
+    expect(u).toBeCloseTo(70, 6);
+    expect(v).toBeCloseTo(20, 6);
+  });
+
+  it("eases between two keys: half-way there at half the time, and slower near each key", () => {
+    const rig = toy({ body: { dx: [0, 0, 0.5, 30, 1, 0] } });
+    expect(partOf(poseAt(rig, "idle", 0.25), "body")[4]).toBeCloseTo(15, 6);
+    // An eighth of the way through the clip is a quarter of the way to the
+    // key. Going straight there it would be at 7.5.
+    expect(partOf(poseAt(rig, "idle", 0.125), "body")[4]).toBeCloseTo(4.3934, 3);
+    expect(partOf(poseAt(rig, "idle", 0.375), "body")[4]).toBeCloseTo(25.6066, 3);
+  });
+
+  it("holds the first key's value before it, and the last one's after it", () => {
+    const rig = toy({ body: { dx: [0.25, 5, 0.75, 9] } });
+    expect(partOf(poseAt(rig, "idle", 0), "body")[4]).toBe(5);
+    expect(partOf(poseAt(rig, "idle", 0.25), "body")[4]).toBe(5);
+    expect(partOf(poseAt(rig, "idle", 0.75), "body")[4]).toBeCloseTo(9, 6);
+    expect(partOf(poseAt(rig, "idle", 1), "body")[4]).toBe(9);
+  });
+
+  it("stays inside the clip: below 0 is the start, above 1 is the end, and not a number is the start", () => {
+    const rig = toy({ body: { dx: [0, 5, 1, 9] } });
+    expect(partOf(poseAt(rig, "idle", -3), "body")[4]).toBe(5);
+    expect(partOf(poseAt(rig, "idle", 3), "body")[4]).toBeCloseTo(9, 6);
+    expect(partOf(poseAt(rig, "idle", Number.NaN), "body")[4]).toBe(5);
+  });
+
+  it("plays the clip it is asked for", () => {
+    const rig = toy(
+      { body: { dx: [0, 0, 0.5, 30, 1, 0] } },
+      { body: { dy: [0, 0, 0.5, 7, 1, 0] } },
+    );
+    expectMatrix(partOf(poseAt(rig, "idle", 0.5), "body"), [1, 0, 0, 1, 30, 0]);
+    expectMatrix(partOf(poseAt(rig, "walk", 0.5), "body"), [1, 0, 0, 1, 0, 7]);
+  });
+});
+
+describe("transformOf", () => {
+  it("writes the six numbers in the order SVG's matrix() takes them", () => {
+    expect(transformOf([1, 0, 0, 1, 0, 10])).toBe("matrix(1 0 0 1 0 10)");
+  });
+
+  it("rounds to four decimal places", () => {
+    expect(transformOf([0.123456, -0.5, 0.00004, 1, 12.34567, -0])).toBe(
+      "matrix(0.1235 -0.5 0 1 12.3457 0)",
+    );
+  });
+
+  it("writes the text of numbers and nothing else, whatever it is handed", () => {
+    const hostile = ['"><script>', "10", null, {}, 5, 6] as unknown as Matrix;
+    expect(transformOf(hostile)).toMatch(/^matrix\([A-Za-z0-9 .+-]+\)$/);
   });
 });
