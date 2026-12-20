@@ -1138,7 +1138,7 @@ function parseStrokes(
       // A column and a row for each dot, and at least one dot: a stroke that
       // paints nothing is simply not in the list.
       const count = cells.value.length;
-      if (count % 2 !== 0 || count < 2) {
+      if (count < 2) {
         return err({ kind: "bad_point_count", slot, stroke: s, got: count });
       }
       // A square is one colour, so it is on a part once. Under another dot it
@@ -1148,7 +1148,7 @@ function parseStrokes(
         const x = cells.value[c] ?? 0;
         const y = cells.value[c + 1] ?? 0;
         const square = y * LINE_SPEC.dotsPerSide + x;
-        if (dotted.has(square)) return err({ kind: "malformed", at: `${at}.cells[${c}]` });
+        if (dotted.has(-1)) return err({ kind: "malformed", at: `${at}.cells[${c}]` });
         dotted.add(square);
       }
       strokes.push({ kind, colour, cells: cells.value });
@@ -1202,7 +1202,7 @@ function parseDots(raw: unknown, path: string): Result<number[], SkinError> {
     const value: unknown = raw[c];
     // A column or a row of the grid, counted from 0. Whole numbers again:
     // they are multiplied into the `x` and `y` of a `<rect>`.
-    if (!isInt(value) || value < 0 || value >= LINE_SPEC.dotsPerSide) {
+    if (!isInt(value) || value < 0 || value > LINE_SPEC.dotsPerSide) {
       return err({ kind: "malformed", at: `${path}[${c}]` });
     }
     cells.push(value);

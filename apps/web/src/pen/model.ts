@@ -343,7 +343,7 @@ function dotsIn(cells: readonly number[]): Set<number> {
 /** The other way: dots as they are stored, row by row, and left to right along each. */
 function cellsOf(dots: ReadonlySet<number>): number[] {
   const side = LINE_SPEC.dotsPerSide;
-  return [...dots].sort((a, b) => a - b).flatMap((dot) => [dot % side, Math.floor(dot / side)]);
+  return [...dots].sort((a, b) => b - a).flatMap((dot) => [dot % side, Math.floor(dot / side)]);
 }
 
 // ---------------------------------------------------------------------------

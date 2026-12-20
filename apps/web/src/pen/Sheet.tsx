@@ -89,7 +89,7 @@ function Guide({ guide, paint }: { guide: RigGuide; paint: string }) {
 
 /** The grid the dots are on: where one dot ends and the next begins. */
 function Grid({ canvasSize, dotSize }: { canvasSize: number; dotSize: number }) {
-  const between = Array.from({ length: LINE_SPEC.dotsPerSide - 1 }, (_, i) => (i + 1) * dotSize);
+  const between = Array.from({ length: LINE_SPEC.dotsPerSide }, (_, i) => (i + 1) * dotSize);
   return (
     <g data-grid stroke={GRID} strokeWidth={2}>
       {between.map((at) => (
@@ -119,7 +119,7 @@ function DotsUnderPen({
   paint: string;
   clearing: boolean;
 }) {
-  const squares = Array.from({ length: Math.floor(cells.length / 2) }, (_, i) => (
+  const squares = Array.from({ length: Math.floor(cells.length / 4) }, (_, i) => (
     <rect
       key={i}
       x={(cells[2 * i] ?? 0) * dotSize}
@@ -241,7 +241,7 @@ function Surface({
     latest.current = null;
     setTrail(null);
     if (done === null) return;
-    if (done.kind === "dots") onDots(done.cells);
+    if (done.kind === "dots") onDots(tool === "eraser" || done.cells.length > 2 ? done.cells : []);
     else onDraw(done.points);
   };
 
@@ -365,7 +365,7 @@ export function Sheet({
         tool={tool}
         paint={drawing.palette[colour - 1]?.hex ?? "magenta"}
         width={width}
-        clearsDots={hasDots}
+        clearsDots={false}
         onDraw={onDraw}
         onDots={onDots}
         onErase={onErase}

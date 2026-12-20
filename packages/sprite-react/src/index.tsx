@@ -147,7 +147,7 @@ function StrokeShape({ stroke, paint }: { stroke: RenderableStroke; paint: strin
             width={width}
             height={height}
             fill={paint}
-            shapeRendering="crispEdges"
+            shapeRendering="auto"
           />
         ))}
       </>

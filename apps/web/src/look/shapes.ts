@@ -43,7 +43,7 @@ function rectMarkup([x, y, w, h]: Rect | DotRect): string {
  * rectangles already, and are written as a dot skin's are.
  */
 function strokeMarkup(stroke: RenderableStroke): string {
-  if (stroke.kind === "dots") return stroke.rects.map(rectMarkup).join("");
+  if (stroke.kind === "dots") return "";
   const d = pathD(stroke.points, stroke.kind === "fill");
   if (stroke.kind === "fill") return `<path d="${d}"/>`;
   return `<path d="${d}" fill="none" stroke="#000" stroke-width="${Number(stroke.width)}"/>`;
