@@ -89,7 +89,7 @@ function Guide({ guide, paint }: { guide: RigGuide; paint: string }) {
 
 /** The grid the dots are on: where one dot ends and the next begins. */
 function Grid({ canvasSize, dotSize }: { canvasSize: number; dotSize: number }) {
-  const between = Array.from({ length: LINE_SPEC.dotsPerSide }, (_, i) => (i + 1) * dotSize);
+  const between = Array.from({ length: LINE_SPEC.dotsPerSide - 1 }, (_, i) => (i + 1) * dotSize);
   return (
     <g data-grid stroke={GRID} strokeWidth={2}>
       {between.map((at) => (
@@ -119,7 +119,7 @@ function DotsUnderPen({
   paint: string;
   clearing: boolean;
 }) {
-  const squares = Array.from({ length: Math.floor(cells.length / 4) }, (_, i) => (
+  const squares = Array.from({ length: Math.floor(cells.length / 2) }, (_, i) => (
     <rect
       key={i}
       x={(cells[2 * i] ?? 0) * dotSize}
@@ -224,7 +224,7 @@ function Surface({
     if (event.pointerId !== drawing.current) return;
     const box = event.currentTarget.getBoundingClientRect();
     if (tool === "eraser") erase(box, event.clientX, event.clientY);
-    if (latest.current === null) return;
+    if (latest.current === null || tool === "eraser") return;
     // A pen reports faster than the screen is drawn. The browser hands over
     // one move a frame and keeps the ones in between here, where it can.
     const native = event.nativeEvent;
@@ -241,7 +241,7 @@ function Surface({
     latest.current = null;
     setTrail(null);
     if (done === null) return;
-    if (done.kind === "dots") onDots(tool === "eraser" || done.cells.length > 2 ? done.cells : []);
+    if (done.kind === "dots") onDots(tool === "eraser" ? done.cells : done.cells.slice(-2));
     else onDraw(done.points);
   };
 
@@ -325,7 +325,7 @@ export function Sheet({
   const dotSize = rig.canvasSize / LINE_SPEC.dotsPerSide;
   const hasDots = current.parts.some((part) => part.strokes.some((each) => each.kind === "dots"));
   // The grid is there whenever a pointer put down now would go by its squares.
-  const bySquares = trailFor(tool, hasDots)?.kind === "dots";
+  const bySquares = hasDots || tool === "dots";
 
   return (
     <div style={frame}>
@@ -365,7 +365,7 @@ export function Sheet({
         tool={tool}
         paint={drawing.palette[colour - 1]?.hex ?? "magenta"}
         width={width}
-        clearsDots={false}
+        clearsDots={hasDots}
         onDraw={onDraw}
         onDots={onDots}
         onErase={onErase}

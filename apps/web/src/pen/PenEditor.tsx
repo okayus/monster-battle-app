@@ -315,7 +315,7 @@ export function PenEditor({
               <button
                 key={tool}
                 type="button"
-                aria-pressed={state.tool === tool}
+                aria-pressed={toolInHand(state) === tool}
                 style={choice(toolInHand(state) === tool)}
                 onClick={() => onChange((s) => pickTool(s, tool))}
               >
