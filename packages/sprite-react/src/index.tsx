@@ -159,7 +159,7 @@ function StrokeShape({ stroke, paint }: { stroke: RenderableStroke; paint: strin
     // and where the line crosses itself. Those are painted like the rest.
     // Under the other fill rule they would be holes, and the rule is one an
     // element takes from what it is inside of, so it is said here.
-    return <path d={pathD(stroke.outline, true, "straight")} fill="none" fillRule="nonzero" />;
+    return <path d={pathD(stroke.outline, true, "straight")} fill={paint} fillRule="nonzero" />;
   }
   return (
     <path
@@ -191,11 +191,9 @@ const Strokes = memo(function Strokes({
   return (
     <>
       {/* A stroke has no name of its own, and what draws it keeps nothing between renders. */}
-      {[...strokes]
-        .sort((a, b) => Number(b.kind === "brush") - Number(a.kind === "brush"))
-        .map((stroke, i) => (
-          <StrokeShape key={i} stroke={stroke} paint={fillOf(palette, stroke.colour)} />
-        ))}
+      {strokes.map((stroke, i) => (
+        <StrokeShape key={i} stroke={stroke} paint={fillOf(palette, stroke.colour)} />
+      ))}
     </>
   );
 });
