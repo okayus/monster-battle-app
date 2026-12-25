@@ -128,8 +128,8 @@ export function useFrameTime(running: boolean): number {
 }
 
 /**
- * One stroke, as what draws it: a `<path>` for a line or a fill, and a
- * `<rect>` for each rectangle of dots. The `d` of a path comes from `pathD`,
+ * One stroke, as what draws it: a `<path>` for a line, a fill or a brush, and
+ * a `<rect>` for each rectangle of dots. The `d` of a path comes from `pathD`,
  * which writes numbers and nothing else, and it goes in as an attribute:
  * there is no string here that the browser reads as markup.
  */
@@ -154,6 +154,13 @@ function StrokeShape({ stroke, paint }: { stroke: RenderableStroke; paint: strin
     );
   }
   if (stroke.kind === "fill") return <path d={pathD(stroke.points, true)} fill={paint} />;
+  if (stroke.kind === "brush") {
+    // The outline goes round some places more than once: inside a sharp bend,
+    // and where the line crosses itself. Those are painted like the rest.
+    // Under the other fill rule they would be holes, and the rule is one an
+    // element takes from what it is inside of, so it is said here.
+    return <path d={pathD(stroke.outline, true, "straight")} fill={paint} fillRule="nonzero" />;
+  }
   return (
     <path
       d={pathD(stroke.points, false)}
@@ -193,7 +200,7 @@ const Strokes = memo(function Strokes({
 
 /**
  * A line skin: a `<g>` for each part, back to front. In it, a `<path>` for
- * each line and fill, and `<rect>`s for the dots.
+ * each line, fill and brush, and `<rect>`s for the dots.
  */
 function LineSprite({
   skin,
