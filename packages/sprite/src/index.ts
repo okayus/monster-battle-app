@@ -781,17 +781,13 @@ function circlesAlong(points: readonly number[], widths: readonly number[]): Cir
 
     const from = widths[i] ?? 0;
     const to = widths[i + 1] ?? 0;
-    // The first sample of a stretch is the last of the stretch before it.
-    for (const { t, x, y } of i === 0 ? samples : samples.slice(1)) {
-      const r = (from + (to - from) * t) / 2;
+    for (const { t, x, y } of samples) {
       const before = circles.at(-1);
-      // Two circles in the same place are one circle, the bigger: there is
-      // no way from one to the other for an edge to follow.
-      if (before !== undefined && before.x === x && before.y === y) {
-        before.r = Math.max(before.r, r);
-      } else {
-        circles.push({ x, y, r });
-      }
+      // The first sample of a stretch is the last of the stretch before it.
+      // Two circles in the same place are one: there is no way from one to
+      // the other for an edge to follow.
+      if (before !== undefined && before.x === x && before.y === y) continue;
+      circles.push({ x, y, r: (from + (to - from) * t) / 2 });
     }
   }
   return circles;
@@ -986,37 +982,20 @@ function distanceToStretch(
  * (Ramer–Douglas–Peucker).
  */
 function tidied(ring: readonly number[], tolerance: number): number[] {
-  const whole: number[] = [];
-  for (let i = 0; i + 1 < ring.length; i += 2) {
-    // Adding 0 turns the -0 that rounding can give into 0.
-    const x = Math.round(ring[i] ?? 0) + 0;
-    const y = Math.round(ring[i + 1] ?? 0) + 0;
-    // Rounding brings neighbours together. No point is kept twice in a row.
-    if (whole.length >= 2 && whole.at(-2) === x && whole.at(-1) === y) continue;
-    whole.push(x, y);
-  }
-  while (whole.length >= 4 && whole[0] === whole.at(-2) && whole[1] === whole.at(-1)) {
-    whole.length -= 2;
-  }
+  // Adding 0 turns the -0 that rounding can give into 0.
+  const whole = ring.map((value) => Math.round(value) + 0);
   const count = whole.length / 2;
-  if (count <= 3) return whole;
   const x = (i: number) => whole[2 * (i % count)] ?? 0;
   const y = (i: number) => whole[2 * (i % count) + 1] ?? 0;
 
-  // A ring has no ends to hold on to. It is cut in two at its first point
-  // and at the point furthest from that one, and both are kept.
-  const fromFirst = (i: number) => Math.hypot(x(i) - x(0), y(i) - y(0));
-  let far = 1;
-  for (let i = 2; i < count; i++) {
-    if (fromFirst(i) > fromFirst(far)) far = i;
-  }
-  const keep = new Array<boolean>(count + 1).fill(false);
+  const keep = new Array<boolean>(count).fill(false);
   keep[0] = true;
-  keep[far] = true;
-  keep[count] = true;
   // Each entry is a stretch whose ends are kept and whose middle is undecided.
-  const undecided: [from: number, to: number][] = [[0, far]];
-  undecided.push([far, count]);
+  // A ring has no ends to hold on to, so the first stretch goes all the way
+  // round, from the first point to itself. It has no length, and what is
+  // furthest from it is the point furthest from the first: the ring is cut
+  // in two there.
+  const undecided: [from: number, to: number][] = [[0, count]];
   for (let next = undecided.pop(); next !== undefined; next = undecided.pop()) {
     const [from, to] = next;
     let farthest = -1;
@@ -1078,7 +1057,6 @@ export function brushOutline(points: readonly number[], widths: readonly number[
     wide.push(width);
   }
   const count = wide.length;
-  if (count === 0) return [];
 
   const circles =
     count === 1
@@ -1088,7 +1066,7 @@ export function brushOutline(points: readonly number[], widths: readonly number[
 
   const most = OUTLINE_SPEC.maxPerPoint * count + OUTLINE_SPEC.maxPerStroke;
   let outline = tidied(ring, OUTLINE_SPEC.tolerance);
-  // Twice as rough each time. Rough enough, and only two points are left.
+  // Twice as rough each time. Rough enough, and only the first point is left.
   for (let rougher = 2 * OUTLINE_SPEC.tolerance; outline.length / 2 > most; rougher *= 2) {
     outline = tidied(ring, rougher);
   }
