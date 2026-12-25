@@ -1599,7 +1599,7 @@ function parseStrokes(
       continue;
     }
 
-    const points = parsePoints(stroke.points, canvasSize, `${at}.points`);
+    const points = parsePoints(stroke.points ?? stroke.outline, canvasSize, `${at}.points`);
     if (!points.ok) return points;
     // A line can be a single point, which is a dot. A fill has to enclose something.
     const fewest = kind === "fill" ? 3 : 1;
@@ -1616,6 +1616,9 @@ function parseStrokes(
     if (kind === "brush") {
       const widths = parseWidths(stroke.widths, `${at}.widths`);
       if (!widths.ok) return widths;
+      // One width for each point. Without this, a width could be left over,
+      // or a point could have none.
+      if (widths.value.length !== got / 2) return err({ kind: "malformed", at: `${at}.widths` });
       strokes.push({ kind, colour, points: points.value, widths: widths.value });
       continue;
     }

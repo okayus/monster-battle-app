@@ -153,13 +153,24 @@ function StrokeShape({ stroke, paint }: { stroke: RenderableStroke; paint: strin
       </>
     );
   }
-  if (stroke.kind === "fill") return <path d={pathD(stroke.points, true)} fill={paint} />;
+  if (stroke.kind === "fill") {
+    return <path d={pathD(stroke.points, true)} fill={paint} fillRule="nonzero" />;
+  }
   if (stroke.kind === "brush") {
     // The outline goes round some places more than once: inside a sharp bend,
     // and where the line crosses itself. Those are painted like the rest.
     // Under the other fill rule they would be holes, and the rule is one an
     // element takes from what it is inside of, so it is said here.
-    return <path d={pathD(stroke.outline, true)} fill={paint} fillRule="nonzero" />;
+    return (
+      <path
+        d={pathD(stroke.outline, true, "straight")}
+        fill={paint}
+        stroke={paint}
+        fillRule="nonzero"
+      >
+        <title>brush</title>
+      </path>
+    );
   }
   return (
     <path
@@ -214,6 +225,8 @@ function LineSprite({
   className?: string;
 }) {
   const size = RIGS[skin.rig].canvasSize;
+  const isBrush = (stroke: RenderableStroke) => stroke.kind === "brush";
+  const brushes = skin.parts.flatMap((part) => part.strokes.filter(isBrush));
   return (
     <svg
       className={className}
@@ -230,10 +243,18 @@ function LineSprite({
             data-part={part.slot}
             transform={at === undefined ? undefined : transformOf(at)}
           >
-            <Strokes strokes={part.strokes} palette={skin.palette} />
+            <Strokes
+              strokes={part.strokes.filter((stroke) => !isBrush(stroke))}
+              palette={skin.palette}
+            />
           </g>
         );
       })}
+      {brushes.length > 0 && (
+        <g>
+          <Strokes strokes={brushes} palette={skin.palette} />
+        </g>
+      )}
     </svg>
   );
 }
