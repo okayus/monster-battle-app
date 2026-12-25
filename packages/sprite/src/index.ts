@@ -766,10 +766,11 @@ function circlesAlong(points: readonly number[], widths: readonly number[]): Cir
     const length =
       Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(x3 - x2, y3 - y2);
     const steps = Math.min(SAMPLING.maxSteps, Math.max(1, Math.ceil(length / SAMPLING.step)));
-    const samples = Array.from({ length: steps + 1 }, (_, j) => along(curve, j / steps));
+    const samples = Array.from({ length: steps + 1 }, (_, k) => along(curve, k / steps));
     // Where the curve between two samples bends away from the straight line
     // between them, one more sample goes in the middle.
-    for (let j = 0; j + 1 < samples.length && samples.length < SAMPLING.maxSamples; ) {
+    let j = 0;
+    while (j + 1 < samples.length && samples.length < SAMPLING.maxSamples) {
       const a = samples[j];
       const b = samples[j + 1];
       if (a === undefined || b === undefined) break;
