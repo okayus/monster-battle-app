@@ -57,7 +57,7 @@ export function skinRow(
     source: JSON.stringify(skin),
     // The expensive step (for a dot skin, merging cells into rectangles)
     // happens here, once, so that reading a skin never has to do it.
-    renderable: JSON.stringify(skin),
+    renderable: JSON.stringify(toRenderable(skin)),
     createdAt: now,
   };
 }
@@ -146,9 +146,7 @@ export function renderablesOf(read: Read, ids: readonly string[]): Map<string, R
  * indexed lookup and a copy.
  */
 export function storedDrawing(read: Read, id: string): string | undefined {
-  const stored = read.select({ text: skins.renderable }).from(skins).where(eq(skins.id, id)).get();
-  if (stored === undefined) return undefined;
-  return JSON.stringify(toRenderable(JSON.parse(stored.text) as Skin));
+  return read.select({ text: skins.renderable }).from(skins).where(eq(skins.id, id)).get()?.text;
 }
 
 /**

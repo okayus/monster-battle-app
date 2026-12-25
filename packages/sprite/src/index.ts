@@ -1071,7 +1071,7 @@ export function brushOutline(points: readonly number[], widths: readonly number[
   for (let rougher = 2 * OUTLINE_SPEC.tolerance; outline.length / 2 > most; rougher *= 2) {
     outline = tidied(ring, rougher);
   }
-  return outline;
+  return outline.slice(0, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -1599,7 +1599,7 @@ function parseStrokes(
       continue;
     }
 
-    const points = parsePoints(stroke.points ?? stroke.outline, canvasSize, `${at}.points`);
+    const points = parsePoints(stroke.points, canvasSize, `${at}.points`);
     if (!points.ok) return points;
     // A line can be a single point, which is a dot. A fill has to enclose something.
     const fewest = kind === "fill" ? 3 : 1;
