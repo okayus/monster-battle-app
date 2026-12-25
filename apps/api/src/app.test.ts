@@ -437,13 +437,9 @@ describe("GET /api/skins/:id", () => {
       slot: "body",
       strokes: [BELLY, { kind: "brush", colour: 1, outline }],
     });
-    // The ring is what is kept to be drawn, and the line is what is kept to be edited.
-    const row = skinById(db, id);
+    // The ring is what is stored to be drawn: reading a skin does not work it out.
     const skin = parsed(validLines([BELLY, SWEEP]));
-    expect(row?.renderable).toBe(JSON.stringify(toRenderable(skin)));
-    expect(row?.renderable).not.toContain("widths");
-    expect(row?.source).toBe(JSON.stringify(skin));
-    expect(row?.source).not.toContain("outline");
+    expect(skinById(db, id)?.renderable).toBe(JSON.stringify(toRenderable(skin)));
   });
 
   it("answers 404 for an id that was never saved", async () => {

@@ -510,8 +510,11 @@ describe("Sprite, for a skin with a brush on its rig", () => {
   it("puts a brush in the group of its part, so that it moves with it", () => {
     const hopping = poseAt(RIGS.creature, "walk", 0.3);
     const markup = renderToStaticMarkup(<Sprite skin={BRUSHED} pose={hopping} />);
-    expect(markup.indexOf(RING)).toBeGreaterThan(markup.indexOf('<g data-part="body"'));
-    expect(markup.indexOf(RING)).toBeLessThan(markup.indexOf('<g data-part="face"'));
+    const body = markup.slice(
+      markup.indexOf('<g data-part="body"'),
+      markup.indexOf('<g data-part="face"'),
+    );
+    expect(body).toContain(RING);
     // A group for each part and no other: nothing between a brush and its part's transform.
     expect(markup.match(/<g[ >]/g)).toHaveLength(BRUSHED.parts.length);
   });
