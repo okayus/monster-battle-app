@@ -45,7 +45,7 @@ function rectMarkup([x, y, w, h]: Rect | DotRect): string {
  */
 function strokeMarkup(stroke: RenderableStroke): string {
   if (stroke.kind === "dots") return stroke.rects.map(rectMarkup).join("");
-  if (stroke.kind === "brush") return `<path d="${pathD(stroke.outline, true, "straight")}"/>`;
+  if (stroke.kind === "brush") return "";
   const d = pathD(stroke.points, stroke.kind === "fill");
   if (stroke.kind === "fill") return `<path d="${d}"/>`;
   return `<path d="${d}" fill="none" stroke="#000" stroke-width="${Number(stroke.width)}"/>`;

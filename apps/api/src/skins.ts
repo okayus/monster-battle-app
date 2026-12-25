@@ -54,7 +54,7 @@ export function skinRow(
     ownerId,
     name: skin.name,
     formatVersion: skin.formatVersion,
-    source: JSON.stringify(skin),
+    source: JSON.stringify(toRenderable(skin)),
     // The expensive step (for a dot skin, merging cells into rectangles)
     // happens here, once, so that reading a skin never has to do it.
     renderable: JSON.stringify(toRenderable(skin)),

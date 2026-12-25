@@ -1616,9 +1616,6 @@ function parseStrokes(
     if (kind === "brush") {
       const widths = parseWidths(stroke.widths, `${at}.widths`);
       if (!widths.ok) return widths;
-      // One width for each point. Without this, a width could be left over,
-      // or a point could have none.
-      if (widths.value.length !== got / 2) return err({ kind: "malformed", at: `${at}.widths` });
       strokes.push({ kind, colour, points: points.value, widths: widths.value });
       continue;
     }
