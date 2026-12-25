@@ -91,6 +91,5 @@ export function shapesOf(drawings: ReadonlyMap<string, RenderableSkin>): Shapes 
  */
 export function likenesses(shapes: Shapes, lines: readonly Line[]): Likeness[] {
   // Left alone, the library hands back its best sixty. Every skin gets a place.
-  const found = match(shapes, lines, { limit: shapes.ids.length });
-  return [...found].sort((a, b) => shapes.ids.indexOf(a.id) - shapes.ids.indexOf(b.id));
+  return match(shapes, lines, { limit: shapes.ids.length });
 }

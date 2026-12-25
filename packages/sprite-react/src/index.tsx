@@ -191,11 +191,9 @@ const Strokes = memo(function Strokes({
   return (
     <>
       {/* A stroke has no name of its own, and what draws it keeps nothing between renders. */}
-      {strokes
-        .filter((stroke) => stroke.kind !== "fill" || !strokes.some((s) => s.kind === "brush"))
-        .map((stroke, i) => (
-          <StrokeShape key={i} stroke={stroke} paint={fillOf(palette, stroke.colour)} />
-        ))}
+      {strokes.map((stroke, i) => (
+        <StrokeShape key={i} stroke={stroke} paint={fillOf(palette, stroke.colour)} />
+      ))}
     </>
   );
 });
