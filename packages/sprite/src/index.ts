@@ -1071,7 +1071,7 @@ export function brushOutline(points: readonly number[], widths: readonly number[
   for (let rougher = 2 * OUTLINE_SPEC.tolerance; outline.length / 2 > most; rougher *= 2) {
     outline = tidied(ring, rougher);
   }
-  return outline.slice(0, 0);
+  return outline;
 }
 
 // ---------------------------------------------------------------------------

@@ -146,7 +146,7 @@ export function renderablesOf(read: Read, ids: readonly string[]): Map<string, R
  * indexed lookup and a copy.
  */
 export function storedDrawing(read: Read, id: string): string | undefined {
-  return read.select({ text: skins.renderable }).from(skins).where(eq(skins.id, id)).get()?.text;
+  return read.select({ text: skins.source }).from(skins).where(eq(skins.id, id)).get()?.text;
 }
 
 /**
