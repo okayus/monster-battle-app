@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { pathD } from "@mba/sprite";
+import { brushOutline, pathD } from "@mba/sprite";
 import type {
   DotRect,
   Rect,
@@ -139,6 +139,14 @@ const DISC = linesOf([{ kind: "fill", colour: 1, points: circle(512, 512, 380) }
 const MAST = linesOf([{ kind: "line", colour: 1, width: 32, points: [512, 60, 512, 960] }]);
 /** And a ring painted in dots. */
 const BEADS = linesOf([{ kind: "dots", colour: 1, rects: ringOfDots() }]);
+/** And one drawn with a brush as wide as the pen: the ring round it, as it is stored to be drawn. */
+const BAND = linesOf([
+  {
+    kind: "brush",
+    colour: 1,
+    outline: brushOutline(circle(512, 512, 380), new Array<number>(16).fill(32)),
+  },
+]);
 
 const SKINS = new Map([
   ["ball", BALL],
@@ -277,6 +285,19 @@ describe("outlineMarkup", () => {
     );
   });
 
+  it("writes a brush as one path round its outline, with straight edges, filled as a fill is", () => {
+    const skin = linesOf([
+      { kind: "line", colour: 1, width: 16, points: [10, 20, 30, 40] },
+      { kind: "brush", colour: 2, outline: [300, 500, 500, 440, 700, 500, 500, 560] },
+    ]);
+    expect(outlineMarkup(skin)).toBe(
+      '<svg viewBox="0 0 1024 1024">' +
+        '<path d="M10 20L30 40" fill="none" stroke="#000" stroke-width="16"/>' +
+        '<path d="M300 500L500 440L700 500L500 560Z"/>' +
+        "</svg>",
+    );
+  });
+
   it("is the same for a skin drawn in lines of other colours", () => {
     const inOne = linesOf([{ kind: "line", colour: 1, width: 16, points: [1, 2, 3, 4] }]);
     const inTwo = linesOf([{ kind: "line", colour: 2, width: 16, points: [1, 2, 3, 4] }]);
@@ -317,6 +338,15 @@ describe("outlineMarkup, handed strokes that lie about their type", () => {
     const stroked = ' fill="none" stroke="#000" stroke-width="[A-Za-z0-9.+-]+"';
     const path = `<path d="[A-Za-z0-9 .+-]*"(${stroked})?/>`;
     expect(markup).toMatch(new RegExp(`^<svg viewBox="0 0 1024 1024">(${path}){3}</svg>$`));
+  });
+
+  it("writes the outline of a brush as numerals too", () => {
+    const hostile = [
+      { kind: "brush", colour: 1, outline: ['1"/><script>alert(1)</script>', "2", {}, null, 5, 6] },
+    ] as unknown as RenderableStroke[];
+    expect(outlineMarkup(linesOf(hostile))).toBe(
+      '<svg viewBox="0 0 1024 1024"><path d="MNaN 2LNaN 0L5 6Z"/></svg>',
+    );
   });
 
   it("writes the rectangles of dots as numerals too", () => {
@@ -407,6 +437,18 @@ describe("likenesses", () => {
       ]),
     );
     expect(idsOf(likenesses(drawn, A_RING))[0]).toBe("beads");
+    expect(idsOf(likenesses(drawn, A_STROKE_DOWN))[0]).toBe("mast");
+  });
+
+  it("compares a brush by its outline too", () => {
+    const drawn = shapesOf(
+      new Map<string, RenderableSkin>([
+        ["band", BAND],
+        ["mast", MAST],
+        ["table", TABLE],
+      ]),
+    );
+    expect(idsOf(likenesses(drawn, A_RING))[0]).toBe("band");
     expect(idsOf(likenesses(drawn, A_STROKE_DOWN))[0]).toBe("mast");
   });
 

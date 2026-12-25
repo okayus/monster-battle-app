@@ -5,9 +5,11 @@ import {
   CELLS_PER_FRAME,
   CLIP_IDS,
   LINE_SPEC,
+  OUTLINE_SPEC,
   PART_SLOTS,
   RIGS,
   SKIN_SPEC,
+  brushOutline,
   coloursOf,
   composeAppearance,
   expandFrame,
@@ -41,6 +43,7 @@ import type {
   RenderableDotSkin,
   RenderableLineSkin,
   RenderableSkin,
+  RenderableStroke,
   Rig,
   RigId,
   RigSlot,
@@ -1101,6 +1104,14 @@ function dotsAt(cells: number[] = [3, 4, 4, 4], colour = 2): Stroke {
   return { kind: "dots", colour, cells };
 }
 
+/** A brush in the first colour: thin at both ends and wide between, unless told otherwise. */
+function brush(
+  points: number[] = [100, 100, 200, 150, 300, 100],
+  widths: number[] = [8, 32, 8],
+): Stroke {
+  return { kind: "brush", colour: 1, points, widths };
+}
+
 function slotsOf(rig: RigId): string[] {
   return RIGS[rig].parts.map((part) => part.slot);
 }
@@ -1202,6 +1213,27 @@ describe("parseSkin, for a skin drawn in lines", () => {
     expect(acceptedLines(bodyDrawn([hostile])).parts[2]?.strokes).toEqual([dotsAt()]);
   });
 
+  it("takes a brush among the lines: a line with a width for each of its points", () => {
+    const strokes = [line(), brush(), dotsAt()];
+    expect(acceptedLines(bodyDrawn(strokes)).parts[2]?.strokes).toEqual(strokes);
+  });
+
+  it("takes a brush of a single point, and the thinnest and the widest a brush may be", () => {
+    const edge = RIGS.humanoid.canvasSize;
+    const strokes = [brush([5, 5], [1]), brush([0, 0, edge, edge], [1, LINE_SPEC.maxStrokeWidth])];
+    expect(acceptedLines(bodyDrawn(strokes)).parts[2]?.strokes).toEqual(strokes);
+  });
+
+  it("keeps nothing for a brush that a brush does not have: no one width, no outline, no path", () => {
+    const hostile = { ...brush(), width: 16, outline: [0, 0, 9, 0, 9, 9], d: "M0 0", onload: "x" };
+    expect(acceptedLines(bodyDrawn([hostile])).parts[2]?.strokes).toEqual([brush()]);
+  });
+
+  it("keeps no widths for a line, which has one width", () => {
+    const skin = acceptedLines(bodyDrawn([{ ...line(), widths: [8, 32, 8] }]));
+    expect(skin.parts[2]?.strokes).toEqual([line()]);
+  });
+
   describe("refuses", () => {
     it.each([
       ["a rig there is not", "dragon"],
@@ -1290,6 +1322,21 @@ describe("parseSkin, for a skin drawn in lines", () => {
       // A dot is one colour: the second stroke to name it is the one refused.
       ["a dot in two colours", [dotsAt(), dotsAt([9, 9, 4, 4], 1)], `${BODY}[1].cells[2]`],
       ["a dot named again after a line", [dotsAt(), line(), dotsAt([3, 4])], `${BODY}[2].cells[0]`],
+      ["a brush with no widths", [{ ...brush(), widths: undefined }], `${BODY}[0].widths`],
+      ["a brush with a line's one width", [{ ...line(), kind: "brush" }], `${BODY}[0].widths`],
+      ["widths that are a path", [{ ...brush(), widths: "M0 0L10 10" }], `${BODY}[0].widths`],
+      ["a point of a brush with no width", [brush([1, 1, 2, 2], [8])], `${BODY}[0].widths`],
+      ["a width of a brush with no point", [brush([1, 1, 2, 2], [8, 8, 8])], `${BODY}[0].widths`],
+      ["a brush of no width at a point", [brush([1, 1, 2, 2], [8, 0])], `${BODY}[0].widths[1]`],
+      [
+        "a brush wider at a point than a line may be",
+        [brush([1, 1], [LINE_SPEC.maxStrokeWidth + 1])],
+        `${BODY}[0].widths[0]`,
+      ],
+      ["a brush width that is not whole", [brush([1, 1], [2.5])], `${BODY}[0].widths[0]`],
+      ["a brush width that is text", [{ ...brush([1, 1]), widths: ["8"] }], `${BODY}[0].widths[0]`],
+      ["a brush point after the canvas ends", [brush([10, 1025], [8])], `${BODY}[0].points[1]`],
+      ["a brush with no points", [{ ...brush(), points: undefined }], `${BODY}[0].points`],
       ["a second stroke that is wrong", [line(), { ...line(), kind: "curve" }], `${BODY}[1].kind`],
     ])("%s", (_label, strokes, at) => {
       expect(rejection(bodyDrawn(strokes))).toEqual({ kind: "malformed", at });
@@ -1320,6 +1367,8 @@ describe("parseSkin, for a skin drawn in lines", () => {
       ["a fill that encloses nothing", { kind: "fill", colour: 1, points: [0, 0, 10, 10] }, 4],
       ["a stroke of no dots", dotsAt([]), 0],
       ["a dot with no row", dotsAt([1, 2, 3]), 3],
+      ["a brush of no points", brush([], []), 0],
+      ["a point of a brush with no y", brush([1, 2, 3], [8]), 3],
     ])("%s", (_label, stroke, got) => {
       expect(rejection(bodyDrawn([line(), stroke]))).toEqual({
         kind: "bad_point_count",
@@ -1374,12 +1423,18 @@ describe("pathD", () => {
     expect(pathD([0, 0, 1, 0, 2, 0], false)).toBe("M0 0C0.17 0 0.67 0 1 0C1.33 0 1.83 0 2 0");
   });
 
+  it("joins the points with straight lines when it is asked to, with no curve between them", () => {
+    expect(pathD([0, 0, 10, 0, 10, 10], true, "straight")).toBe("M0 0L10 0L10 10Z");
+    expect(pathD([0, 0, 10, 0, 10, 10], false, "straight")).toBe("M0 0L10 0L10 10");
+  });
+
   it("writes the text of numbers and nothing else, whatever it is handed", () => {
     // What a response could hold if it had not come from this server. The
     // type says numbers, and the function does not count on it.
     const hostile = ['"><script>', "10", null, {}, 5, 6, 7, 8] as unknown as number[];
     for (const closed of [false, true]) {
       expect(pathD(hostile, closed)).toMatch(/^[A-Za-z0-9 .+-]+$/);
+      expect(pathD(hostile, closed, "straight")).toMatch(/^[A-Za-z0-9 .+-]+$/);
     }
   });
 });
@@ -1506,6 +1561,381 @@ describe("toRenderable, for dots painted on a rig", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Brushes
+// ---------------------------------------------------------------------------
+
+type Circle = [x: number, y: number, r: number];
+type Place = [x: number, y: number];
+
+/**
+ * How many times a ring goes round a place. A ring that is filled wherever it
+ * goes round paints the places where this is not 0.
+ */
+function turnsAround(ring: readonly number[], x: number, y: number): number {
+  let turns = 0;
+  const count = ring.length / 2;
+  for (let i = 0; i < count; i++) {
+    const next = (i + 1) % count;
+    const ax = ring[2 * i] ?? 0;
+    const ay = ring[2 * i + 1] ?? 0;
+    const bx = ring[2 * next] ?? 0;
+    const by = ring[2 * next + 1] ?? 0;
+    const side = (bx - ax) * (y - ay) - (x - ax) * (by - ay);
+    if (ay <= y && by > y && side > 0) turns++;
+    if (ay > y && by <= y && side < 0) turns--;
+  }
+  return turns;
+}
+
+/**
+ * The shape a brush stands for, as circles two units apart at most along the
+ * curve through its points. No two points in a row may be in the same place.
+ *
+ * Worked out another way than `brushOutline` does it, so that the two can be
+ * held against each other. The curve is the same, written as its definition:
+ * a Catmull-Rom spline whose knots are the square root of the distance apart
+ * (Barry and Goldman's pyramid), with a point mirrored past either end.
+ */
+function circlesOf(points: readonly number[], widths: readonly number[]): Circle[] {
+  const count = widths.length;
+  const x = (i: number) => points[2 * i] ?? 0;
+  const y = (i: number) => points[2 * i + 1] ?? 0;
+  if (count === 1) return [[x(0), y(0), (widths[0] ?? 0) / 2]];
+
+  const place = (i: number): Place => {
+    if (i < 0) return [2 * x(0) - x(1), 2 * y(0) - y(1)];
+    if (i >= count) return [2 * x(count - 1) - x(count - 2), 2 * y(count - 1) - y(count - 2)];
+    return [x(i), y(i)];
+  };
+  const gap = (a: Place, b: Place) => Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1]));
+  /** Where the straight line through `a` at `ta` and `b` at `tb` is at `t`. */
+  const mix = (a: Place, b: Place, ta: number, tb: number, t: number): Place => [
+    ((tb - t) * a[0] + (t - ta) * b[0]) / (tb - ta),
+    ((tb - t) * a[1] + (t - ta) * b[1]) / (tb - ta),
+  ];
+
+  const circles: Circle[] = [];
+  for (let i = 0; i + 1 < count; i++) {
+    const p0 = place(i - 1);
+    const p1 = place(i);
+    const p2 = place(i + 1);
+    const p3 = place(i + 2);
+    const t1 = gap(p0, p1);
+    const t2 = t1 + gap(p1, p2);
+    const t3 = t2 + gap(p2, p3);
+    const from = widths[i] ?? 0;
+    const to = widths[i + 1] ?? 0;
+    const steps = Math.max(8, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 2));
+    for (let s = 0; s <= steps; s++) {
+      const u = s / steps;
+      const t = t1 + (t2 - t1) * u;
+      const a1 = mix(p0, p1, 0, t1, t);
+      const a2 = mix(p1, p2, t1, t2, t);
+      const a3 = mix(p2, p3, t2, t3, t);
+      const b1 = mix(a1, a2, 0, t2, t);
+      const b2 = mix(a2, a3, t1, t3, t);
+      const [cx, cy] = mix(b1, b2, t1, t2, t);
+      circles.push([cx, cy, (from + (to - from) * u) / 2]);
+    }
+  }
+  return circles;
+}
+
+/** How far outside every circle a place is. Below 0, it is inside one. */
+function outside(circles: readonly Circle[], x: number, y: number): number {
+  let least = Infinity;
+  for (const [cx, cy, r] of circles) {
+    least = Math.min(least, Math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) - r);
+  }
+  return least;
+}
+
+/** How far from the edge of a brush its outline may be, in canvas units. */
+const SLACK = 1;
+
+/**
+ * The places an outline paints that are more than `SLACK` outside its brush,
+ * and the ones it leaves bare that are more than `SLACK` inside, each with
+ * how far outside the brush it is.
+ *
+ * Looked for on a grid over the brush, and just inside and just outside the
+ * rim of its circles: an outline that cuts a corner, or leaves one out, is
+ * wrong there first.
+ */
+function misplaced(
+  points: readonly number[],
+  widths: readonly number[],
+): [x: number, y: number, away: number][] {
+  const ring = brushOutline(points, widths);
+  const circles = circlesOf(points, widths);
+  const wrong: [x: number, y: number, away: number][] = [];
+  const look = (x: number, y: number): void => {
+    const away = outside(circles, x, y);
+    const painted = turnsAround(ring, x, y) !== 0;
+    if (Math.abs(away) > SLACK && painted !== away < 0) wrong.push([x, y, away]);
+  };
+
+  const left = Math.min(...circles.map(([cx, , r]) => cx - r));
+  const right = Math.max(...circles.map(([cx, , r]) => cx + r));
+  const top = Math.min(...circles.map(([, cy, r]) => cy - r));
+  const bottom = Math.max(...circles.map(([, cy, r]) => cy + r));
+  const step = Math.max(right - left, bottom - top) / 32;
+  for (let y = top - 2 * SLACK; y <= bottom + 2 * SLACK; y += step) {
+    for (let x = left - 2 * SLACK; x <= right + 2 * SLACK; x += step) look(x, y);
+  }
+
+  // Every third circle: the next one's rim is six units along at most.
+  for (let i = 0; i < circles.length; i += 3) {
+    const [cx, cy, r] = circles[i] ?? [0, 0, 0];
+    const around = Math.max(8, Math.ceil((2 * Math.PI * r) / 5));
+    for (let k = 0; k < around; k++) {
+      const angle = (2 * Math.PI * k) / around;
+      for (const reach of [r - SLACK - 0.01, r + SLACK + 0.01]) {
+        if (reach > 0) look(cx + reach * Math.cos(angle), cy + reach * Math.sin(angle));
+      }
+    }
+  }
+  return wrong;
+}
+
+/** `count` points along a path, as a stroke holds them. `at` is given how far along, from 0 to 1. */
+function along(count: number, at: (u: number) => Place): number[] {
+  return Array.from({ length: count }, (_, i) => at(i / (count - 1)).map(Math.round)).flat();
+}
+
+/** A stroke's points from its other end. */
+function backwards(points: readonly number[]): number[] {
+  const turned: number[] = [];
+  for (let i = points.length - 2; i >= 0; i -= 2) turned.push(points[i] ?? 0, points[i + 1] ?? 0);
+  return turned;
+}
+
+/** A figure of eight, begun and ended short of its middle: the line crosses itself there once. */
+const EIGHT = along(20, (u) => {
+  const turn = 2 * Math.PI * (0.7 * u - 0.1);
+  return [512 + 300 * Math.sin(turn), 512 + 200 * Math.sin(2 * turn)];
+});
+
+/**
+ * Lines a pen could draw, each with a width for every point. None needs more
+ * points than its cap, so each is drawn as finely as an outline is.
+ */
+const DRAWN: [name: string, points: number[], widths: number[]][] = [
+  ["a single point", [500, 500], [64]],
+  ["a straight line", [200, 500, 800, 500], [64, 64]],
+  ["a line that swells from one end to the other", [200, 300, 800, 700], [8, 96]],
+  ["an arch", [150, 800, 320, 480, 500, 250, 680, 480, 850, 800], [40, 40, 40, 40, 40]],
+  [
+    "a line that turns back beside itself",
+    [200, 400, 500, 400, 800, 400, 880, 500, 800, 600, 500, 600, 200, 600],
+    [60, 60, 60, 60, 60, 60, 60],
+  ],
+  [
+    "a corner sharper than the line is wide",
+    [
+      ...along(7, (u) => [200 + 300 * u, 800 - 600 * u]),
+      ...along(6, (u) => [510 + 50 * u, 300 + 500 * u]),
+    ],
+    new Array<number>(13).fill(50),
+  ],
+  ["a figure of eight, which crosses itself", EIGHT, new Array<number>(20).fill(40)],
+  [
+    "a wave pressed harder in the middle",
+    along(16, (u) => [100 + 820 * u, 512 + 260 * Math.sin(2 * Math.PI * u)]),
+    Array.from({ length: 16 }, (_, i) => Math.round(4 + 76 * Math.sin((Math.PI * i) / 15))),
+  ],
+  [
+    // Wider at the second point than the two are apart: the first circle is inside the second.
+    "a line pressed down hard before it has gone anywhere",
+    [300, 500, 304, 502, 330, 520, 500, 600, 700, 560],
+    [2, 60, 90, 90, 10],
+  ],
+  [
+    "a curl tighter than the line is wide",
+    along(14, (u) => [500 + 25 * Math.cos(5 * u) + 200 * u, 500 + 25 * Math.sin(5 * u)]),
+    new Array<number>(14).fill(70),
+  ],
+  // The ends lean in as far as the widths do: the wide one is most of a disc.
+  ["a short line that swells fast", [400, 500, 448, 500], [40, 128]],
+  ["a line pressed hard at one point", [300, 500, 400, 500, 500, 500], [4, 120, 4]],
+  ["a line that goes back over itself", [200, 500, 600, 500, 300, 500], [40, 40, 40]],
+  [
+    "a line that doubles back, pressed lighter on the way",
+    [200, 500, 483, 500, 341, 487],
+    [45, 53, 23],
+  ],
+  [
+    // Each stretch leaves one point and comes to the next the same way: it bends twice.
+    "a thin line in a few long strides",
+    [300, 500, 424, 553, 531, 530, 648, 578, 789, 647],
+    [5, 5, 5, 5, 5],
+  ],
+  // The pen presses down as it stops: the circles there are inside one another.
+  ["a line that ends in a dab", [500, 500, 530, 500, 528, 502], [20, 64, 20]],
+  [
+    "a line pressed hard before and after a short way back",
+    [500, 500, 560, 520, 557, 522],
+    [64, 20, 64],
+  ],
+  // Three points and back to the first: every stretch is a third of the way round.
+  ["a small loop", [520, 500, 490, 517, 490, 483, 520, 500], [20, 20, 20, 20]],
+];
+
+describe("brushOutline", () => {
+  const capOf = (points: number) => OUTLINE_SPEC.maxPerPoint * points + OUTLINE_SPEC.maxPerStroke;
+
+  it("is nothing for no points", () => {
+    expect(brushOutline([], [])).toEqual([]);
+  });
+
+  it("draws a straight line of one width as a band, with half a disc on either end", () => {
+    const ring = brushOutline([200, 500, 800, 500], [64, 64]);
+    const xs = ring.filter((_, i) => i % 2 === 0);
+    const ys = ring.filter((_, i) => i % 2 === 1);
+    // Half the width past either end, and half the width to either side.
+    expect([Math.min(...xs), Math.max(...xs)]).toEqual([168, 832]);
+    expect([Math.min(...ys), Math.max(...ys)]).toEqual([468, 532]);
+    // The two long sides are one edge each: the ends of both are in the ring.
+    const corners = xs.map((x, i) => `${x},${ys[i] ?? 0}`);
+    for (const corner of ["200,468", "800,468", "800,532", "200,532"]) {
+      expect(corners).toContain(corner);
+    }
+  });
+
+  it.each(DRAWN)("paints the shape of %s, and nothing else", (_name, points, widths) => {
+    expect(misplaced(points, widths)).toEqual([]);
+    // The same shape, drawn from its other end.
+    expect(misplaced(backwards(points), [...widths].reverse())).toEqual([]);
+  });
+
+  it("goes round a place once for each time the line passes over it", () => {
+    const ring = brushOutline(EIGHT, new Array<number>(20).fill(40));
+    // Where the line crosses itself. Filled by the other rule, this would be a hole.
+    expect(Math.abs(turnsAround(ring, 512, 512))).toBe(2);
+    expect(Math.abs(turnsAround(ring, 812, 512))).toBe(1);
+    expect(turnsAround(ring, 512, 300)).toBe(0);
+  });
+
+  it("is whole numbers, and no more of them than its cap, whatever the line", () => {
+    const rand = mulberry32(16);
+    const size = RIGS.humanoid.canvasSize;
+    for (let round = 0; round < 60; round++) {
+      const points: number[] = [];
+      const widths: number[] = [];
+      let places = 0;
+      for (let i = Math.floor(rand() * 24); i >= 0; i--) {
+        // Anywhere on the canvas, however far from the point before, and now and then on top of it.
+        const stays = places > 0 && rand() < 0.1;
+        const x = stays ? (points.at(-2) ?? 0) : Math.floor(rand() * (size + 1));
+        const y = stays ? (points.at(-1) ?? 0) : Math.floor(rand() * (size + 1));
+        if (x !== points.at(-2) || y !== points.at(-1)) places++;
+        points.push(x, y);
+        widths.push(1 + Math.floor(rand() * LINE_SPEC.maxStrokeWidth));
+      }
+
+      const ring = brushOutline(points, widths);
+      expect(ring.every(Number.isInteger)).toBe(true);
+      expect(ring.length % 2).toBe(0);
+      expect(ring.length / 2).toBeLessThanOrEqual(capOf(places));
+    }
+  });
+
+  it("writes nought as nought, never as minus nought", () => {
+    // Rounding gives minus nought for anything from -0.5 up to 0, as at the left and the top
+    // of this dot. JSON has none, so what is stored would not be what was worked out.
+    const ring = brushOutline([0, 0], [1]);
+    expect(ring).toContain(0);
+    expect(ring.some((value) => Object.is(value, -0))).toBe(false);
+  });
+
+  it("keeps the weight of a straight line eight units wide or more, whichever way it runs", () => {
+    /** The area inside a ring that does not cross itself. */
+    const areaOf = (ring: readonly number[]): number => {
+      let twice = 0;
+      for (let i = 0; i < ring.length; i += 2) {
+        const next = (i + 2) % ring.length;
+        twice += (ring[i] ?? 0) * (ring[next + 1] ?? 0) - (ring[next] ?? 0) * (ring[i + 1] ?? 0);
+      }
+      return Math.abs(twice) / 2;
+    };
+    for (const width of [8, 16, 64]) {
+      for (const length of [40, 150, 400]) {
+        for (let degrees = 0; degrees < 360; degrees += 3) {
+          const angle = (degrees * Math.PI) / 180;
+          const x = Math.round(500 + length * Math.cos(angle));
+          const y = Math.round(500 + length * Math.sin(angle));
+          // A band as long as the line and a disc for its two ends.
+          const line = Math.hypot(x - 500, y - 500) * width + (Math.PI * width * width) / 4;
+          const share = areaOf(brushOutline([500, 500, x, y], [width, width])) / line;
+          expect(share).toBeGreaterThan(0.8);
+          expect(share).toBeLessThan(1.2);
+        }
+      }
+    }
+  });
+
+  it("takes two points in the same place for one, as wide as the wider of them", () => {
+    expect(brushOutline([5, 5, 5, 5], [10, 30])).toEqual(brushOutline([5, 5], [30]));
+    expect(brushOutline([5, 5, 5, 5], [30, 10])).toEqual(brushOutline([5, 5], [30]));
+    expect(brushOutline([0, 0, 50, 0, 50, 0, 100, 0], [10, 4, 40, 10])).toEqual(
+      brushOutline([0, 0, 50, 0, 100, 0], [10, 40, 10]),
+    );
+  });
+
+  it("reaches past the edge of the canvas where a wide line runs along it", () => {
+    const edge = RIGS.humanoid.canvasSize;
+    const ring = brushOutline([0, 0, edge, 0], [128, 128]);
+    expect(Math.min(...ring)).toBe(-64);
+    expect(Math.max(...ring)).toBe(edge + 64);
+  });
+});
+
+describe("toRenderable, for a brush on a rig", () => {
+  const strokesOf = (strokes: Stroke[]) =>
+    toRenderable(acceptedLines(bodyDrawn(strokes))).parts[2]?.strokes;
+  const outline = brushOutline([100, 100, 200, 150, 300, 100], [8, 32, 8]);
+
+  it("turns a brush into its outline", () => {
+    expect(outline.length).toBeGreaterThan(6);
+    expect(strokesOf([brush()])).toEqual([{ kind: "brush", colour: 1, outline }]);
+  });
+
+  it("keeps the points and the widths out of what is drawn, and the outline out of what is stored", () => {
+    const skin = acceptedLines(bodyDrawn([brush()]));
+    expect(JSON.stringify(skin)).not.toContain("outline");
+    const drawn = JSON.stringify(toRenderable(skin));
+    expect(drawn).not.toContain("points");
+    expect(drawn).not.toContain("widths");
+  });
+
+  it("leaves the lines, fills and dots among the brushes as they are drawn, in the order they were made", () => {
+    const dot = RIGS.humanoid.canvasSize / LINE_SPEC.dotsPerSide;
+    const fill: Stroke = { kind: "fill", colour: 2, points: [0, 0, 9, 0, 9, 9] };
+    expect(strokesOf([line(), brush(), fill, dotsAt([0, 0])])).toEqual([
+      line(),
+      { kind: "brush", colour: 1, outline },
+      fill,
+      { kind: "dots", colour: 2, rects: [[0, 0, dot, dot]] },
+    ]);
+  });
+
+  it("has nothing to draw a brush from but its outline", () => {
+    /** Stands in for anything that draws a stroke. */
+    const draw = (stroke: RenderableStroke): RenderableStroke => stroke;
+    const [drawn] = strokesOf([brush()]) ?? [];
+    if (drawn === undefined) throw new Error("a brush went in");
+    expect(draw(drawn)).toBe(drawn);
+
+    // Never called: checked by `tsc`, as in the test for parseSkin above.
+    const attempts = (stored: Extract<Stroke, { kind: "brush" }>): void => {
+      // @ts-expect-error — a brush as it is stored has no outline, and its points are not one
+      draw(stored);
+    };
+    expect(attempts).toBeTypeOf("function");
+  });
+});
+
 describe("a look with a line skin in it", () => {
   const dots = drawnSkin(5, PALETTE_A);
   const lines = toRenderable(acceptedLines(validLines()));
@@ -1544,6 +1974,11 @@ describe("a look with a line skin in it", () => {
   it("offers the colours its dots are painted in", () => {
     const dotted = toRenderable(acceptedLines(bodyDrawn([dotsAt()])));
     expect(coloursOf(dotted)).toEqual([LINE_PALETTE[1]]);
+  });
+
+  it("offers the colours its brushes are painted in", () => {
+    const brushed = toRenderable(acceptedLines(bodyDrawn([{ ...brush(), colour: 2 }])));
+    expect(coloursOf(brushed)).toEqual([LINE_PALETTE[1]]);
   });
 });
 
