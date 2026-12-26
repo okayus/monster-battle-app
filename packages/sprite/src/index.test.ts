@@ -1841,6 +1841,18 @@ describe("brushOutline", () => {
     }
   });
 
+  it("is done with a line that turns back at every point in a time that grows with its points", () => {
+    // From side to side of the canvas, 1,600 times. Thinned all at once, the ring of this line
+    // takes the square of its points: ten seconds. Thinned a run at a time, it takes a tenth of
+    // a second. Three seconds is far from both.
+    const size = RIGS.humanoid.canvasSize;
+    const points = Array.from({ length: 1600 }, (_, i) => [(i % 2) * size, Math.floor(i / 6)]);
+    const widths = points.map((_, i) => (i % 2 === 0 ? 32 : 128));
+    const started = Date.now();
+    brushOutline(points.flat(), widths);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
   it("writes nought as nought, never as minus nought", () => {
     // Rounding gives minus nought for anything from -0.5 up to 0, as at the left and the top
     // of this dot. JSON has none, so what is stored would not be what was worked out.

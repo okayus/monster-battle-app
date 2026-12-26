@@ -978,9 +978,19 @@ function distanceToStretch(
 }
 
 /**
+ * How many points of a ring are thinned together. Thinning cuts a stretch in
+ * two at the point furthest from it. Where every cut leaves one long piece
+ * and one short one, as on the ring of a line that turns back at every point,
+ * the work is the square of the points. In a run it is the square of this
+ * number at most, so the work for a ring grows with its length.
+ */
+const RUN = 64;
+
+/**
  * A ring as whole numbers, with the points it can do without taken out: the
  * ones within `tolerance` of the straight line their neighbours make
- * (Ramer–Douglas–Peucker).
+ * (Ramer–Douglas–Peucker). It is thinned a run of `RUN` points at a time, and
+ * the first point of every run is kept.
  */
 function tidied(ring: readonly number[], tolerance: number): number[] {
   // Adding 0 turns the -0 that rounding can give into 0.
@@ -990,13 +1000,16 @@ function tidied(ring: readonly number[], tolerance: number): number[] {
   const y = (i: number) => whole[2 * (i % count) + 1] ?? 0;
 
   const keep = new Array<boolean>(count).fill(false);
-  keep[0] = true;
   // Each entry is a stretch whose ends are kept and whose middle is undecided.
-  // A ring has no ends to hold on to, so the first stretch goes all the way
-  // round, from the first point to itself. It has no length, and what is
-  // furthest from it is the point furthest from the first: the ring is cut
-  // in two there.
-  const undecided: [from: number, to: number][] = [[0, count]];
+  // A ring has no ends to hold on to, so the last run ends on the first
+  // point. A ring of one run goes all the way round, from the first point to
+  // itself. That stretch has no length, and what is furthest from it is the
+  // point furthest from the first: the ring is cut in two there.
+  const undecided: [from: number, to: number][] = [];
+  for (let from = 0; from < count; from += RUN) {
+    keep[from] = true;
+    undecided.push([from, Math.min(from + RUN, count)]);
+  }
   for (let next = undecided.pop(); next !== undefined; next = undecided.pop()) {
     const [from, to] = next;
     let farthest = -1;
@@ -1067,9 +1080,11 @@ export function brushOutline(points: readonly number[], widths: readonly number[
 
   const most = OUTLINE_SPEC.maxPerPoint * count + OUTLINE_SPEC.maxPerStroke;
   let outline = tidied(ring, OUTLINE_SPEC.tolerance);
-  // Twice as rough each time. Rough enough, and only the first point is left.
+  // Twice as rough each time, on what the time before left. Rough enough, and
+  // a run keeps its first point alone: each time leaves fewer points than the
+  // last, down to the first point of the ring.
   for (let rougher = 2 * OUTLINE_SPEC.tolerance; outline.length / 2 > most; rougher *= 2) {
-    outline = tidied(ring, rougher);
+    outline = tidied(outline, rougher);
   }
   return outline;
 }
