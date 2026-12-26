@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { LINE_SPEC, RIGS, SKIN_SPEC, parseSkin, toRenderable } from "@mba/sprite";
+import {
+  LINE_SPEC,
+  PART_SLOTS,
+  RIGS,
+  SKIN_SPEC,
+  brushOutline,
+  parseSkin,
+  toRenderable,
+} from "@mba/sprite";
 import type { LineSkin, RigSlot, Stroke } from "@mba/sprite";
 
 import {
@@ -12,22 +20,28 @@ import {
   currentStrokes,
   dotsTo,
   draw,
+  drawBrush,
   drawn,
   eraseAt,
+  fromDraft,
   fromSkin,
   fullness,
   goOver,
   isBlank,
   lineTo,
   newPen,
+  outlinesInPieces,
   pickColour,
   pickTool,
   pickWidth,
   redo,
   rename,
+  saysHowHard,
   selectPart,
   shortcutOf,
   thinned,
+  thinnedBrush,
+  toDraft,
   toSkin,
   toolInHand,
   touches,
@@ -35,6 +49,7 @@ import {
   trailTo,
   undo,
   whyNotSaved,
+  widthUnder,
 } from "./model.js";
 import type { PenState, Trail } from "./model.js";
 
@@ -107,8 +122,76 @@ function distanceTo(line: readonly number[], x: number, y: number): number {
   return nearest;
 }
 
+/**
+ * How far a point of a brush is from the nearest stretch of another: how far
+ * its place is from the nearest place on the stretch, and how far its half
+ * width is from the half width there, added.
+ */
+function awayFrom(
+  brush: { points: readonly number[]; widths: readonly number[] },
+  x: number,
+  y: number,
+  half: number,
+): number {
+  let nearest = Infinity;
+  for (let i = 0; i + 1 < brush.widths.length; i++) {
+    const [ax = 0, ay = 0, bx = 0, by = 0] = brush.points.slice(2 * i, 2 * i + 4);
+    const [aw = 0, bw = 0] = brush.widths.slice(i, i + 2);
+    const dx = bx - ax;
+    const dy = by - ay;
+    const length2 = dx * dx + dy * dy;
+    const along = length2 === 0 ? 0 : ((x - ax) * dx + (y - ay) * dy) / length2;
+    const t = Math.min(1, Math.max(0, along));
+    const aside = Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+    nearest = Math.min(nearest, aside + Math.abs(half - (aw + t * (bw - aw)) / 2));
+  }
+  return nearest;
+}
+
+/**
+ * How far a point is outside a brush, by trying the circles along it one
+ * after another: 400 to a stretch. Less than nought inside.
+ */
+function outsideOf(
+  brush: { points: readonly number[]; widths: readonly number[] },
+  x: number,
+  y: number,
+): number {
+  let nearest = Infinity;
+  for (let i = 0; i + 1 < brush.widths.length; i++) {
+    const [ax = 0, ay = 0, bx = 0, by = 0] = brush.points.slice(2 * i, 2 * i + 4);
+    const [aw = 0, bw = 0] = brush.widths.slice(i, i + 2);
+    for (let step = 0; step <= 400; step++) {
+      const t = step / 400;
+      const away = Math.hypot(x - (ax + t * (bx - ax)), y - (ay + t * (by - ay)));
+      nearest = Math.min(nearest, away - (aw + t * (bw - aw)) / 2);
+    }
+  }
+  return nearest;
+}
+
+/** A brush trail with nothing in it yet. */
+const NO_BRUSH: Trail = { kind: "brush", points: [], widths: [] };
+
 const ACROSS = trace([100, 500], [300, 520], [500, 500]);
 const TRIANGLE = trace([100, 100], [300, 100], [200, 300]);
+
+/** A line of `count` points that wanders, a few units at a time, with a width that wanders as well. */
+function wandering(count: number, seed: number): { points: number[]; widths: number[] } {
+  const rand = mulberry32(seed);
+  let trail: Trail = NO_BRUSH;
+  let x = 500;
+  let y = 500;
+  let pressure = 0.5;
+  while (trail.kind === "brush" && trail.widths.length < count) {
+    trail = trailTo(trail, x, y, SIZE, pressure, 64);
+    x = Math.min(900, Math.max(100, x + (rand() - 0.5) * 12));
+    y = Math.min(900, Math.max(100, y + (rand() - 0.5) * 12));
+    pressure = Math.min(1, Math.max(0, pressure + (rand() - 0.5) * 0.2));
+  }
+  if (trail.kind !== "brush") throw new Error("a brush went in");
+  return { points: [...trail.points], widths: [...trail.widths] };
+}
 
 // ---------------------------------------------------------------------------
 
@@ -337,6 +420,7 @@ describe("drawing", () => {
   it("only ever makes what the validator takes, whatever is drawn", () => {
     const rand = mulberry32(2);
     const pick = <T>(from: readonly T[]): T => from[Math.floor(rand() * from.length)] as T;
+    const made = new Set<string>();
     for (const rig of ["humanoid", "creature"] as const) {
       let state = rename(newPen(rig), "drawn at random");
       for (let n = 0; n < 60; n++) {
@@ -345,20 +429,29 @@ describe("drawing", () => {
         state = pickColour(state, 1 + Math.floor(rand() * PEN_PALETTE.length));
         state = pickTool(state, pick(["pen", "fill", "dots", "eraser"] as const));
         // Places on the canvas, off it on every side, and between whole numbers.
-        let trail = trailFor(toolInHand(state), true);
+        let trail = trailFor(toolInHand(state), true, rand() < 0.5);
         const count = Math.floor(rand() * 40);
         for (let i = 0; i < count && trail !== null; i++) {
-          trail = trailTo(trail, (rand() * 1.4 - 0.2) * SIZE, (rand() * 1.4 - 0.2) * SIZE, SIZE);
+          const x = (rand() * 1.4 - 0.2) * SIZE;
+          const y = (rand() * 1.4 - 0.2) * SIZE;
+          // Pressed harder and more lightly than a pen can be, as well.
+          trail = trailTo(trail, x, y, SIZE, rand() * 1.4 - 0.2, state.width);
         }
         if (trail?.kind === "line") state = draw(state, trail.points);
+        if (trail?.kind === "brush") state = drawBrush(state, trail.points, trail.widths);
         if (trail?.kind === "dots") state = goOver(state, trail.cells);
         if (rand() < 0.1) state = eraseAt(state, rand() * SIZE, rand() * SIZE, 20);
         if (rand() < 0.1) state = undo(state);
+        // Accepted, and stored as it was sent: there was nothing to put right.
+        // After every change: what the eraser takes away next was looked at too.
+        expect(accepted(state)).toEqual(toSkin(state));
+        for (const part of state.parts) {
+          for (const stroke of part.strokes) made.add(stroke.kind);
+        }
       }
       expect(isBlank(state)).toBe(false);
-      // Accepted, and stored as it was sent: there was nothing to put right.
-      expect(accepted(state)).toEqual(toSkin(state));
     }
+    expect([...made].sort()).toEqual(["brush", "dots", "fill", "line"]);
   });
 });
 
@@ -393,6 +486,121 @@ describe("the eraser", () => {
     // Outside, 49 units from that edge.
     expect(touches(fill, 120, 250, 40)).toBe(false);
     expect(touches(fill, 120, 250, 50)).toBe(true);
+  });
+
+  it("touches a brush on the width it has there: further out where it is wide", () => {
+    // From 8 wide to 64 wide over 200 units. The edge leans away from the middle of the line.
+    const brush: Stroke = {
+      kind: "brush",
+      colour: 1,
+      points: [100, 100, 300, 100],
+      widths: [8, 64],
+    };
+    expect(touches(brush, 120, 106, 0)).toBe(true);
+    expect(touches(brush, 120, 107, 0)).toBe(false);
+    expect(touches(brush, 200, 118, 0)).toBe(true);
+    expect(touches(brush, 200, 119, 0)).toBe(false);
+    expect(touches(brush, 280, 129, 0)).toBe(true);
+    expect(touches(brush, 280, 130, 0)).toBe(false);
+    // And as far out as the eraser reaches.
+    expect(touches(brush, 200, 128, 10)).toBe(true);
+    expect(touches(brush, 200, 129, 10)).toBe(false);
+  });
+
+  it("touches a brush on the roundness of its ends, each as wide as the line is there", () => {
+    const brush: Stroke = {
+      kind: "brush",
+      colour: 1,
+      points: [100, 100, 300, 100],
+      widths: [8, 64],
+    };
+    expect(touches(brush, 96, 100, 0)).toBe(true);
+    expect(touches(brush, 95, 100, 0)).toBe(false);
+    expect(touches(brush, 332, 100, 0)).toBe(true);
+    expect(touches(brush, 333, 100, 0)).toBe(false);
+  });
+
+  it("touches a brush beside its narrow end, where the wider line further on reaches back", () => {
+    // Abreast of the first point, where the line is 8 wide, and 5 from its middle.
+    const steep: Stroke = {
+      kind: "brush",
+      colour: 1,
+      points: [100, 100, 140, 100],
+      widths: [8, 64],
+    };
+    expect(touches(steep, 100, 105, 0)).toBe(true);
+    expect(touches(steep, 100, 106, 0)).toBe(false);
+    // Further out, the edge is 17.4 nearer than the point is: the eraser has to reach that far.
+    expect(touches(steep, 100, 130, 17.7)).toBe(true);
+    expect(touches(steep, 100, 130, 17.2)).toBe(false);
+  });
+
+  it("touches a brush that is so wide so soon that one end is inside the other, on the wide end alone", () => {
+    // 20 apart, and the wide end is 28 further round than the narrow one.
+    const blob: Stroke = {
+      kind: "brush",
+      colour: 1,
+      points: [100, 100, 120, 100],
+      widths: [8, 64],
+    };
+    expect(touches(blob, 100, 124, 0)).toBe(true);
+    expect(touches(blob, 100, 125, 0)).toBe(false);
+    expect(touches(blob, 88, 100, 0)).toBe(true);
+    expect(touches(blob, 87, 100, 0)).toBe(false);
+    // 28 apart, the two edges meet behind the narrow end, and no further out.
+    const kiss: Stroke = {
+      kind: "brush",
+      colour: 1,
+      points: [100, 100, 128, 100],
+      widths: [8, 64],
+    };
+    expect(touches(kiss, 96, 100, 0)).toBe(true);
+    expect(touches(kiss, 95, 100, 0)).toBe(false);
+  });
+
+  it("touches a brush of one point, or of two in one place, on the roundness of the widest", () => {
+    const dab: Stroke = { kind: "brush", colour: 1, points: [500, 500], widths: [64] };
+    expect(touches(dab, 532, 500, 0)).toBe(true);
+    expect(touches(dab, 533, 500, 0)).toBe(false);
+    for (const widths of [
+      [8, 64],
+      [64, 8],
+    ]) {
+      const twice: Stroke = { kind: "brush", colour: 1, points: [500, 500, 500, 500], widths };
+      expect(touches(twice, 532, 500, 0)).toBe(true);
+      expect(touches(twice, 533, 500, 0)).toBe(false);
+    }
+  });
+
+  it("touches a brush exactly where one of the circles it is made of comes within reach", () => {
+    const rand = mulberry32(18);
+    let touched = 0;
+    for (let round = 0; round < 300; round++) {
+      const count = 2 + Math.floor(rand() * 4);
+      const points = Array.from({ length: 2 * count }, () => 300 + Math.floor(rand() * 400));
+      const widths = Array.from({ length: count }, () => 1 + Math.floor(rand() * 128));
+      const brush: Stroke = { kind: "brush", colour: 1, points, widths };
+      for (let n = 0; n < 40; n++) {
+        const x = 200 + rand() * 600;
+        const y = 200 + rand() * 600;
+        const reach = rand() * 30;
+        const outside = outsideOf(brush, x, y);
+        // Too near the edge of the reach for 400 circles to a stretch to tell.
+        if (Math.abs(outside - reach) < 0.5) continue;
+        expect(touches(brush, x, y, reach)).toBe(outside < reach);
+        if (outside < reach) touched++;
+      }
+    }
+    // Both answers were asked for.
+    expect(touched).toBeGreaterThan(1000);
+    expect(touched).toBeLessThan(11000);
+  });
+
+  it("takes a brush away where it is touched on its width, and not where it is only near", () => {
+    const state = drawBrush(newPen(), [100, 100, 300, 100], [8, 64]);
+    // 25 from the middle of the line: inside it where it is wide, and outside where it is narrow.
+    expect(eraseAt(state, 120, 125, 5)).toBe(state);
+    expect(isBlank(eraseAt(state, 280, 125, 5))).toBe(true);
   });
 
   it("takes away every stroke it touches, whole, and leaves the rest", () => {
@@ -610,34 +818,378 @@ describe("dots, painted and cleared at random", () => {
 
 describe("from pen down to pen up", () => {
   it("begins a line with the pen and with the fill, and dots with the dot pen", () => {
-    expect(trailFor("pen", true)).toEqual({ kind: "line", points: [] });
-    expect(trailFor("fill", true)).toEqual({ kind: "line", points: [] });
-    expect(trailFor("dots", false)).toEqual({ kind: "dots", cells: [] });
+    expect(trailFor("pen", true, false)).toEqual({ kind: "line", points: [] });
+    expect(trailFor("fill", true, false)).toEqual({ kind: "line", points: [] });
+    expect(trailFor("dots", false, false)).toEqual({ kind: "dots", cells: [] });
   });
 
   it("has the eraser keep where it went only where there are dots to clear", () => {
-    expect(trailFor("eraser", true)).toEqual({ kind: "dots", cells: [] });
-    expect(trailFor("eraser", false)).toBeNull();
+    expect(trailFor("eraser", true, false)).toEqual({ kind: "dots", cells: [] });
+    expect(trailFor("eraser", false, false)).toBeNull();
+  });
+
+  it("begins a brush with the pen when the pointer says how hard it is pressed, and with no other tool", () => {
+    expect(trailFor("pen", true, true)).toEqual({ kind: "brush", points: [], widths: [] });
+    expect(trailFor("fill", true, true)).toEqual({ kind: "line", points: [] });
+    expect(trailFor("dots", false, true)).toEqual({ kind: "dots", cells: [] });
+    expect(trailFor("eraser", true, true)).toEqual({ kind: "dots", cells: [] });
+    expect(trailFor("eraser", false, true)).toBeNull();
   });
 
   it("carries a line on point by point, and dots dot by dot", () => {
     const line: Trail = { kind: "line", points: [] };
-    expect(trailTo(trailTo(line, on(2), on(5), SIZE), on(4), on(5), SIZE)).toEqual({
+    expect(
+      trailTo(trailTo(line, on(2), on(5), SIZE, 0.2, 64), on(4), on(5), SIZE, 0.9, 64),
+    ).toEqual({
       kind: "line",
       points: trace([on(2), on(5)], [on(4), on(5)]),
     });
     const dots: Trail = { kind: "dots", cells: [] };
-    expect(trailTo(trailTo(dots, on(2), on(5), SIZE), on(4), on(5), SIZE)).toEqual({
+    expect(
+      trailTo(trailTo(dots, on(2), on(5), SIZE, 0.2, 64), on(4), on(5), SIZE, 0.9, 64),
+    ).toEqual({
       kind: "dots",
       cells: [2, 5, 3, 5, 4, 5],
     });
   });
 
+  it("carries a brush on point by point, as wide at each as the pen was pressed there", () => {
+    let brush = trailTo(NO_BRUSH, 100, 500, SIZE, 0, 64);
+    brush = trailTo(brush, 300.4, 519.7, SIZE, 1, 64);
+    brush = trailTo(brush, 500, 500, SIZE, 0.5, 64);
+    expect(brush).toEqual({
+      kind: "brush",
+      points: [100, 500, 300, 520, 500, 500],
+      widths: [8, 64, 36],
+    });
+  });
+
+  it("goes by the width in hand as each point of a brush is put down", () => {
+    const narrow = trailTo(NO_BRUSH, 10, 10, SIZE, 1, 16);
+    expect(trailTo(narrow, 20, 10, SIZE, 1, 64)).toEqual({
+      kind: "brush",
+      points: [10, 10, 20, 10],
+      widths: [16, 64],
+    });
+  });
+
+  it("keeps the hardest a pen was pressed on a point it stayed on", () => {
+    const light = trailTo(NO_BRUSH, 10, 20, SIZE, 0.25, 64);
+    const harder = trailTo(light, 10.3, 19.8, SIZE, 0.75, 64);
+    expect(harder).toEqual({ kind: "brush", points: [10, 20], widths: [50] });
+
+    // Only the point the pen is on: the one before it is as it was left.
+    const gone = trailTo(harder, 40, 20, SIZE, 0.25, 64);
+    expect(trailTo(gone, 40, 20, SIZE, 1, 64)).toEqual({
+      kind: "brush",
+      points: [10, 20, 40, 20],
+      widths: [50, 64],
+    });
+  });
+
   it("hands the same trail back for a move that adds nothing to it", () => {
-    const line = trailTo({ kind: "line", points: [] }, 10, 20, SIZE);
-    expect(trailTo(line, 10.3, 19.8, SIZE)).toBe(line);
-    const dots = trailTo({ kind: "dots", cells: [] }, on(2), on(5), SIZE);
-    expect(trailTo(dots, on(2) + 3, on(5) - 3, SIZE)).toBe(dots);
+    const line = trailTo({ kind: "line", points: [] }, 10, 20, SIZE, 0.2, 64);
+    expect(trailTo(line, 10.3, 19.8, SIZE, 0.9, 64)).toBe(line);
+    const dots = trailTo({ kind: "dots", cells: [] }, on(2), on(5), SIZE, 0.2, 64);
+    expect(trailTo(dots, on(2) + 3, on(5) - 3, SIZE, 0.9, 64)).toBe(dots);
+    // A brush that stays where it is, pressed as hard or more lightly.
+    const brush = trailTo(NO_BRUSH, 10, 20, SIZE, 0.75, 64);
+    expect(trailTo(brush, 10.3, 19.8, SIZE, 0.75, 64)).toBe(brush);
+    expect(trailTo(brush, 10.3, 19.8, SIZE, 0.5, 64)).toBe(brush);
+  });
+
+  it.each([NaN, Infinity, -Infinity])(
+    "ignores a place that is not one (%s), however hard the pen is pressed there",
+    (nowhere) => {
+      const brush = trailTo(NO_BRUSH, 10, 20, SIZE, 0.25, 64);
+      expect(trailTo(brush, nowhere, 20, SIZE, 1, 64)).toBe(brush);
+      expect(trailTo(brush, 10, nowhere, SIZE, 1, 64)).toBe(brush);
+      expect(trailTo(NO_BRUSH, nowhere, 20, SIZE, 1, 64)).toBe(NO_BRUSH);
+    },
+  );
+
+  it("has a width for every point of a brush, wherever the pen goes and however long it stays", () => {
+    const rand = mulberry32(21);
+    let brush: Trail = NO_BRUSH;
+    for (let i = 0; i < 500; i++) {
+      // One of seven places in a row, so that it is often the place it was on before.
+      brush = trailTo(brush, Math.floor(rand() * 7) * 3, 5, SIZE, rand(), 64);
+      if (brush.kind !== "brush") throw new Error("a brush went in");
+      expect(brush.widths).toHaveLength(brush.points.length / 2);
+    }
+    expect(brush.widths.length).toBeGreaterThan(100);
+  });
+});
+
+describe("a pen that says how hard it is pressed", () => {
+  it("is the only pointer that does", () => {
+    expect(saysHowHard("pen")).toBe(true);
+    expect(saysHowHard("mouse")).toBe(false);
+    expect(saysHowHard("touch")).toBe(false);
+    expect(saysHowHard("")).toBe(false);
+  });
+
+  it("draws the narrowest width at its lightest, the width in hand at its hardest, and evenly between", () => {
+    expect(widthUnder(0, 64)).toBe(8);
+    expect(widthUnder(0.25, 64)).toBe(22);
+    expect(widthUnder(0.5, 64)).toBe(36);
+    expect(widthUnder(1, 64)).toBe(64);
+    expect(widthUnder(0.5, 32)).toBe(20);
+    expect(widthUnder(1, 32)).toBe(32);
+  });
+
+  it("draws the narrowest width however hard it is pressed, when that is the width in hand", () => {
+    for (const pressure of [0, 0.3, 1]) expect(widthUnder(pressure, WIDTHS[0])).toBe(WIDTHS[0]);
+  });
+
+  it("takes a pressure outside what a pointer reports as the nearest inside it", () => {
+    expect(widthUnder(-0.5, 64)).toBe(8);
+    expect(widthUnder(1.5, 64)).toBe(64);
+  });
+
+  it.each([NaN, Infinity, -Infinity])(
+    "takes a pressure that is not one (%s) as the lightest",
+    (pressure) => {
+      expect(widthUnder(pressure, 64)).toBe(8);
+    },
+  );
+
+  it("draws no wider than a line may be, and no narrower than the narrowest, whatever width is in hand", () => {
+    expect(widthUnder(1, 1000)).toBe(LINE_SPEC.maxStrokeWidth);
+    expect(widthUnder(1, 2)).toBe(8);
+    expect(widthUnder(1, NaN)).toBe(8);
+  });
+
+  it("only ever draws a whole number of units, from the narrowest width to the one in hand", () => {
+    const rand = mulberry32(16);
+    for (let n = 0; n < 2000; n++) {
+      const widest = WIDTHS[Math.floor(rand() * WIDTHS.length)] ?? 0;
+      const width = widthUnder(rand() * 1.4 - 0.2, widest);
+      expect(Number.isInteger(width)).toBe(true);
+      expect(width).toBeGreaterThanOrEqual(WIDTHS[0]);
+      expect(width).toBeLessThanOrEqual(widest);
+    }
+  });
+});
+
+describe("thinnedBrush", () => {
+  it("leaves a straight line that widens evenly its two ends", () => {
+    const line = trace([0, 0], [10, 10], [20, 20], [30, 30], [40, 40]);
+    expect(thinnedBrush(line, [10, 15, 20, 25, 30], 1)).toEqual({
+      points: [0, 0, 40, 40],
+      widths: [10, 30],
+    });
+  });
+
+  it("keeps a point where the line swells, though it lies on the way from one end to the other", () => {
+    expect(thinnedBrush([0, 0, 50, 0, 100, 0], [10, 40, 10], 1)).toEqual({
+      points: [0, 0, 50, 0, 100, 0],
+      widths: [10, 40, 10],
+    });
+  });
+
+  it("drops a point whose half width is within the tolerance, and keeps one whose is not", () => {
+    // Half of 12 is 1 from half of 10, and half of 13 is 1.5 from it.
+    expect(thinnedBrush([0, 0, 50, 0, 100, 0], [10, 12, 10], 1)).toEqual({
+      points: [0, 0, 100, 0],
+      widths: [10, 10],
+    });
+    expect(thinnedBrush([0, 0, 50, 0, 100, 0], [10, 13, 10], 1).widths).toEqual([10, 13, 10]);
+  });
+
+  it("adds how far a point is out of place to how far it is out of width", () => {
+    // 1 out of place and 0.5 out of width: within the tolerance each, and not together.
+    expect(thinnedBrush([0, 0, 50, 1, 100, 0], [10, 11, 10], 1).widths).toEqual([10, 11, 10]);
+    expect(thinnedBrush([0, 0, 50, 1, 100, 0], [10, 10, 10], 1).widths).toEqual([10, 10]);
+    expect(thinnedBrush([0, 0, 50, 0, 100, 0], [10, 11, 10], 1).widths).toEqual([10, 10]);
+  });
+
+  it("measures a width against the width the line has where the point is, not halfway along", () => {
+    // A quarter of the way along a line that goes from 10 wide to 50, it is 20 wide.
+    expect(thinnedBrush([0, 0, 25, 0, 100, 0], [10, 20, 50], 1).widths).toEqual([10, 50]);
+    expect(thinnedBrush([0, 0, 25, 0, 100, 0], [10, 30, 50], 1).widths).toEqual([10, 30, 50]);
+  });
+
+  it.each([
+    [[], []],
+    [[5, 5], [9]],
+    [
+      [5, 5, 9, 9],
+      [9, 20],
+    ],
+  ])("has nothing to take out of %j, as wide as %j", (points, widths) => {
+    expect(thinnedBrush(points, widths, 1)).toEqual({ points, widths });
+  });
+
+  it("goes by the points that have a width, and the widths that have a point", () => {
+    expect(thinnedBrush([0, 0, 10, 0, 20, 9], [8, 9], 1)).toEqual({
+      points: [0, 0, 10, 0],
+      widths: [8, 9],
+    });
+    expect(thinnedBrush([0, 0, 10, 0], [8, 9, 30], 1)).toEqual({
+      points: [0, 0, 10, 0],
+      widths: [8, 9],
+    });
+    expect(thinnedBrush([0, 0, 10, 0, 20, 9, 30, 0], [8, 9, 30], 1)).toEqual({
+      points: [0, 0, 10, 0, 20, 9],
+      widths: [8, 9, 30],
+    });
+  });
+
+  it("never moves the edge of the line further than the tolerance, and never loses its ends", () => {
+    const rand = mulberry32(17);
+    for (let round = 0; round < 200; round++) {
+      const line = wandering(2 + Math.floor(rand() * 120), 1000 + round);
+      const tolerance = 0.5 + rand() * 4;
+      const kept = thinnedBrush(line.points, line.widths, tolerance);
+
+      expect(kept.widths).toHaveLength(kept.points.length / 2);
+      expect(kept.widths.length).toBeLessThanOrEqual(line.widths.length);
+      expect(kept.points.slice(0, 2)).toEqual(line.points.slice(0, 2));
+      expect(kept.points.slice(-2)).toEqual(line.points.slice(-2));
+      expect(kept.widths.at(0)).toBe(line.widths.at(0));
+      expect(kept.widths.at(-1)).toBe(line.widths.at(-1));
+      for (let i = 0; i < line.widths.length; i++) {
+        const half = (line.widths[i] ?? 0) / 2;
+        const away = awayFrom(kept, line.points[2 * i] ?? 0, line.points[2 * i + 1] ?? 0, half);
+        expect(away).toBeLessThanOrEqual(tolerance + 1e-9);
+      }
+    }
+  });
+});
+
+describe("drawing with a pen that says how hard it is pressed", () => {
+  it("makes the line a brush on the part being drawn on, in the colour in hand, as wide as it was drawn", () => {
+    const state = drawBrush(pickColour(selectPart(newPen(), "head"), 3), ACROSS, [8, 64, 36]);
+    expect(strokesOn(state, "head")).toEqual([
+      { kind: "brush", colour: 3, points: [100, 500, 300, 520, 500, 500], widths: [8, 64, 36] },
+    ]);
+    for (const part of state.parts) {
+      if (part.slot !== "head") expect(part.strokes).toEqual([]);
+    }
+  });
+
+  it("stores the brush thinned out, with the widths of the points that are left", () => {
+    const line = trace([0, 0], [10, 10], [20, 20], [30, 30]);
+    expect(currentStrokes(drawBrush(newPen(), line, [10, 14, 18, 22]))).toEqual([
+      { kind: "brush", colour: 1, points: [0, 0, 30, 30], widths: [10, 22] },
+    ]);
+  });
+
+  it("stores a line that is as wide all along as a line of that width", () => {
+    expect(currentStrokes(drawBrush(pickColour(newPen(), 3), ACROSS, [20, 20, 20]))).toEqual([
+      { kind: "line", colour: 3, width: 20, points: [100, 500, 300, 520, 500, 500] },
+    ]);
+    // What counts is the widths that are left. The one thinned out was another: its half is 1 from
+    // half of 20, which is as far out as a point may be.
+    expect(currentStrokes(drawBrush(newPen(), [0, 0, 50, 0, 100, 0], [20, 22, 20]))).toEqual([
+      { kind: "line", colour: 1, width: 20, points: [0, 0, 100, 0] },
+    ]);
+  });
+
+  it("keeps a brush that is as wide at both ends, and wider between by more than is thinned out", () => {
+    // Half of 13 is 1.5 from half of 10: more than the 1 a point may be out by.
+    expect(currentStrokes(drawBrush(newPen(), [0, 0, 50, 0, 100, 0], [10, 13, 10]))).toEqual([
+      { kind: "brush", colour: 1, points: [0, 0, 50, 0, 100, 0], widths: [10, 13, 10] },
+    ]);
+  });
+
+  it("makes a dot of a pen that was put down and lifted, as wide as it was pressed", () => {
+    expect(currentStrokes(drawBrush(newPen(), trace([40, 40]), [36]))).toEqual([
+      { kind: "line", colour: 1, width: 36, points: [40, 40] },
+    ]);
+  });
+
+  it("puts a brush on top of the strokes before it, and can be taken back", () => {
+    const first = draw(newPen(), TRIANGLE);
+    const second = drawBrush(pickColour(first, 2), ACROSS, [8, 64, 36]);
+    expect(currentStrokes(second).map((stroke) => stroke.kind)).toEqual(["line", "brush"]);
+    expect(undo(second).parts).toEqual(first.parts);
+  });
+
+  it.each(["fill", "dots", "eraser"] as const)(
+    "makes nothing of a brush with the %s in hand",
+    (tool) => {
+      const state = pickTool(newPen(), tool);
+      expect(drawBrush(state, ACROSS, [8, 64, 36])).toBe(state);
+    },
+  );
+
+  it("makes nothing of no points, or of widths that are not one for each point", () => {
+    const state = newPen();
+    expect(drawBrush(state, [], [])).toBe(state);
+    expect(drawBrush(state, ACROSS, [8, 64])).toBe(state);
+    expect(drawBrush(state, ACROSS, [8, 64, 36, 20])).toBe(state);
+    // Half a point is not one.
+    expect(drawBrush(state, [100, 500, 300], [8])).toBe(state);
+  });
+});
+
+describe("the outlines that show a brush under the pen", () => {
+  const line = wandering(200, 3);
+  /** The outline of the stretches from one point of the line to another, both among them. */
+  const outlineOf = (from: number, to: number, widths = line.widths) =>
+    brushOutline(line.points.slice(2 * from, 2 * to + 2), widths.slice(from, to + 1));
+
+  it("is the outline of the whole line while it is short", () => {
+    expect(outlinesInPieces(ACROSS, [8, 64, 36], [])).toEqual([brushOutline(ACROSS, [8, 64, 36])]);
+  });
+
+  it("shows a pen that was only put down as the round dot it would make", () => {
+    expect(outlinesInPieces([40, 40], [36], [])).toEqual([brushOutline([40, 40], [36])]);
+  });
+
+  it("has nothing to show of no line", () => {
+    expect(outlinesInPieces([], [], [])).toEqual([]);
+  });
+
+  it("goes in pieces of 64 stretches, each beginning on the point the one before it ends on", () => {
+    expect(outlinesInPieces(line.points, line.widths, [])).toEqual([
+      outlineOf(0, 64),
+      outlineOf(64, 128),
+      outlineOf(128, 192),
+      outlineOf(192, 199),
+    ]);
+  });
+
+  it("begins no piece on the last point of the line", () => {
+    // 65 points are 64 stretches: one piece, and nothing left over for another.
+    const points = line.points.slice(0, 2 * 65);
+    expect(outlinesInPieces(points, line.widths.slice(0, 65), [])).toEqual([outlineOf(0, 64)]);
+    expect(outlinesInPieces(line.points.slice(0, 2 * 66), line.widths.slice(0, 66), [])).toEqual([
+      outlineOf(0, 64),
+      outlineOf(64, 65),
+    ]);
+  });
+
+  it("hands back the pieces that cannot change any more, and works out the others", () => {
+    const shorter = outlinesInPieces(line.points.slice(0, 2 * 150), line.widths.slice(0, 150), []);
+    expect(shorter).toHaveLength(3);
+    const longer = outlinesInPieces(line.points, line.widths, shorter);
+    expect(longer).toEqual(outlinesInPieces(line.points, line.widths, []));
+    expect(longer[0]).toBe(shorter[0]);
+    expect(longer[1]).toBe(shorter[1]);
+  });
+
+  it("works the last piece out again, which the pen was still on when it was made", () => {
+    // The pen stays on the last point and is pressed harder there.
+    const before = outlinesInPieces(line.points, line.widths, []);
+    const wider = [...line.widths.slice(0, -1), 64];
+    expect(line.widths.at(-1)).not.toBe(64);
+    const after = outlinesInPieces(line.points, wider, before);
+    expect(after.slice(0, 3)).toEqual(before.slice(0, 3));
+    expect(after[3]).toEqual(outlineOf(192, 199, wider));
+    expect(after[3]).not.toEqual(before[3]);
+  });
+
+  it("works a piece out again that ended on the last point, though it is a whole piece by now", () => {
+    // 65 points, and the pen is pressed harder on the last of them before it goes on.
+    const before = outlinesInPieces(line.points.slice(0, 2 * 65), line.widths.slice(0, 65), []);
+    const wider = line.widths.map((width, i) => (i === 64 ? 64 : width));
+    expect(line.widths[64]).not.toBe(64);
+    const after = outlinesInPieces(line.points, wider, before);
+    expect(after[0]).toEqual(outlineOf(0, 64, wider));
+    expect(after[0]).not.toEqual(before[0]);
   });
 });
 
@@ -837,6 +1389,16 @@ describe("saving and opening", () => {
     expect(whyNotSaved(state)).toBeNull();
   });
 
+  it("shows a brush as the outline it is drawn as, and saves it as points and widths", () => {
+    const state = rename(drawBrush(newPen(), ACROSS, [8, 64, 36]), "brushed");
+    expect(drawn(state).parts.find((part) => part.slot === "body")?.strokes).toEqual([
+      { kind: "brush", colour: 1, outline: brushOutline(ACROSS, [8, 64, 36]) },
+    ]);
+    expect(drawn(state)).toEqual(toRenderable(accepted(state)));
+    expect(toSkin(fromSkin(accepted(state)))).toEqual(toSkin(state));
+    expect(whyNotSaved(state)).toBeNull();
+  });
+
   it("measures how full the drawing is in bytes, as the server does", () => {
     const state = draw(newPen(), ACROSS);
     const bytes = (name: string) => Math.round(fullness(rename(state, name)) * SKIN_SPEC.maxBytes);
@@ -890,6 +1452,194 @@ describe("saving and opening", () => {
     expect(fullness(state)).toBe(1);
     expect(whyNotSaved(state)).toBeNull();
     expect(accepted(state)).toEqual(toSkin(state));
+  });
+});
+
+describe("the drawing kept while the page is closed", () => {
+  /** A monster on two parts, in every kind of stroke, with nothing in hand that a new editor has. */
+  function busy(): PenState {
+    let state = rename(draw(newPen("creature"), ACROSS), "  kept so far ");
+    state = draw(pickTool(selectPart(state, "face"), "fill"), TRIANGLE);
+    state = drawBrush(pickWidth(state, 64), ACROSS, [8, 64, 36]);
+    return goOver(pickTool(pickColour(state, 3), "dots"), [3, 4, 4, 4]);
+  }
+
+  /** The editor that is opened on what was written out of one, or null where nothing was. */
+  function reopened(state: PenState): PenState | null {
+    const text = toDraft(state);
+    return text === null ? null : fromDraft(text);
+  }
+
+  /** A state with nothing to take back or put back. */
+  function settled(state: PenState): PenState {
+    return { ...state, past: [], future: [] };
+  }
+
+  /** What `busy()` is written out as, with some of it written over. */
+  function written(over: Record<string, unknown>): string {
+    const kept: unknown = JSON.parse(toDraft(busy()) ?? "");
+    return JSON.stringify({ ...(kept as Record<string, unknown>), ...over });
+  }
+
+  /** The skin `busy()` is kept as, with some of it written over. */
+  function skinWith(over: Record<string, unknown>): Record<string, unknown> {
+    return { ...toSkin(busy()), name: "-", ...over };
+  }
+
+  it("is the editor as it was left, but for what could be taken back", () => {
+    const state = busy();
+    expect(canUndo(state)).toBe(true);
+    expect(reopened(state)).toEqual(settled(state));
+    // The eraser is in hand again, beside the tool it was taken up beside.
+    const erasing = pickTool(pickTool(state, "fill"), "eraser");
+    expect(reopened(erasing)).toEqual(settled(erasing));
+  });
+
+  it("is kept with no name, and with nothing drawn", () => {
+    const unnamed = draw(newPen(), ACROSS);
+    expect(reopened(unnamed)).toEqual(settled(unnamed));
+    expect(reopened(newPen("creature"))).toEqual(newPen("creature"));
+  });
+
+  it("is written out as the skin it would be sent as, beside the name typed so far", () => {
+    const state = busy();
+    expect(JSON.parse(toDraft(state) ?? "")).toEqual({
+      name: "  kept so far ",
+      skin: { ...toSkin(state), name: "-" },
+      slot: "face",
+      tool: "dots",
+      erasing: false,
+      colour: 3,
+      width: 64,
+    });
+  });
+
+  it("is kept in the palette it was opened in, with a colour of that palette in hand", () => {
+    const palette = [
+      { id: "ink", hex: "#101010" },
+      { id: "wash", hex: "#c0c0c0" },
+    ];
+    const saved = accepted({ ...draw(newPen(), ACROSS), palette, name: "other" });
+    const opened = pickColour(fromSkin(saved), 2);
+    expect(reopened(opened)).toEqual(opened);
+    // The third colour of the editor's own palette is not one of this one's.
+    const text = JSON.stringify({ ...JSON.parse(toDraft(opened) ?? ""), colour: 3 });
+    expect(fromDraft(text)).toEqual({ ...opened, colour: 1 });
+  });
+
+  it("is written out exactly as long as it is small enough to be read back", () => {
+    const size = (state: PenState) =>
+      new TextEncoder().encode(JSON.stringify({ ...toSkin(state), name: "-" })).length;
+    const room = (state: PenState) => SKIN_SPEC.maxBytes - size(state);
+    // Whole lines while they fit, then one as long as still fits, found by halving…
+    let state = newPen();
+    for (let n = 0; n < 100 && room(draw(state, zigzag(SIZE, n * 10))) >= 0; n++) {
+      state = draw(state, zigzag(SIZE, n * 10));
+    }
+    let most = 0;
+    for (let step = SIZE / 2; step >= 1; step /= 2) {
+      if (room(draw(state, zigzag(most + step, 900))) >= 0) most += step;
+    }
+    if (most > 0) state = draw(state, zigzag(most, 900));
+    // …and the id of a colour for the last few bytes. An id can be 32 letters.
+    const longer = (by: number): PenState => ({
+      ...state,
+      palette: state.palette.map((entry, i) =>
+        i === 0 ? { ...entry, id: entry.id + "x".repeat(by) } : entry,
+      ),
+    });
+    expect(room(state)).toBeLessThan(28);
+
+    const full = longer(room(state));
+    expect(size(full)).toBe(SKIN_SPEC.maxBytes);
+    expect(reopened(full)).toEqual(settled(full));
+    expect(toDraft(longer(room(state) + 1))).toBeNull();
+    // The name is not part of what has to fit: it is kept beside the skin.
+    const named = rename(full, "x".repeat(SKIN_SPEC.maxNameLength));
+    expect(whyNotSaved(named)).toBe("too_large");
+    expect(reopened(named)).toEqual(settled(named));
+  });
+
+  it("is read back as it was written, whatever was drawn and whatever is in hand", () => {
+    const rand = mulberry32(16);
+    const pick = <T>(from: readonly T[]): T => from[Math.floor(rand() * from.length)] as T;
+    const place = () => Math.floor(rand() * (SIZE + 1));
+    for (let round = 0; round < 60; round++) {
+      let state = rename(newPen(pick(["humanoid", "creature"])), pick(["", " a ", "なまえ"]));
+      for (let step = 0; step < 12; step++) {
+        state = selectPart(state, pick(state.parts).slot);
+        state = pickWidth(pickColour(state, 1 + Math.floor(rand() * 12)), pick(WIDTHS));
+        const line = trace([place(), place()], [place(), place()], [place(), place()]);
+        const tool = pick(["pen", "fill", "dots", "brush", "eraser"] as const);
+        if (tool === "brush") state = drawBrush(state, line, [8, 1 + Math.floor(rand() * 128), 8]);
+        else if (tool === "dots") state = goOver(pickTool(state, "dots"), [step, step, step, 31]);
+        else if (tool === "eraser")
+          state = eraseAt(pickTool(state, "eraser"), place(), place(), 40);
+        else state = draw(pickTool(state, tool), line);
+      }
+      expect(reopened(state)).toEqual(settled(state));
+    }
+  });
+
+  it.each([
+    ["nothing", ""],
+    ["half of it", (toDraft(busy()) ?? "").slice(0, 200)],
+    ["not an object", "null"],
+    ["a number", "7"],
+    ["a list", JSON.stringify([JSON.parse(written({}))])],
+    ["no skin", written({ skin: undefined })],
+    ["a skin with no name", written({ skin: skinWith({ name: "" }) })],
+    [
+      "a colour that is not one",
+      written({ skin: skinWith({ palette: [{ id: "a", hex: "red" }] }) }),
+    ],
+    ["a rig there is none of", written({ skin: skinWith({ rig: "serpent" }) })],
+    ["a part with no strokes", written({ skin: skinWith({ parts: [{ slot: "body" }] }) })],
+  ])("is not read out of text that holds %s", (_what, text) => {
+    expect(fromDraft(text)).toBeNull();
+  });
+
+  it("is not read out of a skin of the other kind, or of one too large to be one", () => {
+    const frames = [{ durationMs: 100, cells: [[0, SKIN_SPEC.canvasSize ** 2]] }];
+    const dots = {
+      formatVersion: 1,
+      name: "dots",
+      palette: [{ id: "a", hex: "#000000" }],
+      parts: PART_SLOTS.map((slot) => ({ slot, frames })),
+    };
+    // A skin, so it is the kind that is refused and not the shape.
+    expect(parseSkin(dots).ok).toBe(true);
+    expect(fromDraft(written({ skin: dots }))).toBeNull();
+
+    // The count is there so that a pen that draws nothing fails this test,
+    // and does not keep it going for ever.
+    let large = pickTool(busy(), "pen");
+    for (let n = 0; n < 100 && fullness(large) <= 1; n++) {
+      large = draw(large, zigzag(SIZE, n * 10));
+    }
+    expect(fullness(large)).toBeGreaterThan(1);
+    expect(fromDraft(written({ skin: { ...toSkin(large), name: "-" } }))).toBeNull();
+  });
+
+  it.each<[Record<string, unknown>, Partial<PenState>]>([
+    // The monster has no head. `busy()` is on its face, and opens on its body.
+    [{ slot: "head" }, { slot: "body" }],
+    [{ slot: 2 }, { slot: "body" }],
+    // A width takes the pen up, and no tool that can be in hand puts it down.
+    [{ tool: "eraser" }, { tool: "pen" }],
+    [{ tool: "brush" }, { tool: "pen" }],
+    [{ erasing: "yes" }, {}],
+    [{ erasing: 1 }, {}],
+    [{ colour: 0 }, { colour: 1 }],
+    [{ colour: 13 }, { colour: 1 }],
+    [{ colour: 2.5 }, { colour: 1 }],
+    [{ colour: "3" }, { colour: 1 }],
+    [{ width: 9 }, { width: 16 }],
+    [{ width: "64" }, { width: 16, tool: "dots" }],
+    [{ name: 7 }, { name: "" }],
+    [{ name: "x".repeat(100) }, { name: "x".repeat(SKIN_SPEC.maxNameLength) }],
+  ])("takes %j for nothing, and opens the rest", (over, instead) => {
+    expect(fromDraft(written(over))).toEqual({ ...settled(busy()), ...instead });
   });
 });
 

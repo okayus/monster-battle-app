@@ -2,7 +2,15 @@ import { eq, isNotNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { skins } from "@mba/db";
-import { CELLS_PER_FRAME, PART_SLOTS, RIGS, SKIN_SPEC, parseSkin, toRenderable } from "@mba/sprite";
+import {
+  CELLS_PER_FRAME,
+  PART_SLOTS,
+  RIGS,
+  SKIN_SPEC,
+  brushOutline,
+  parseSkin,
+  toRenderable,
+} from "@mba/sprite";
 import type { RenderableSkin, Skin } from "@mba/sprite";
 
 import { LOCAL_USER_ID } from "./auth.js";
@@ -51,6 +59,13 @@ const MOUTH = { kind: "line", colour: 1, width: 16, points: [400, 600, 600, 600]
 const BELLY = { kind: "fill", colour: 2, points: [200, 400, 800, 400, 500, 900] };
 /** Two dots side by side in the first colour, on the grid a rig's canvas has for them. */
 const SPOTS = { kind: "dots", colour: 1, cells: [3, 4, 4, 4] };
+/** A brush of three points in the first colour, pressed hardest in the middle. */
+const SWEEP = {
+  kind: "brush",
+  colour: 1,
+  points: [100, 100, 200, 150, 300, 100],
+  widths: [8, 32, 8],
+};
 
 /** A valid skin drawn in lines, as it would arrive from the pen editor. */
 function validLines(body: unknown[] = [BELLY, MOUTH]): Record<string, unknown> {
@@ -287,6 +302,16 @@ describe("POST /api/skins", () => {
         { kind: "malformed", at: "$.parts[2].strokes[2].cells[2]" },
       ],
       [
+        "a brush with a width missing",
+        validLines([MOUTH, { ...SWEEP, widths: [8, 32] }]),
+        { kind: "malformed", at: "$.parts[2].strokes[1].widths" },
+      ],
+      [
+        "a brush that brings its outline instead of the line it was drawn as",
+        validLines([{ kind: "brush", colour: 1, outline: [100, 96, 300, 96, 200, 166] }]),
+        { kind: "malformed", at: "$.parts[2].strokes[0].points" },
+      ],
+      [
         "a drawing with a part missing",
         { ...validLines(), parts: (validLines().parts as unknown[]).slice(0, 5) },
         { kind: "missing_slot", slot: "head" },
@@ -401,6 +426,22 @@ describe("GET /api/skins/:id", () => {
     expect(skinById(db, id)?.renderable).toBe(JSON.stringify(toRenderable(skin)));
   });
 
+  it("returns a brush as the outline it is drawn as, worked out once when it was saved", async () => {
+    const { app, db } = setup();
+    const id = await save(app, validLines([BELLY, SWEEP]));
+
+    const body = (await (await app.request(`/api/skins/${id}`)).json()) as RenderableSkin;
+    const outline = brushOutline(SWEEP.points, SWEEP.widths);
+    expect(outline.length).toBeGreaterThan(6);
+    expect(body.parts[2]).toEqual({
+      slot: "body",
+      strokes: [BELLY, { kind: "brush", colour: 1, outline }],
+    });
+    // The ring is what is stored to be drawn: reading a skin does not work it out.
+    const skin = parsed(validLines([BELLY, SWEEP]));
+    expect(skinById(db, id)?.renderable).toBe(JSON.stringify(toRenderable(skin)));
+  });
+
   it("answers 404 for an id that was never saved", async () => {
     const { app } = setup();
     const res = await app.request("/api/skins/no-such-skin");
@@ -447,6 +488,13 @@ describe("GET /api/skins/:id/source", () => {
     const id = await save(app, validLines([BELLY, SPOTS]));
     const source: unknown = await (await app.request(`/api/skins/${id}/source`)).json();
     expect(source).toEqual(validLines([BELLY, SPOTS]));
+  });
+
+  it("returns a brush as the points and widths that were drawn, not as its outline", async () => {
+    const { app } = setup();
+    const id = await save(app, validLines([BELLY, SWEEP]));
+    const source: unknown = await (await app.request(`/api/skins/${id}/source`)).json();
+    expect(source).toEqual(validLines([BELLY, SWEEP]));
   });
 
   it("never carries what the validator dropped", async () => {

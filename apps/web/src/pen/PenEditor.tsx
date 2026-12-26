@@ -22,12 +22,14 @@ import { Sprite, useFrameTime } from "@mba/sprite-react";
 
 import { createSkin } from "../api.js";
 import type { ApiError } from "../api.js";
+import type { Unkept } from "./draft.js";
 import {
   WIDTHS,
   canRedo,
   canUndo,
   clearPart,
   draw,
+  drawBrush,
   drawn,
   eraseAt,
   fullness,
@@ -133,11 +135,14 @@ function Finished({ drawing, clip }: { drawing: RenderableLineSkin; clip: ClipId
 export function PenEditor({
   state,
   onChange,
+  unkept,
   onSaved,
 }: {
   state: PenState;
   /** Applies one operation from `model.ts` to the state. */
   onChange: (operation: (state: PenState) => PenState) => void;
+  /** Why the drawing would not be there after the page was closed, or null when it would. */
+  unkept: Unkept | null;
   onSaved: (id: string) => void;
 }) {
   const [showOthers, setShowOthers] = useState(true);
@@ -255,6 +260,7 @@ export function PenEditor({
             colour={state.colour}
             width={state.width}
             onDraw={(line) => onChange((s) => draw(s, line))}
+            onBrush={(points, widths) => onChange((s) => drawBrush(s, points, widths))}
             onDots={(cells) => onChange((s) => goOver(s, cells))}
             onErase={(x, y, reach) => onChange((s) => eraseAt(s, x, y, reach))}
           />
@@ -306,6 +312,16 @@ export function PenEditor({
           {save.kind === "failed" && <p role="alert">保存できなかった（{save.error.kind}）</p>}
           {blocked === "too_large" && (
             <p role="alert">描いたものが多すぎて保存できない。いくつか消すと保存できる。</p>
+          )}
+          {unkept === "too_large" && (
+            <p role="alert">
+              描いたものが多すぎて、いまの絵を覚えておけない。ページを閉じると、多すぎになる前の絵に戻る。
+            </p>
+          )}
+          {unkept === "refused" && (
+            <p role="alert">
+              このブラウザは、いまの絵を覚えておけない。ページを閉じると、残らない。
+            </p>
           )}
         </div>
 

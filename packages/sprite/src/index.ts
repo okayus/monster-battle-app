@@ -389,14 +389,22 @@ export interface DotSkin {
  * name than `points` so that nothing reads the one as the other. A square is
  * one colour, so a part has each square at most once among all its `dots`.
  *
+ * A `brush` is a line whose width changes along it, as a pen pressed harder
+ * and softer draws it. `widths` has one width for each point, in canvas
+ * units like `width`. It holds widths and not what the pen reported: how
+ * hard a pen was pressed means nothing without the pen, and how that becomes
+ * a width is the editor's to decide, and to change.
+ *
  * Still numbers and nothing else. The `d` attribute that draws a line or a
  * fill is built from them by `pathD`, on the way to the screen. Dots are
- * drawn as rectangles, and have no `d`.
+ * drawn as rectangles, and have no `d`. A brush is drawn as the outline
+ * `brushOutline` makes of it when the skin is saved.
  */
 export type Stroke =
   | { kind: "line"; colour: number; width: number; points: readonly number[] }
   | { kind: "fill"; colour: number; points: readonly number[] }
-  | { kind: "dots"; colour: number; cells: readonly number[] };
+  | { kind: "dots"; colour: number; cells: readonly number[] }
+  | { kind: "brush"; colour: number; points: readonly number[]; widths: readonly number[] };
 
 export interface LinePart {
   slot: RigSlot;
@@ -449,13 +457,24 @@ export type DotRect = readonly [x: number, y: number, w: number, h: number];
 /**
  * A stroke as it is drawn. A line and a fill are drawn from their points as
  * they are: turning points into a path takes one pass over them, so there is
- * no second form worth working out when the skin is saved. Dots are the
+ * no second form worth working out when the skin is saved. Dots are an
  * exception, for the reason the cells of a dot skin are: neighbours are
  * merged into rectangles once, when the skin is saved, and not on every read.
+ *
+ * A brush is the other exception. What is drawn is its outline: a closed
+ * ring, `x0, y0, x1, y1, …`, joined by straight edges and filled. Working
+ * that out is the heavy step, so it too is done once. The ring is whole
+ * numbers, but not all of them are on the canvas: a wide line near the edge
+ * reaches past it.
+ *
+ * The fields that are worked out have other names than the ones they are
+ * worked out from (`rects` for `cells`, `outline` for `points`), so that a
+ * stroke as it is stored cannot be drawn by mistake.
  */
 export type RenderableStroke =
-  | Exclude<Stroke, { kind: "dots" }>
-  | { kind: "dots"; colour: number; rects: readonly DotRect[] };
+  | Exclude<Stroke, { kind: "dots" | "brush" }>
+  | { kind: "dots"; colour: number; rects: readonly DotRect[] }
+  | { kind: "brush"; colour: number; outline: readonly number[] };
 
 export interface RenderableLinePart {
   slot: RigSlot;
@@ -601,12 +620,26 @@ function round2(value: number): number {
  * line from the point before to the point after (a Catmull-Rom spline). A
  * single point becomes a stroke too short to see, which a round line cap
  * turns into a dot.
+ *
+ * With `edges` straight, the points are joined by straight lines instead.
+ * That is how the outline of a brush is drawn: its points were worked out to
+ * be joined that way, and a curve through them would swing wide wherever a
+ * long edge meets a short one.
  */
-export function pathD(points: readonly number[], closed: boolean): string {
+export function pathD(
+  points: readonly number[],
+  closed: boolean,
+  edges: "smooth" | "straight" = "smooth",
+): string {
   const count = Math.floor(points.length / 2);
   const x = (i: number) => Number(points[2 * i]);
   const y = (i: number) => Number(points[2 * i + 1]);
   if (count === 0) return "";
+  if (edges === "straight") {
+    let d = `M${x(0)} ${y(0)}`;
+    for (let i = 1; i < count; i++) d += `L${x(i)} ${y(i)}`;
+    return closed ? `${d}Z` : d;
+  }
   if (count === 1) return `M${x(0)} ${y(0)}l0.01 0`;
   if (count === 2) return `M${x(0)} ${y(0)}L${x(1)} ${y(1)}`;
 
@@ -628,6 +661,432 @@ export function pathD(points: readonly number[], closed: boolean): string {
     d += `C${c1x} ${c1y} ${c2x} ${c2y} ${x(to)} ${y(to)}`;
   }
   return closed ? `${d}Z` : d;
+}
+
+// ---------------------------------------------------------------------------
+// Brushes — from a line with a width at every point to its outline
+// ---------------------------------------------------------------------------
+
+/** What bounds the outline of a brush: how near the shape it is, and how long. */
+export const OUTLINE_SPEC = {
+  /** How far the outline may be from the shape it stands for, in canvas units. */
+  tolerance: 0.5,
+  /** The most points an outline has: this many for each point of its line, */
+  maxPerPoint: 8,
+  /** and this many more for the line as a whole. */
+  maxPerStroke: 32,
+} as const;
+
+/** How the curve through the points of a brush is cut into samples. */
+const SAMPLING = {
+  /** How long a piece of the curve one sample stands for at first, at most. */
+  step: 16,
+  /** The most samples a stretch between two points starts with. */
+  maxSteps: 12,
+  /**
+   * How far the middle of the curve between two samples may be from the
+   * middle of the straight line between them.
+   */
+  flat: 0.25,
+  /** The most samples a stretch is cut into, however it bends. */
+  maxSamples: 32,
+} as const;
+
+/** A circle of the shape: where the centre line is at one place, and half the width there. */
+interface Circle {
+  x: number;
+  y: number;
+  r: number;
+}
+
+/** The control points of a cubic Bézier: `x0, y0, x1, y1, x2, y2, x3, y3`. */
+type Curve = readonly [number, number, number, number, number, number, number, number];
+
+/**
+ * The stretch from point `i` to the next, of a smooth curve through every
+ * point.
+ *
+ * Like the curve `pathD` draws, but with each handle measured against how
+ * far apart the points on either side of it are (a centripetal Catmull-Rom
+ * spline). Points left by thinning are unevenly spaced: a long stretch, then
+ * a short one. A handle that ignores that overshoots the short stretch and
+ * curls into a small loop, and the outline of a wide line would have to go
+ * all the way round it.
+ */
+function stretchOf(points: readonly number[], count: number, i: number): Curve {
+  const at = (k: number) => Math.min(count - 1, Math.max(0, k));
+  const x = (k: number) => points[2 * at(k)] ?? 0;
+  const y = (k: number) => points[2 * at(k) + 1] ?? 0;
+  // The square root of each distance is what makes the spline centripetal.
+  const gap = (a: number, b: number) => Math.sqrt(Math.hypot(x(b) - x(a), y(b) - y(a)));
+
+  /** The handle at point `p`, on its side towards `to`. `from` is the point on its other side. */
+  const handle = (p: number, from: number, to: number): [x: number, y: number] => {
+    const behind = gap(from, p);
+    const ahead = gap(p, to);
+    // The first and the last point have nothing on the other side, and set off straight.
+    if (behind === 0) return [x(p) + (x(to) - x(p)) / 3, y(p) + (y(to) - y(p)) / 3];
+    const a = behind * behind;
+    const b = ahead * ahead;
+    const own = 2 * a + 3 * behind * ahead + b;
+    const all = 3 * behind * (behind + ahead);
+    return [
+      (a * x(to) - b * x(from) + own * x(p)) / all,
+      (a * y(to) - b * y(from) + own * y(p)) / all,
+    ];
+  };
+
+  const [c1x, c1y] = handle(i, i - 1, i + 1);
+  const [c2x, c2y] = handle(i + 1, i + 2, i);
+  return [x(i), y(i), c1x, c1y, c2x, c2y, x(i + 1), y(i + 1)];
+}
+
+/** Where a stretch is, a part `t` of the way along it. */
+function along(curve: Curve, t: number): { t: number; x: number; y: number } {
+  const [x0, y0, x1, y1, x2, y2, x3, y3] = curve;
+  const u = 1 - t;
+  return {
+    t,
+    x: u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3,
+    y: u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3,
+  };
+}
+
+/**
+ * The circles a brush is made of: one at each sample along the curve through
+ * its points, as wide as the line is there. The width goes evenly from one
+ * point to the next. `points` holds no point twice in a row.
+ */
+function circlesAlong(points: readonly number[], widths: readonly number[]): Circle[] {
+  const count = points.length / 2;
+  const circles: Circle[] = [];
+  for (let i = 0; i < count - 1; i++) {
+    const curve = stretchOf(points, count, i);
+    const [x0, y0, x1, y1, x2, y2, x3, y3] = curve;
+    const length =
+      Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(x3 - x2, y3 - y2);
+    const steps = Math.min(SAMPLING.maxSteps, Math.max(1, Math.ceil(length / SAMPLING.step)));
+    const samples = Array.from({ length: steps + 1 }, (_, k) => along(curve, k / steps));
+    // Where the curve between two samples bends away from the straight line
+    // between them, one more sample goes in the middle.
+    let j = 0;
+    while (j + 1 < samples.length && samples.length < SAMPLING.maxSamples) {
+      const a = samples[j];
+      const b = samples[j + 1];
+      if (a === undefined || b === undefined) break;
+      const middle = along(curve, (a.t + b.t) / 2);
+      const off = Math.hypot(middle.x - (a.x + b.x) / 2, middle.y - (a.y + b.y) / 2);
+      if (off > SAMPLING.flat) samples.splice(j + 1, 0, middle);
+      else j++;
+    }
+
+    const from = widths[i] ?? 0;
+    const to = widths[i + 1] ?? 0;
+    for (const { t, x, y } of samples) {
+      const before = circles.at(-1);
+      // The first sample of a stretch is the last of the stretch before it.
+      // Two circles in the same place are one: there is no way from one to
+      // the other for an edge to follow.
+      if (before !== undefined && before.x === x && before.y === y) continue;
+      circles.push({ x, y, r: (from + (to - from) * t) / 2 });
+    }
+  }
+  return circles;
+}
+
+/** The point of a circle that lies in the direction `angle` from its centre. */
+function onCircle(into: number[], circle: Circle, angle: number): void {
+  into.push(circle.x + circle.r * Math.cos(angle), circle.y + circle.r * Math.sin(angle));
+}
+
+/**
+ * The points of an arc of a circle that starts in the direction `from` and
+ * turns by `sweep`, without its two ends: as few as keep the straight edges
+ * between them within `tolerance` of the circle.
+ */
+function arcOnto(
+  into: number[],
+  circle: Circle,
+  from: number,
+  sweep: number,
+  tolerance: number,
+): void {
+  const step =
+    circle.r <= tolerance
+      ? Math.PI / 2
+      : Math.min(Math.PI / 2, 2 * Math.acos(1 - tolerance / circle.r));
+  const pieces = Math.max(1, Math.ceil(Math.abs(sweep) / step));
+  for (let k = 1; k < pieces; k++) onCircle(into, circle, from + (sweep * k) / pieces);
+}
+
+/** Two circles next to each other along a brush, and the two straight edges that touch both. */
+interface Pair {
+  from: Circle;
+  to: Circle;
+  /** Which way `to` is from `from`, as an angle. */
+  heading: number;
+  /** How far the edges lean from that way, because one circle is the bigger. */
+  lean: number;
+  /** How long the edges are, from circle to circle, or less than 0 if there are none. */
+  length: number;
+  /** The direction, from the centre of either circle, in which the left edge touches it. */
+  left: number;
+  /** The same for the right edge. */
+  right: number;
+}
+
+function pairOf(from: Circle, to: Circle): Pair {
+  const apart = Math.hypot(to.x - from.x, to.y - from.y);
+  const steep = (to.r - from.r) / apart;
+  // A circle inside the other has no edge that touches both. The lean stops
+  // at a quarter turn, where the two edges come together: the ring goes
+  // straight from the one circle to the other there, and back the same way.
+  const lean = Math.asin(Math.min(1, Math.max(-1, steep)));
+  const heading = Math.atan2(to.y - from.y, to.x - from.x);
+  return {
+    from,
+    to,
+    heading,
+    lean,
+    length: Math.abs(steep) < 1 ? apart * Math.cos(lean) : -1,
+    // The left of the way the line goes is a quarter turn back: y points down.
+    left: heading - Math.PI / 2 - lean,
+    right: heading + Math.PI / 2 + lean,
+  };
+}
+
+/**
+ * One side of the ring at a circle, between the edge that comes in and the
+ * edge that goes out. The edge that comes in touches the circle in the
+ * direction `from`; the one that goes out, `sweep` further round. `outward`
+ * is 1 on the side where turning further round goes round the outside of
+ * the circle, and -1 on the other.
+ *
+ * On the outside the ring follows the circle. On the inside it cuts straight
+ * across: the circle is painted anyway.
+ *
+ * Two edges that both touch the circle meet in a point when they are carried
+ * on. Where that point is close enough to the circle on the outside, or on
+ * both edges on the inside, it stands for the whole join. `room` is how much
+ * of either edge this join may use, or less than 0 if one of them is not an
+ * edge that touches the circle.
+ */
+function join(
+  side: number[],
+  circle: Circle,
+  from: number,
+  sweep: number,
+  outward: 1 | -1,
+  room: number,
+  tolerance: number,
+): void {
+  const half = Math.abs(sweep) / 2;
+  const outside = sweep * outward > 0;
+  if (room >= 0 && half < Math.PI / 2) {
+    // How far the meeting point is from the centre, and from where each edge touches.
+    const reach = circle.r / Math.cos(half);
+    const back = circle.r * Math.tan(half);
+    if (outside ? reach - circle.r <= tolerance : back <= room) {
+      onCircle(side, { x: circle.x, y: circle.y, r: reach }, from + sweep / 2);
+      return;
+    }
+  }
+  onCircle(side, circle, from);
+  if (outside) arcOnto(side, circle, from, sweep, tolerance);
+  onCircle(side, circle, from + sweep);
+}
+
+/**
+ * The ring round a row of circles: up the left side of the line, round its
+ * end, back down the right side, and round its start. Not whole numbers yet.
+ *
+ * Between two circles the shape is the two of them and the two straight
+ * edges that touch both, or the bigger circle alone if the other is inside
+ * it. So each side of the ring goes from circle to circle along those edges,
+ * and at each circle from one edge to the next (`join`).
+ *
+ * Why one ring is enough, filled wherever it goes round a point: it goes
+ * round a point once for each pair of circles whose shape holds the point,
+ * less once for each circle in the middle that holds it. A circle in the
+ * middle belongs to the pair before it and the pair after it, so there is
+ * always one more pair than circles. That is only true while each side
+ * turns, at a circle, by exactly as much as its two edges do, more than half
+ * way round included. So the turn is added up from the angles, and not read
+ * off the two directions, which would take the short way round.
+ */
+function ringAround(circles: readonly Circle[], tolerance: number): number[] {
+  const ring: number[] = [];
+  const first = circles[0];
+  if (first === undefined) return ring;
+  if (circles.length === 1) {
+    onCircle(ring, first, 0);
+    arcOnto(ring, first, 0, 2 * Math.PI, tolerance);
+    return ring;
+  }
+
+  const pairs: Pair[] = [];
+  let before = first;
+  for (const circle of circles.slice(1)) {
+    pairs.push(pairOf(before, circle));
+    before = circle;
+  }
+  const start = pairs[0];
+  if (start === undefined) return ring;
+
+  // The left side is the ring itself. The right side is gathered apart, and
+  // goes on the end of it the other way round.
+  const right: number[] = [];
+  onCircle(ring, start.from, start.left);
+  onCircle(right, start.from, start.right);
+  let into = start;
+  for (const out of pairs.slice(1)) {
+    const by = out.heading - into.heading;
+    // The way the line turns here: the short way round.
+    const turn = Math.atan2(Math.sin(by), Math.cos(by));
+    const lean = out.lean - into.lean;
+    // Each edge has a join at either end, and half of itself for each.
+    const room = Math.min(into.length, out.length) / 2;
+    join(ring, out.from, into.left, turn - lean, 1, room, tolerance);
+    join(right, out.from, into.right, turn + lean, -1, room, tolerance);
+    into = out;
+  }
+  onCircle(ring, into.to, into.left);
+  // Round the end, from the left edge to the right one.
+  arcOnto(ring, into.to, into.left, Math.PI + 2 * into.lean, tolerance);
+  onCircle(right, into.to, into.right);
+  for (let i = right.length - 2; i >= 0; i -= 2) ring.push(right[i] ?? 0, right[i + 1] ?? 0);
+  // And round the start, from the right edge to the left one.
+  arcOnto(ring, start.from, start.right, Math.PI - 2 * start.lean, tolerance);
+  return ring;
+}
+
+/** How far a point is from the stretch between two others. */
+function distanceToStretch(
+  x: number,
+  y: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const length2 = dx * dx + dy * dy;
+  const along = length2 === 0 ? 0 : ((x - ax) * dx + (y - ay) * dy) / length2;
+  const t = Math.min(1, Math.max(0, along));
+  return Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+}
+
+/**
+ * How many points of a ring are thinned together. Thinning cuts a stretch in
+ * two at the point furthest from it. Where every cut leaves one long piece
+ * and one short one, as on the ring of a line that turns back at every point,
+ * the work is the square of the points. In a run it is the square of this
+ * number at most, so the work for a ring grows with its length.
+ */
+const RUN = 64;
+
+/**
+ * A ring as whole numbers, with the points it can do without taken out: the
+ * ones within `tolerance` of the straight line their neighbours make
+ * (Ramer–Douglas–Peucker). It is thinned a run of `RUN` points at a time, and
+ * the first point of every run is kept.
+ */
+function tidied(ring: readonly number[], tolerance: number): number[] {
+  // Adding 0 turns the -0 that rounding can give into 0.
+  const whole = ring.map((value) => Math.round(value) + 0);
+  const count = whole.length / 2;
+  const x = (i: number) => whole[2 * (i % count)] ?? 0;
+  const y = (i: number) => whole[2 * (i % count) + 1] ?? 0;
+
+  const keep = new Array<boolean>(count).fill(false);
+  // Each entry is a stretch whose ends are kept and whose middle is undecided.
+  // A ring has no ends to hold on to, so the last run ends on the first
+  // point. A ring of one run goes all the way round, from the first point to
+  // itself. That stretch has no length, and what is furthest from it is the
+  // point furthest from the first: the ring is cut in two there.
+  const undecided: [from: number, to: number][] = [];
+  for (let from = 0; from < count; from += RUN) {
+    keep[from] = true;
+    undecided.push([from, Math.min(from + RUN, count)]);
+  }
+  for (let next = undecided.pop(); next !== undefined; next = undecided.pop()) {
+    const [from, to] = next;
+    let farthest = -1;
+    let most = tolerance;
+    for (let i = from + 1; i < to; i++) {
+      const away = distanceToStretch(x(i), y(i), x(from), y(from), x(to), y(to));
+      if (away > most) {
+        most = away;
+        farthest = i;
+      }
+    }
+    if (farthest === -1) continue;
+    keep[farthest] = true;
+    undecided.push([from, farthest], [farthest, to]);
+  }
+
+  const kept: number[] = [];
+  for (let i = 0; i < count; i++) {
+    if (keep[i] === true) kept.push(x(i), y(i));
+  }
+  return kept;
+}
+
+/**
+ * The outline of a brush: a closed ring of whole numbers, `x0, y0, x1, y1, …`,
+ * to be joined by straight edges and filled wherever it goes round a point,
+ * however many times.
+ *
+ * `points` is the centre line, as a line stroke has it, and `widths` has one
+ * width for each point. The shape is every circle along the centre line: a
+ * smooth curve through the points, with the width going evenly from one
+ * point to the next. The outline stays within about a canvas unit of it.
+ *
+ * This is the heavy step of a line skin, and the reason a brush has a second
+ * form: it runs when the skin is saved, and what is stored is the ring
+ * (docs/02-sprite-format.md). It takes numbers and gives numbers, and
+ * nothing in it knows what a skin is.
+ *
+ * The ring has at most `OUTLINE_SPEC.maxPerPoint` points for each point of
+ * the line and `maxPerStroke` more. A line that turns back on itself at
+ * every point would need more than that, and gets a rougher outline instead
+ * of a longer one. That is what keeps the form that is drawn within a fixed
+ * multiple of the form that is stored, whatever the points are.
+ */
+export function brushOutline(points: readonly number[], widths: readonly number[]): number[] {
+  // Two points in the same place are one point, as wide as the wider.
+  const centre: number[] = [];
+  const wide: number[] = [];
+  for (let i = 0; 2 * i + 1 < points.length; i++) {
+    const x = points[2 * i] ?? 0;
+    const y = points[2 * i + 1] ?? 0;
+    const width = widths[i] ?? 0;
+    const last = wide.length - 1;
+    if (last >= 0 && centre[2 * last] === x && centre[2 * last + 1] === y) {
+      wide[last] = Math.max(wide[last] ?? 0, width);
+      continue;
+    }
+    centre.push(x, y);
+    wide.push(width);
+  }
+  const count = wide.length;
+
+  const circles =
+    count === 1
+      ? [{ x: centre[0] ?? 0, y: centre[1] ?? 0, r: (wide[0] ?? 0) / 2 }]
+      : circlesAlong(centre, wide);
+  const ring = ringAround(circles, OUTLINE_SPEC.tolerance);
+
+  const most = OUTLINE_SPEC.maxPerPoint * count + OUTLINE_SPEC.maxPerStroke;
+  let outline = tidied(ring, OUTLINE_SPEC.tolerance);
+  // Twice as rough each time, on what the time before left. Rough enough, and
+  // a run keeps its first point alone: each time leaves fewer points than the
+  // last, down to the first point of the ring.
+  for (let rougher = 2 * OUTLINE_SPEC.tolerance; outline.length / 2 > most; rougher *= 2) {
+    outline = tidied(outline, rougher);
+  }
+  return outline;
 }
 
 // ---------------------------------------------------------------------------
@@ -1121,7 +1580,7 @@ function parseStrokes(
     if (!isObject(stroke)) return err({ kind: "malformed", at });
 
     const kind = stroke.kind;
-    if (kind !== "line" && kind !== "fill" && kind !== "dots") {
+    if (kind !== "line" && kind !== "fill" && kind !== "dots" && kind !== "brush") {
       return err({ kind: "malformed", at: `${at}.kind` });
     }
 
@@ -1169,13 +1628,39 @@ function parseStrokes(
       continue;
     }
 
-    const width = stroke.width;
-    if (!isInt(width) || width < 1 || width > LINE_SPEC.maxStrokeWidth) {
-      return err({ kind: "malformed", at: `${at}.width` });
+    if (kind === "brush") {
+      const widths = parseWidths(stroke.widths, `${at}.widths`);
+      if (!widths.ok) return widths;
+      // One width for each point. Without this, a width could be left over,
+      // or a point could have none.
+      if (widths.value.length !== got / 2) return err({ kind: "malformed", at: `${at}.widths` });
+      strokes.push({ kind, colour, points: points.value, widths: widths.value });
+      continue;
     }
-    strokes.push({ kind, colour, width, points: points.value });
+
+    if (!isWidth(stroke.width)) return err({ kind: "malformed", at: `${at}.width` });
+    strokes.push({ kind, colour, width: stroke.width, points: points.value });
   }
   return ok(strokes);
+}
+
+/** How wide a line can be: a whole number of canvas units, from 1 to `maxStrokeWidth`. */
+function isWidth(value: unknown): value is number {
+  return isInt(value) && value >= 1 && value <= LINE_SPEC.maxStrokeWidth;
+}
+
+function parseWidths(raw: unknown, path: string): Result<number[], SkinError> {
+  if (!Array.isArray(raw)) return err({ kind: "malformed", at: path });
+
+  const widths: number[] = [];
+  for (let w = 0; w < raw.length; w++) {
+    const value: unknown = raw[w];
+    // The same limits as the one width of a line. These are what the outline
+    // is worked out from, so a string here would be arithmetic on a string.
+    if (!isWidth(value)) return err({ kind: "malformed", at: `${path}[${w}]` });
+    widths.push(value);
+  }
+  return ok(widths);
 }
 
 function parsePoints(raw: unknown, canvasSize: number, path: string): Result<number[], SkinError> {
@@ -1215,8 +1700,8 @@ function parseDots(raw: unknown, path: string): Result<number[], SkinError> {
 // ---------------------------------------------------------------------------
 
 /** A line or a fill: a stroke that is drawn from its points, as they are. */
-function isDrawnAsItIs(stroke: Stroke): stroke is Exclude<Stroke, { kind: "dots" }> {
-  return stroke.kind !== "dots";
+function isDrawnAsItIs(stroke: Stroke): stroke is Exclude<Stroke, { kind: "dots" | "brush" }> {
+  return stroke.kind !== "dots" && stroke.kind !== "brush";
 }
 
 /**
@@ -1245,13 +1730,17 @@ function dotRects(cells: readonly number[], rig: Rig): DotRect[] {
 }
 
 /**
- * The strokes of one part, as they are drawn. A part with no dots on it is
- * drawn from the very list it has, so nothing is copied for it.
+ * The strokes of one part, as they are drawn. A part with only lines and
+ * fills on it is drawn from the very list it has, so nothing is copied for it.
  */
 function strokesAsDrawn(strokes: readonly Stroke[], rig: Rig): readonly RenderableStroke[] {
   if (strokes.every(isDrawnAsItIs)) return strokes;
   return strokes.map((stroke): RenderableStroke => {
     if (isDrawnAsItIs(stroke)) return stroke;
+    if (stroke.kind === "brush") {
+      const outline = brushOutline(stroke.points, stroke.widths);
+      return { kind: "brush", colour: stroke.colour, outline };
+    }
     return { kind: "dots", colour: stroke.colour, rects: dotRects(stroke.cells, rig) };
   });
 }
@@ -1263,7 +1752,8 @@ function strokesAsDrawn(strokes: readonly Stroke[], rig: Rig): readonly Renderab
  * neighbours into rects, which is the expensive step and the reason the result
  * is stored. For a line skin there is nothing to work out for its lines and
  * fills: they are the strokes, without the name. Its dots are merged into
- * rects as a dot skin's cells are.
+ * rects as a dot skin's cells are, and its brushes are turned into their
+ * outlines.
  */
 export function toRenderable(skin: DotSkin): RenderableDotSkin;
 export function toRenderable(skin: LineSkin): RenderableLineSkin;

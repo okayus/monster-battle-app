@@ -460,6 +460,77 @@ describe("Sprite, for a skin with dots painted on its rig", () => {
   });
 });
 
+describe("Sprite, for a skin with a brush on its rig", () => {
+  /** A brush as it is stored to be drawn: the ring round it, in canvas units. */
+  const SWEEP: RenderableStroke = {
+    kind: "brush",
+    colour: 1,
+    outline: [300, 500, 500, 440, 700, 500, 500, 560],
+  };
+  /** The creature again, with a brush on its body between the fill and a line. */
+  const BRUSHED: RenderableLineSkin = {
+    ...LINES,
+    parts: [
+      { slot: "body", strokes: [BELLY, SWEEP, MOUTH] },
+      { slot: "face", strokes: [] },
+      { slot: "top", strokes: [] },
+    ],
+  };
+  const RING = 'd="M300 500L500 440L700 500L500 560Z"';
+  /** The one path that is the brush. */
+  const brushIn = (markup: string) =>
+    [...markup.matchAll(/<path [^>]*>/g)].map((m) => m[0]).filter((path) => path.includes(RING));
+
+  it("draws a brush as its outline: a closed path with straight edges", () => {
+    expect(brushIn(markupOf(BRUSHED))).toHaveLength(1);
+  });
+
+  it("paints a brush inside, in the colour of its stroke, and draws no line round it", () => {
+    const [brush] = brushIn(markupOf(BRUSHED));
+    expect(brush).toContain('fill="var(--c-line, #26323b)"');
+    expect(brush).not.toContain("stroke");
+  });
+
+  it("paints the places the outline goes round more than once, and says so on the brush alone", () => {
+    const markup = markupOf(BRUSHED);
+    expect(brushIn(markup)[0]).toContain('fill-rule="nonzero"');
+    expect(markup.match(/fill-rule/g)).toHaveLength(1);
+  });
+
+  it("draws the strokes of a part in the order they were made, a brush among them", () => {
+    const markup = markupOf(BRUSHED);
+    const fill = markup.indexOf(`d="${pathD(BELLY.points, true)}"`);
+    const brush = markup.indexOf(RING);
+    const line = markup.indexOf(`d="${pathD(MOUTH.points, false)}"`);
+    expect(fill).toBeGreaterThan(-1);
+    expect(brush).toBeGreaterThan(fill);
+    expect(line).toBeGreaterThan(brush);
+  });
+
+  it("puts a brush in the group of its part, so that it moves with it", () => {
+    const hopping = poseAt(RIGS.creature, "walk", 0.3);
+    const markup = renderToStaticMarkup(<Sprite skin={BRUSHED} pose={hopping} />);
+    const body = markup.slice(
+      markup.indexOf('<g data-part="body"'),
+      markup.indexOf('<g data-part="face"'),
+    );
+    expect(body).toContain(RING);
+    // A group for each part and no other: nothing between a brush and its part's transform.
+    expect(markup.match(/<g[ >]/g)).toHaveLength(BRUSHED.parts.length);
+  });
+
+  it("emits only svg, g and path — there is nowhere for markup to appear", () => {
+    const tags = new Set([...markupOf(BRUSHED).matchAll(/<([a-zA-Z-]+)/g)].map((m) => m[1]));
+    expect([...tags].sort()).toEqual(["g", "path", "svg"]);
+  });
+
+  it("makes a corrupt colour number obvious instead of drawing it silently", () => {
+    const stray: RenderableStroke = { ...SWEEP, colour: 9 };
+    const corrupt: RenderableLineSkin = { ...LINES, parts: [{ slot: "body", strokes: [stray] }] };
+    expect(brushIn(markupOf(corrupt))[0]).toContain('fill="magenta"');
+  });
+});
+
 describe("Sprite, for a skin drawn in lines that is given a pose", () => {
   // Part-way through the hop: the body is off the ground and turned, and carries the rest.
   const HOPPING = poseAt(RIGS.creature, "walk", 0.3);

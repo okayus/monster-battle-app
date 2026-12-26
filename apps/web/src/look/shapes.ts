@@ -37,13 +37,15 @@ function rectMarkup([x, y, w, h]: Rect | DotRect): string {
 }
 
 /**
- * One stroke as a `<path>`: a line stroked at its width, a fill filled. The
- * `d` is `pathD`'s, the same text `<Sprite>` puts on the page, which is made
- * of numerals, spaces and command letters whatever the points held. Dots are
- * rectangles already, and are written as a dot skin's are.
+ * One stroke as a `<path>`: a line stroked at its width, a fill filled, a
+ * brush as its outline, filled. The `d` is `pathD`'s, the same text
+ * `<Sprite>` puts on the page, which is made of numerals, spaces and command
+ * letters whatever the points held. Dots are rectangles already, and are
+ * written as a dot skin's are.
  */
 function strokeMarkup(stroke: RenderableStroke): string {
   if (stroke.kind === "dots") return stroke.rects.map(rectMarkup).join("");
+  if (stroke.kind === "brush") return `<path d="${pathD(stroke.outline, true, "straight")}"/>`;
   const d = pathD(stroke.points, stroke.kind === "fill");
   if (stroke.kind === "fill") return `<path d="${d}"/>`;
   return `<path d="${d}" fill="none" stroke="#000" stroke-width="${Number(stroke.width)}"/>`;
@@ -52,9 +54,9 @@ function strokeMarkup(stroke: RenderableStroke): string {
 /**
  * A skin's outline as the markup the library reads, all in the same paint:
  * one `<rect>` for every rectangle of every part of a dot skin, and for a
- * skin drawn to a rig one `<path>` for every line and fill and one `<rect>`
- * for every rectangle of its dots. A dot skin with several frames is known by
- * its first.
+ * skin drawn to a rig one `<path>` for every line, fill and brush and one
+ * `<rect>` for every rectangle of its dots. A dot skin with several frames
+ * is known by its first.
  *
  * This is the only place in the app that writes SVG as a string, and the
  * string never reaches the page. It goes to the library's own parser, which
