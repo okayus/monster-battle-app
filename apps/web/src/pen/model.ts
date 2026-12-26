@@ -920,6 +920,11 @@ export function toDraft(state: PenState): string | null {
   return JSON.stringify({
     name: state.name,
     skin,
+    slot: state.slot,
+    tool: state.tool,
+    erasing: state.erasing,
+    colour: state.colour,
+    width: state.width,
   });
 }
 
