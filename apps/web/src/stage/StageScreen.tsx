@@ -309,7 +309,7 @@ function Enemy({
   sole: number;
 }) {
   if (picture === null) {
-    const box = boxOf(enemy, ENEMY_BOX);
+    const box = boxOf(enemy, { ...ENEMY_BOX, height: 1 });
     return (
       <div
         data-enemy={enemy.id}
@@ -336,7 +336,7 @@ function Enemy({
     >
       {/* Turned over as the player is: a picture faces right as it is drawn. */}
       <div style={enemy.facing === "left" ? turnedOver : asDrawn}>
-        <EnemyPicture skin={{ ...picture, parts: [] }} />
+        <EnemyPicture skin={picture} />
       </div>
     </div>
   );
@@ -572,7 +572,7 @@ function StageView({
             }}
           >
             <Squares stage={stage} />
-            <Stars stage={stage} taken={state.world.taken} />
+            <Stars stage={stage} taken={[]} />
             <Goal at={stage.goal} />
             {state.world.enemies.map((enemy) => (
               <Enemy key={enemy.id} enemy={enemy} picture={enemySkin} sole={enemySole} />

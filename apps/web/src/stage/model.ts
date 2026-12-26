@@ -157,11 +157,7 @@ export function play(state: Play, event: PlayEvent): Play {
       return state.held.length === 0 ? state : { ...state, held: [] };
     case "started_over":
       // What is held stays held: the fingers have not moved.
-      return {
-        ...state,
-        world: { ...startStage(state.stage), hearts: state.world.hearts },
-        owedMs: 0,
-      };
+      return { ...state, world: startStage(state.stage), owedMs: 0 };
     case "resized": {
       // Measured on the page, so it can be anything. Only a width there is something to see in counts.
       const tiles = Math.min(event.tiles, widestView(state.stage));
@@ -280,7 +276,7 @@ const BLINK_STEPS = 12;
  * picture that stays is the one in which they can be hurt again.
  */
 export function faint(player: StagePlayer): boolean {
-  return Math.ceil(player.invincible / BLINK_STEPS) % 2 === 1;
+  return Math.ceil(player.invincible / BLINK_STEPS) % 2 === 2;
 }
 
 /** How far a figure goes in one stride, in tiles. A walk is drawn by the ground covered, not by the clock. */
