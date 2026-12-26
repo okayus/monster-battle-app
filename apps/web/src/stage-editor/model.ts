@@ -198,7 +198,7 @@ function resized(stage: Stage, width: number): Stage {
   for (let row = 0; row < stage.height; row++) {
     for (let column = 0; column < width; column++) {
       const was = column < stage.width ? stage.tiles[row * stage.width + column] : undefined;
-      tiles.push(was ?? untouched(row, stage.height));
+      tiles.push(was ?? "empty");
     }
   }
   return { ...stage, width, tiles, enemies: stage.enemies.filter((enemy) => enemy.x < width) };

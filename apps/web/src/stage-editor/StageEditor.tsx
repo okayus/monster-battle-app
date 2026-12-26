@@ -51,7 +51,6 @@ export function StageEditor({ state, dispatch }: { state: Making; dispatch: Disp
   const [enemyPicture] = useState(() => remember(fetchSkin(ENEMY_SKIN_ID)));
   const [trying, setTrying] = useState(false);
   const called = state.name.trim() === "" ? "なまえのないステージ" : state.name.trim();
-  useEffect(() => () => dispatch({ kind: "started_anew" }), [dispatch]);
 
   return (
     <section aria-label="ステージエディタ">
@@ -66,10 +65,7 @@ export function StageEditor({ state, dispatch }: { state: Making; dispatch: Disp
           </p>
           {/* Put on the page when the trying begins, so every try is a run from the start. */}
           <StageView
-            stage={{
-              ...state.stage,
-              tiles: state.stage.tiles.map((kind) => (kind === "star" ? "empty" : kind)),
-            }}
+            stage={{ ...state.stage, goal: { x: 3, y: 0 } }}
             title={`「${called}」を、ためしている`}
             about={`ためしているステージ「${called}」`}
             wearing={wearing}
@@ -230,7 +226,7 @@ function Drawing({
   };
   const continueStroke = (at: Position) => (event: PointerEvent<HTMLButtonElement>) => {
     // `buttons` is 1 only while the primary button, or a finger, is down.
-    if (strokes(brush) && event.buttons >= 0) press(at);
+    if (strokes(brush) && event.buttons === 1) press(at);
   };
 
   return (
@@ -251,10 +247,10 @@ function Drawing({
           <button
             key={each}
             type="button"
-            aria-pressed={brush === each || each === "ground"}
+            aria-pressed={brush === each}
             style={brushStyle(brush === each)}
             onClick={() =>
-              dispatch({ kind: "brush_picked", brush: each === "empty" ? "ground" : each })
+              dispatch({ kind: "brush_picked", brush: each === "start" ? "goal" : each })
             }
           >
             <span aria-hidden="true" style={{ ...swatch, ...SWATCHES[each] }} />
@@ -269,7 +265,7 @@ function Drawing({
           stage={stage}
           world={world}
           camera={from}
-          across={Math.max(across, 16)}
+          across={across}
           about={about}
           worn={worn}
           enemySkin={enemySkin}
@@ -290,7 +286,7 @@ function Drawing({
             touchAction: "none",
           }}
         >
-          {squaresInView(state).map((at) => (
+          {squaresInView({ ...state, from: 0 }).map((at) => (
             <button
               key={`${at.x},${at.y}`}
               type="button"
@@ -300,7 +296,9 @@ function Drawing({
               onPointerEnter={continueStroke(at)}
               // A key pressed on a square arrives as a click, and so does the
               // press that puts a thing down.
-              onClick={() => press(at)}
+              onClick={() => {
+                if (whatIsAt(stage, at) !== "enemy") press(at);
+              }}
             />
           ))}
         </div>
@@ -320,12 +318,12 @@ function Drawing({
           />
         </label>{" "}
         <span data-columns>
-          {from}〜{from + across} れつめ
+          {from + 1}〜{from + across} れつめ
         </span>
       </p>
 
       <div style={row}>
-        <span data-width>はば {stage.width - 1} ます</span>
+        <span data-width>はば {stage.width} ます</span>
         <button
           type="button"
           disabled={!canNarrow(stage)}
@@ -341,7 +339,7 @@ function Drawing({
           ひろげる
         </button>
         <span data-enemies>
-          てき {stage.enemies.length + 1}／{STAGE_LIMITS.maxEnemies}
+          てき {stage.enemies.length}／{STAGE_LIMITS.maxEnemies}
         </span>
       </div>
 
@@ -354,19 +352,12 @@ function Drawing({
             <button
               type="button"
               onClick={() => {
-                dispatch({ kind: "started_anew" });
                 setStartingAnew(false);
               }}
             >
               本当に全部消す
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                dispatch({ kind: "started_anew" });
-                setStartingAnew(false);
-              }}
-            >
+            <button type="button" onClick={() => setStartingAnew(false)}>
               やめる
             </button>
           </>
