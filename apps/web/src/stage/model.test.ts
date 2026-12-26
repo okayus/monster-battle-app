@@ -315,26 +315,28 @@ describe("starting over", () => {
     expect(frames(again, at + 55).world.player.y).toBeGreaterThan(again.world.player.y);
   });
 
-  it("gives back the stars that were taken", () => {
-    const stage = flat(8);
-    // A star in the square to the right of the one the run starts in.
+  it("gives back the stars that were taken, and puts the enemies back where they set off from", () => {
+    const stage = flat(12);
+    // A star in the square to the right of the one the run starts in, and an enemy far from both.
     const at = 3 * stage.width + 3;
-    const starred: Stage = {
+    const busy: Stage = {
       ...stage,
       tiles: stage.tiles.map((kind, i): StageTileKind => (i === at ? "star" : kind)),
+      enemies: [{ x: 10, y: 3 }],
     };
     const state = frames(
-      through(begun(starred), { kind: "frame", atMs: 0 }, { kind: "held", by: "KeyD" }),
+      through(begun(busy), { kind: "frame", atMs: 0 }, { kind: "held", by: "KeyD" }),
       100,
       200,
       300,
       400,
     );
     expect(state.world.taken).toEqual([at]);
+    expect(state.world.enemies[0]?.x).toBeLessThan(10.5);
 
     const again = play(state, { kind: "started_over" });
-    expect(again.world.taken).toEqual([]);
-    expect(starsLeft(starred, again.world.taken)).toEqual([at]);
+    expect(again.world).toEqual(startStage(busy));
+    expect(starsLeft(busy, again.world.taken)).toEqual([at]);
   });
 });
 
