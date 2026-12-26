@@ -15,7 +15,7 @@
  * one that counts.
  */
 
-import { LINE_SPEC, RIGS, SKIN_SPEC, brushOutline, toRenderable } from "@mba/sprite";
+import { LINE_SPEC, RIGS, SKIN_SPEC, brushOutline, parseSkin, toRenderable } from "@mba/sprite";
 import type {
   LinePart,
   LineSkin,
@@ -30,6 +30,8 @@ export type Tool = "pen" | "fill" | "dots" | "eraser";
 
 /** A tool that puts something on the sheet: every one but the eraser. */
 export type DrawingTool = Exclude<Tool, "eraser">;
+
+const DRAWING_TOOLS: readonly DrawingTool[] = ["pen", "fill", "dots"];
 
 /** The widths a line can be drawn in, in canvas units. */
 export const WIDTHS = [8, 16, 32, 64] as const;
@@ -873,8 +875,12 @@ export function drawn(state: PenState): RenderableLineSkin {
  * the bytes of the skin as JSON.
  */
 export function fullness(state: PenState): number {
-  const bytes = new TextEncoder().encode(JSON.stringify(toSkin(state))).length;
-  return bytes / SKIN_SPEC.maxBytes;
+  return bytesOf(toSkin(state)) / SKIN_SPEC.maxBytes;
+}
+
+/** How large a skin is, counted the way the server counts: the bytes of it as JSON. */
+function bytesOf(skin: LineSkin): number {
+  return new TextEncoder().encode(JSON.stringify(skin)).length;
 }
 
 /**
@@ -887,4 +893,74 @@ export function whyNotSaved(state: PenState): "no_name" | "nothing_drawn" | "too
   if (state.name.trim() === "") return "no_name";
   if (fullness(state) > 1) return "too_large";
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Between visits
+// ---------------------------------------------------------------------------
+
+/**
+ * The name a drawing is kept under. A skin has to have a name (`parseSkin`),
+ * and a drawing that is not finished may have none yet. The name typed so
+ * far is kept beside the skin.
+ */
+const UNNAMED = "-";
+
+/**
+ * The editor as text, to be kept while the page is closed: the drawing as the
+ * skin it would be sent as, the name typed so far, and what is in hand. Null
+ * when the drawing is too large for `fromDraft` to take back.
+ *
+ * What can be taken back and put back is not kept. It is a copy of the
+ * drawing for every change, up to `HISTORY` of them.
+ */
+export function toDraft(state: PenState): string | null {
+  const skin: LineSkin = { ...toSkin(state), name: UNNAMED };
+  if (bytesOf(skin) > SKIN_SPEC.maxBytes) return null;
+  return JSON.stringify({
+    name: state.name,
+    skin,
+    slot: state.slot,
+    tool: state.tool,
+    erasing: state.erasing,
+    colour: state.colour,
+    width: state.width,
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * The editor as `toDraft` wrote it out, or null if the text is not a drawing.
+ *
+ * The text has been where the program cannot see what happens to it, so it
+ * is read as anything from outside is. The drawing goes through `parseSkin`:
+ * its colours end up in the page's CSS. The name and what is in hand go
+ * through the operations that take them from the screen, which keep only
+ * what can be chosen there.
+ */
+export function fromDraft(text: string): PenState | null {
+  let kept: unknown;
+  try {
+    kept = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isRecord(kept)) return null;
+  const { name, skin, slot, tool, erasing, colour, width } = kept;
+  const drawing = parseSkin(skin);
+  if (!drawing.ok || drawing.value.formatVersion !== 2) return null;
+
+  let state = rename(fromSkin(drawing.value), typeof name === "string" ? name : "");
+  const part = state.parts.find((each) => each.slot === slot);
+  if (part !== undefined) state = selectPart(state, part.slot);
+  // Each of the next three puts the eraser down, and a width takes the pen
+  // up. In this order, none undoes one before it.
+  if (typeof colour === "number") state = pickColour(state, colour);
+  if (typeof width === "number") state = pickWidth(state, width);
+  const inHand = DRAWING_TOOLS.find((each) => each === tool);
+  if (inHand !== undefined) state = pickTool(state, inHand);
+  return erasing === true ? pickTool(state, "eraser") : state;
 }

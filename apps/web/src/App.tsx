@@ -24,7 +24,8 @@ import { useSettled } from "./loaded.js";
 import { LookScreen } from "./look/LookScreen.js";
 import { MapScreen } from "./map/MapScreen.js";
 import { MonstersScreen } from "./MonstersScreen.js";
-import { fromSkin as penFromSkin, newPen } from "./pen/model.js";
+import { startingPen, useDraft } from "./pen/draft.js";
+import { fromSkin as penFromSkin } from "./pen/model.js";
 import { PenEditor } from "./pen/PenEditor.js";
 import { hrefs, parseRoute } from "./route.js";
 import type { Route } from "./route.js";
@@ -72,9 +73,11 @@ export function App() {
   const health = useSettled(checking) ?? "...";
   const route = useRoute();
   // The drawings in progress are kept up here, above the screens, so that a
-  // look at the map does not throw them away. They do not survive a reload.
+  // look at the map does not throw them away. The pen editor's is kept in the
+  // browser as well, and is there after a reload. The dot editor's is not.
   const [editor, setEditor] = useState(newEditor);
-  const [pen, setPen] = useState(newPen);
+  const [pen, setPen] = useState(startingPen);
+  const unkept = useDraft(pen);
 
   /**
    * Opens a saved skin in the editor that draws its kind, and goes there. A
@@ -145,6 +148,7 @@ export function App() {
           <PenEditor
             state={pen}
             onChange={setPen}
+            unkept={unkept}
             // The same evidence as the dot editor's: the address shows what
             // came back out of the database.
             onSaved={(id) => {

@@ -183,6 +183,86 @@ async function eraserReach(page: Page): Promise<number> {
   return (10 * CANVAS) / box.width;
 }
 
+/** What is pressed in each group of the editor's buttons, by what a button is called. */
+async function pressed(page: Page): Promise<string[]> {
+  return editor(page)
+    .locator('button[aria-pressed="true"]')
+    .evaluateAll((all) =>
+      all.map((button) => button.getAttribute("aria-label") ?? button.textContent ?? ""),
+    );
+}
+
+/** Where the browser keeps the drawing in progress. */
+const KEPT = "mba:pen-draft";
+
+/** A skin has this much room, in bytes of JSON. */
+const ROOM = 64 * 1024;
+
+type Line = { kind: "line"; colour: number; width: number; points: number[] };
+
+/** The skin a drawing in progress is kept as: a person, with these lines on the body. */
+function keptSkin(body: readonly Line[], palette: readonly PaletteEntry[]): object {
+  const parts = RIG_SLOTS.map((slot) => ({ slot, strokes: slot === "body" ? body : [] }));
+  return { formatVersion: 2, name: "-", rig: "humanoid", palette, parts };
+}
+
+/**
+ * Has the browser keep a drawing in progress, the way the editor does: the
+ * skin, and beside it the name typed so far and what is in hand. The page
+ * finds it when it is opened next.
+ */
+async function keep(
+  page: Page,
+  body: readonly Line[],
+  palette: readonly PaletteEntry[] = LINE_PALETTE,
+): Promise<void> {
+  const text = JSON.stringify({
+    name: "",
+    skin: keptSkin(body, palette),
+    slot: "body",
+    tool: "pen",
+    erasing: false,
+    colour: 1,
+    width: 16,
+  });
+  await page.evaluate(({ key, kept }) => window.localStorage.setItem(key, kept), {
+    key: KEPT,
+    kept: text,
+  });
+}
+
+/** As many lines as a skin has room for, the last one as long as still fits. */
+function linesToTheBrim(): Line[] {
+  const zigzag = (count: number, y: number): Line => ({
+    kind: "line",
+    colour: 1,
+    width: 16,
+    points: Array.from({ length: count }, (_, i) => [i, i % 2 === 0 ? y : y + 40]).flat(),
+  });
+  const fits = (lines: readonly Line[]) =>
+    new TextEncoder().encode(JSON.stringify(keptSkin(lines, LINE_PALETTE))).length <= ROOM;
+  const lines: Line[] = [];
+  for (let y = 100; fits([...lines, zigzag(500, y)]); y += 50) lines.push(zigzag(500, y));
+  let last = 0;
+  while (fits([...lines, zigzag(last + 1, 950)])) last += 1;
+  if (last > 0) lines.push(zigzag(last, 950));
+  return lines;
+}
+
+/**
+ * Loads the page again, as for someone who closed it and came back.
+ *
+ * The editor has the browser keep the drawing in an effect, after a change.
+ * A frame and a task later, every effect of the change before has run.
+ */
+async function reopen(page: Page): Promise<void> {
+  await page.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))),
+  );
+  await page.reload();
+  await sheet(page).waitFor();
+}
+
 function wardrobe(page: Page): Locator {
   return page.getByRole("region", { name: "きがえ" });
 }
@@ -756,6 +836,85 @@ test.describe("the pen editor", () => {
     await expect(page.getByRole("region", { name: "マップ" })).toBeVisible();
     await page.getByRole("navigation").getByRole("link", { name: "ペンエディタ" }).click();
     await expect(strokes(page)).toHaveCount(1);
+  });
+
+  test("is there when the page is opened again: the drawing, its name, and what was in hand", async ({
+    page,
+  }) => {
+    await choice(page, "パーツ", "あたま").click();
+    await choice(page, "太さ", "太さ32").click();
+    await choice(page, "どうぐ", "ぬる").click();
+    await choice(page, "色", "あか").click();
+    await drawLines(page, sheet(page), [TRIANGLE]);
+    await editor(page).getByLabel("スキンの名前").fill("テストの描きかけ");
+
+    await reopen(page);
+    await expect(finished(page, "head")).toHaveCount(1);
+    await expect(editor(page).getByLabel("スキンの名前")).toHaveValue("テストの描きかけ");
+    // The movement the finished picture is shown in is not part of the drawing.
+    await expect
+      .poll(() => pressed(page))
+      .toEqual(["ひとがた", "あたま", "ぬる", "太さ32", "あか", "あるく"]);
+  });
+
+  test("is not there again once a new drawing was begun in its place", async ({ page }) => {
+    await drawLines(page, sheet(page), [ACROSS]);
+    await editor(page).getByRole("button", { name: "新しく描く" }).click();
+    await editor(page).getByRole("button", { name: "本当に全部消す" }).click();
+
+    await reopen(page);
+    await expect(strokes(page)).toHaveCount(0);
+  });
+
+  test("opens on what the browser kept only if that is a drawing", async ({ page }) => {
+    const line: Line = { kind: "line", colour: 1, width: 16, points: [300, 500, 700, 500] };
+    await keep(page, [line]);
+    await reopen(page);
+    await expect(strokes(page)).toHaveCount(1);
+
+    // The same line, in a colour that is not written the way a skin's are. It
+    // would be put in the page's CSS as it is.
+    await keep(page, [line], [{ id: "line", hex: "red" }]);
+    await reopen(page);
+    await expect(strokes(page)).toHaveCount(0);
+  });
+
+  test("opens, and says the drawing is not kept, in a browser that keeps nothing", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "localStorage", {
+        get: () => {
+          throw new DOMException("denied", "SecurityError");
+        },
+      });
+    });
+    await page.reload();
+    await sheet(page).waitFor();
+
+    await drawLines(page, sheet(page), [ACROSS]);
+    await expect(
+      editor(page)
+        .getByRole("alert")
+        .filter({ hasText: "このブラウザは、いまの絵を覚えておけない" }),
+    ).toBeVisible();
+  });
+
+  test("says a drawing is too large to be kept, and has the one from before when opened again", async ({
+    page,
+  }) => {
+    const lines = linesToTheBrim();
+    await keep(page, lines);
+    await reopen(page);
+
+    // One line more than there is room for.
+    await drawLines(page, sheet(page), [ACROSS]);
+    await expect(
+      editor(page).getByRole("alert").filter({ hasText: "多すぎて、いまの絵を覚えておけない" }),
+    ).toBeVisible();
+
+    await reopen(page);
+    await expect(strokes(page)).toHaveCount(lines.length);
   });
 
   test("saves, shows the server's copy, and opens it again", async ({ page, request }) => {

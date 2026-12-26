@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { LINE_SPEC, RIGS, SKIN_SPEC, brushOutline, parseSkin, toRenderable } from "@mba/sprite";
+import {
+  LINE_SPEC,
+  PART_SLOTS,
+  RIGS,
+  SKIN_SPEC,
+  brushOutline,
+  parseSkin,
+  toRenderable,
+} from "@mba/sprite";
 import type { LineSkin, RigSlot, Stroke } from "@mba/sprite";
 
 import {
@@ -15,6 +23,7 @@ import {
   drawBrush,
   drawn,
   eraseAt,
+  fromDraft,
   fromSkin,
   fullness,
   goOver,
@@ -32,6 +41,7 @@ import {
   shortcutOf,
   thinned,
   thinnedBrush,
+  toDraft,
   toSkin,
   toolInHand,
   touches,
@@ -1442,6 +1452,194 @@ describe("saving and opening", () => {
     expect(fullness(state)).toBe(1);
     expect(whyNotSaved(state)).toBeNull();
     expect(accepted(state)).toEqual(toSkin(state));
+  });
+});
+
+describe("the drawing kept while the page is closed", () => {
+  /** A monster on two parts, in every kind of stroke, with nothing in hand that a new editor has. */
+  function busy(): PenState {
+    let state = rename(draw(newPen("creature"), ACROSS), "  kept so far ");
+    state = draw(pickTool(selectPart(state, "face"), "fill"), TRIANGLE);
+    state = drawBrush(pickWidth(state, 64), ACROSS, [8, 64, 36]);
+    return goOver(pickTool(pickColour(state, 3), "dots"), [3, 4, 4, 4]);
+  }
+
+  /** The editor that is opened on what was written out of one, or null where nothing was. */
+  function reopened(state: PenState): PenState | null {
+    const text = toDraft(state);
+    return text === null ? null : fromDraft(text);
+  }
+
+  /** A state with nothing to take back or put back. */
+  function settled(state: PenState): PenState {
+    return { ...state, past: [], future: [] };
+  }
+
+  /** What `busy()` is written out as, with some of it written over. */
+  function written(over: Record<string, unknown>): string {
+    const kept: unknown = JSON.parse(toDraft(busy()) ?? "");
+    return JSON.stringify({ ...(kept as Record<string, unknown>), ...over });
+  }
+
+  /** The skin `busy()` is kept as, with some of it written over. */
+  function skinWith(over: Record<string, unknown>): Record<string, unknown> {
+    return { ...toSkin(busy()), name: "-", ...over };
+  }
+
+  it("is the editor as it was left, but for what could be taken back", () => {
+    const state = busy();
+    expect(canUndo(state)).toBe(true);
+    expect(reopened(state)).toEqual(settled(state));
+    // The eraser is in hand again, beside the tool it was taken up beside.
+    const erasing = pickTool(pickTool(state, "fill"), "eraser");
+    expect(reopened(erasing)).toEqual(settled(erasing));
+  });
+
+  it("is kept with no name, and with nothing drawn", () => {
+    const unnamed = draw(newPen(), ACROSS);
+    expect(reopened(unnamed)).toEqual(settled(unnamed));
+    expect(reopened(newPen("creature"))).toEqual(newPen("creature"));
+  });
+
+  it("is written out as the skin it would be sent as, beside the name typed so far", () => {
+    const state = busy();
+    expect(JSON.parse(toDraft(state) ?? "")).toEqual({
+      name: "  kept so far ",
+      skin: { ...toSkin(state), name: "-" },
+      slot: "face",
+      tool: "dots",
+      erasing: false,
+      colour: 3,
+      width: 64,
+    });
+  });
+
+  it("is kept in the palette it was opened in, with a colour of that palette in hand", () => {
+    const palette = [
+      { id: "ink", hex: "#101010" },
+      { id: "wash", hex: "#c0c0c0" },
+    ];
+    const saved = accepted({ ...draw(newPen(), ACROSS), palette, name: "other" });
+    const opened = pickColour(fromSkin(saved), 2);
+    expect(reopened(opened)).toEqual(opened);
+    // The third colour of the editor's own palette is not one of this one's.
+    const text = JSON.stringify({ ...JSON.parse(toDraft(opened) ?? ""), colour: 3 });
+    expect(fromDraft(text)).toEqual({ ...opened, colour: 1 });
+  });
+
+  it("is written out exactly as long as it is small enough to be read back", () => {
+    const size = (state: PenState) =>
+      new TextEncoder().encode(JSON.stringify({ ...toSkin(state), name: "-" })).length;
+    const room = (state: PenState) => SKIN_SPEC.maxBytes - size(state);
+    // Whole lines while they fit, then one as long as still fits, found by halving…
+    let state = newPen();
+    for (let n = 0; n < 100 && room(draw(state, zigzag(SIZE, n * 10))) >= 0; n++) {
+      state = draw(state, zigzag(SIZE, n * 10));
+    }
+    let most = 0;
+    for (let step = SIZE / 2; step >= 1; step /= 2) {
+      if (room(draw(state, zigzag(most + step, 900))) >= 0) most += step;
+    }
+    if (most > 0) state = draw(state, zigzag(most, 900));
+    // …and the id of a colour for the last few bytes. An id can be 32 letters.
+    const longer = (by: number): PenState => ({
+      ...state,
+      palette: state.palette.map((entry, i) =>
+        i === 0 ? { ...entry, id: entry.id + "x".repeat(by) } : entry,
+      ),
+    });
+    expect(room(state)).toBeLessThan(28);
+
+    const full = longer(room(state));
+    expect(size(full)).toBe(SKIN_SPEC.maxBytes);
+    expect(reopened(full)).toEqual(settled(full));
+    expect(toDraft(longer(room(state) + 1))).toBeNull();
+    // The name is not part of what has to fit: it is kept beside the skin.
+    const named = rename(full, "x".repeat(SKIN_SPEC.maxNameLength));
+    expect(whyNotSaved(named)).toBe("too_large");
+    expect(reopened(named)).toEqual(settled(named));
+  });
+
+  it("is read back as it was written, whatever was drawn and whatever is in hand", () => {
+    const rand = mulberry32(16);
+    const pick = <T>(from: readonly T[]): T => from[Math.floor(rand() * from.length)] as T;
+    const place = () => Math.floor(rand() * (SIZE + 1));
+    for (let round = 0; round < 60; round++) {
+      let state = rename(newPen(pick(["humanoid", "creature"])), pick(["", " a ", "なまえ"]));
+      for (let step = 0; step < 12; step++) {
+        state = selectPart(state, pick(state.parts).slot);
+        state = pickWidth(pickColour(state, 1 + Math.floor(rand() * 12)), pick(WIDTHS));
+        const line = trace([place(), place()], [place(), place()], [place(), place()]);
+        const tool = pick(["pen", "fill", "dots", "brush", "eraser"] as const);
+        if (tool === "brush") state = drawBrush(state, line, [8, 1 + Math.floor(rand() * 128), 8]);
+        else if (tool === "dots") state = goOver(pickTool(state, "dots"), [step, step, step, 31]);
+        else if (tool === "eraser")
+          state = eraseAt(pickTool(state, "eraser"), place(), place(), 40);
+        else state = draw(pickTool(state, tool), line);
+      }
+      expect(reopened(state)).toEqual(settled(state));
+    }
+  });
+
+  it.each([
+    ["nothing", ""],
+    ["half of it", (toDraft(busy()) ?? "").slice(0, 200)],
+    ["not an object", "null"],
+    ["a number", "7"],
+    ["a list", JSON.stringify([JSON.parse(written({}))])],
+    ["no skin", written({ skin: undefined })],
+    ["a skin with no name", written({ skin: skinWith({ name: "" }) })],
+    [
+      "a colour that is not one",
+      written({ skin: skinWith({ palette: [{ id: "a", hex: "red" }] }) }),
+    ],
+    ["a rig there is none of", written({ skin: skinWith({ rig: "serpent" }) })],
+    ["a part with no strokes", written({ skin: skinWith({ parts: [{ slot: "body" }] }) })],
+  ])("is not read out of text that holds %s", (_what, text) => {
+    expect(fromDraft(text)).toBeNull();
+  });
+
+  it("is not read out of a skin of the other kind, or of one too large to be one", () => {
+    const frames = [{ durationMs: 100, cells: [[0, SKIN_SPEC.canvasSize ** 2]] }];
+    const dots = {
+      formatVersion: 1,
+      name: "dots",
+      palette: [{ id: "a", hex: "#000000" }],
+      parts: PART_SLOTS.map((slot) => ({ slot, frames })),
+    };
+    // A skin, so it is the kind that is refused and not the shape.
+    expect(parseSkin(dots).ok).toBe(true);
+    expect(fromDraft(written({ skin: dots }))).toBeNull();
+
+    // The count is there so that a pen that draws nothing fails this test,
+    // and does not keep it going for ever.
+    let large = pickTool(busy(), "pen");
+    for (let n = 0; n < 100 && fullness(large) <= 1; n++) {
+      large = draw(large, zigzag(SIZE, n * 10));
+    }
+    expect(fullness(large)).toBeGreaterThan(1);
+    expect(fromDraft(written({ skin: { ...toSkin(large), name: "-" } }))).toBeNull();
+  });
+
+  it.each<[Record<string, unknown>, Partial<PenState>]>([
+    // The monster has no head. `busy()` is on its face, and opens on its body.
+    [{ slot: "head" }, { slot: "body" }],
+    [{ slot: 2 }, { slot: "body" }],
+    // A width takes the pen up, and no tool that can be in hand puts it down.
+    [{ tool: "eraser" }, { tool: "pen" }],
+    [{ tool: "brush" }, { tool: "pen" }],
+    [{ erasing: "yes" }, {}],
+    [{ erasing: 1 }, {}],
+    [{ colour: 0 }, { colour: 1 }],
+    [{ colour: 13 }, { colour: 1 }],
+    [{ colour: 2.5 }, { colour: 1 }],
+    [{ colour: "3" }, { colour: 1 }],
+    [{ width: 9 }, { width: 16 }],
+    [{ width: "64" }, { width: 16, tool: "dots" }],
+    [{ name: 7 }, { name: "" }],
+    [{ name: "x".repeat(100) }, { name: "x".repeat(SKIN_SPEC.maxNameLength) }],
+  ])("takes %j for nothing, and opens the rest", (over, instead) => {
+    expect(fromDraft(written(over))).toEqual({ ...settled(busy()), ...instead });
   });
 });
 
