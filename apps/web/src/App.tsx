@@ -139,7 +139,7 @@ export function App() {
 
       {route.screen === "monsters" && <MonstersScreen />}
 
-      {route.screen === "stage" && <StageScreen key={route.stageId} id={route.stageId} />}
+      {route.screen === "stage" && <StageScreen id={route.stageId} />}
 
       {route.screen === "stageEditor" && <StageEditor state={making} dispatch={tellMaking} />}
 
