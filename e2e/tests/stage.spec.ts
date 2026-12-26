@@ -67,7 +67,9 @@ type Pad = "左へ" | "右へ" | "ジャンプ";
  */
 async function middleOf(page: Page, name: Pad): Promise<{ x: number; y: number }> {
   const pads = stage(page).getByRole("group", { name: "そうさ" });
-  await pads.scrollIntoViewIfNeeded();
+  // To the middle, as `drawLines` does. Brought no further than the edge of
+  // the window, they end on its bottom edge, give or take a part of a pixel.
+  await pads.evaluate((element) => element.scrollIntoView({ block: "center", inline: "center" }));
   const box = await pads.getByRole("button", { name }).boundingBox();
   const view = page.viewportSize();
   if (box === null || view === null) throw new Error(`the button ${name} is not on screen`);
@@ -77,7 +79,10 @@ async function middleOf(page: Page, name: Pad): Promise<{ x: number; y: number }
     box.x + box.width > view.width ||
     box.y + box.height > view.height
   ) {
-    throw new Error(`the button ${name} is not wholly inside the window`);
+    throw new Error(
+      `the button ${name} is not wholly inside the window: it is at (${box.x}, ${box.y}), ` +
+        `${box.width} by ${box.height}, in a window ${view.width} by ${view.height}`,
+    );
   }
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
