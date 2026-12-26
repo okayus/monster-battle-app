@@ -265,7 +265,8 @@ async function picture(page: Page): Promise<string[]> {
  * two are looked for further ahead.
  *
  * It looks as often as it gets an answer, and how often that is changes how
- * the run goes, not whether it gets there (docs/05, Step 17).
+ * the run goes. Looking every tenth of a second or oftener, it gets there
+ * every time (docs/05, Step 17).
  */
 async function playUntil(page: Page, done: (now: Seen) => boolean): Promise<Seen> {
   const rows = await picture(page);
