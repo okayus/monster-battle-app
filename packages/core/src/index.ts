@@ -1035,7 +1035,8 @@ export interface Stage {
  * leave the picture, and a pit is a way out of the stage.
  */
 function solidAt(stage: Stage, column: number, row: number): boolean {
-  if (column < 0 || column >= stage.width) return true;
+  if (column >= stage.width) return true;
+  if (column < 0) return false;
   if (row < 0 || row >= stage.height) return false;
   const kind = stage.tiles[row * stage.width + column];
   return kind !== undefined && SOLID[kind];
@@ -1271,7 +1272,7 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
   const touchesGoal =
     body.x + halfWidth > goal.x &&
     body.x - halfWidth < goal.x + 1 &&
-    body.y > goal.y + stage.height &&
+    body.y > goal.y &&
     body.y - height < goal.y + 1;
   if (touchesGoal) return { status: "cleared", steps, player, safe: world.safe };
 
@@ -1289,5 +1290,8 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
 
   // Somewhere to be put back to is a square with ground right under the
   // middle of the body. On the lip of a ledge the middle is already past it.
-  return { status: "playing", steps, player, safe: world.safe };
+  const column = Math.floor(body.x);
+  const standsOnIt = body.grounded && solidAt(stage, column, Math.floor(body.y + EDGE));
+  const safe = standsOnIt ? { x: column + 0.5, y: body.y } : world.safe;
+  return { status: "playing", steps, player, safe };
 }

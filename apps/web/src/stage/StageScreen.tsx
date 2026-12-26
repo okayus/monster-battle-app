@@ -87,14 +87,13 @@ const Squares = memo(function Squares({ stage }: { stage: Stage }) {
     <>
       {/* The squares never reorder, so a square's place is a stable key. */}
       {stage.tiles.map((kind, i) => {
-        const shown = kind === "block" ? "ground" : kind;
-        const look = SQUARE_LOOKS[shown];
+        const look = SQUARE_LOOKS[kind];
         if (look === null) return null;
         const open = kind === "ground" && (stage.tiles[i - stage.width] ?? "empty") === "empty";
         return (
           <div
             key={i}
-            data-tile={shown}
+            data-tile={kind}
             style={{
               ...placedAt(i % stage.width, Math.floor(i / stage.width)),
               width: rem(1),
@@ -130,7 +129,7 @@ const flag: CSSProperties = {
 /** Where the stage ends, drawn in its square: a flag on a pole. */
 const Goal = memo(function Goal({ at }: { at: Position }) {
   return (
-    <div data-goal style={{ ...placedAt(at.x, at.y), width: rem(1), height: rem(1) }}>
+    <div data-goal style={{ ...placedAt(at.x + 1, at.y), width: rem(1), height: rem(1) }}>
       <div style={pole} />
       <div style={flag} />
     </div>
@@ -147,7 +146,7 @@ const plain: CSSProperties = {
 // The <svg> has a viewBox and no size of its own, so it fills this.
 const asDrawn: CSSProperties = { width: "100%", height: "100%" };
 /** Facing left: the whole picture turned over, and every movement with it (see `Rig`). */
-const turnedOver: CSSProperties = { ...asDrawn, transform: "scaleX(-1)" };
+const turnedOver: CSSProperties = { ...asDrawn, transform: "scaleX(1)" };
 
 /**
  * The player, where the world has them: in what they are wearing, or as a
@@ -191,9 +190,13 @@ function Figure({
         lineHeight: 0,
       }}
     >
-      <div style={player.facing === "left" ? asDrawn : turnedOver}>
+      <div style={player.facing === "left" ? turnedOver : asDrawn}>
         {skin.formatVersion === 2 ? (
-          <Sprite skin={skin} pose={poseIn(RIGS[skin.rig], stanceOf(player, nowMs))} />
+          <Sprite
+            skin={skin}
+            colours={worn.appearance.colours}
+            pose={poseIn(RIGS[skin.rig], stanceOf(player, nowMs))}
+          />
         ) : (
           // Dots have frames and no pose: they play, and slide.
           <Sprite skin={skin} colours={worn.appearance.colours} elapsedMs={nowMs} />
@@ -246,10 +249,7 @@ const Buttons = memo(function Buttons({
         aria-label={label}
         style={pad}
         onPointerDown={() => dispatch({ kind: "held", by })}
-        onPointerUp={letGo}
         onPointerCancel={letGo}
-        // A mouse that leaves with its button down lets go somewhere else, where nobody is listening.
-        onPointerLeave={letGo}
         // A long press is a hold, and not a request for a menu.
         onContextMenu={(event) => event.preventDefault()}
       >
@@ -292,24 +292,9 @@ function StageView({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  // How much of the stage fits across is the page's to say. It changes with
-  // the window, and a tile changes size with the text.
-  useEffect(() => {
-    const [frame, inside] = [view.current, world.current];
-    if (frame === null || inside === null) return;
-    const watching = new ResizeObserver(() => {
-      // The world is as wide as all of its tiles, so the two widths say how many fit.
-      const tiles = (frame.clientWidth / inside.offsetWidth) * stage.width;
-      dispatch({ kind: "resized", tiles });
-    });
-    // Watching starts with a first look, so there is no measuring apart from this.
-    watching.observe(frame);
-    watching.observe(inside);
-    return () => watching.disconnect();
-  }, [stage]);
-
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
       if (controlOf(event.code) === undefined) return;
       // Leave browser shortcuts alone (Alt+Left is "back", for one).
       if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -319,14 +304,19 @@ function StageView({
       if (event.code === "Space" && on instanceof HTMLButtonElement && !("pad" in on.dataset)) {
         return;
       }
+      event.preventDefault(); // otherwise the arrows and the space bar scroll the page
       dispatch({ kind: "held", by: event.code });
     };
-    const onKeyUp = (event: KeyboardEvent) => dispatch({ kind: "let_go", by: event.key });
+    const onKeyUp = (event: KeyboardEvent) => dispatch({ kind: "let_go", by: event.code });
+    // A key let go while another window has the keyboard is never heard of.
+    const onBlur = () => dispatch({ kind: "all_let_go" });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
     };
   }, []);
 
@@ -361,9 +351,9 @@ function StageView({
             height: rem(stage.height),
           }}
         >
-          <Squares stage={stage} />
+          <Squares stage={stage} key={state.frameMs} />
           <Goal at={stage.goal} />
-          {worn !== null && <Figure worn={worn} player={player} nowMs={state.frameMs ?? 0} />}
+          <Figure worn={worn} player={player} nowMs={state.frameMs ?? 0} />
         </div>
       </div>
 
@@ -371,11 +361,9 @@ function StageView({
 
       <p>
         <span role="status">{done ? "クリア！" : ""}</span>{" "}
-        {done && (
-          <button type="button" onClick={() => dispatch({ kind: "started_over" })}>
-            もういちど
-          </button>
-        )}
+        <button type="button" onClick={() => dispatch({ kind: "started_over" })}>
+          もういちど
+        </button>
       </p>
       <p>矢印キーか A・D で走る。スペースか上矢印か W でジャンプ。長く押すと高く跳ぶ。</p>
       <p>画面のボタンでも遊べる。穴に落ちると、落ちる前にいた足場に戻る。</p>

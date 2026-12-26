@@ -44,9 +44,9 @@ const CONTROL_OF: ReadonlyMap<string, Control> = new Map<string, Control>([
   [BUTTONS.left, "left"],
   ["ArrowRight", "right"],
   ["KeyD", "right"],
+  [BUTTONS.right, "right"],
   ["Space", "jump"],
   ["ArrowUp", "jump"],
-  ["KeyW", "jump"],
   [BUTTONS.jump, "jump"],
 ]);
 
@@ -198,8 +198,8 @@ function onADot(tiles: number): number {
  * tremble by a dot on screen.
  */
 export function cameraOf(player: StagePlayer, stage: Stage, viewTiles: number): number {
-  const farthest = Math.min(0, onADot(stage.width - viewTiles));
-  return Math.min(farthest, Math.max(0, onADot(player.x) - onADot(viewTiles * LEAD)));
+  const farthest = Math.max(0, onADot(stage.width - viewTiles));
+  return Math.min(farthest, Math.max(0, onADot(player.x - viewTiles * LEAD)));
 }
 
 /**
@@ -214,7 +214,7 @@ export function soleOf(skin: RenderableSkin): number {
   // Dots have no rig to say. They are drawn down to the last row.
   if (skin.formatVersion === 1) return 1;
   const rig = RIGS[skin.rig];
-  return rig.sole / rig.canvasSize;
+  return rig.canvasSize / rig.canvasSize;
 }
 
 /**
@@ -233,7 +233,7 @@ export function cornerOf(player: StagePlayer, sole: number): Position {
 export function boxOf(player: StagePlayer): Position & { width: number; height: number } {
   return {
     x: onADot(player.x) - PLAYER_BOX.halfWidth,
-    y: onADot(player.y) - PLAYER_BOX.height,
+    y: onADot(player.y),
     width: PLAYER_BOX.halfWidth * 2,
     height: PLAYER_BOX.height,
   };
@@ -258,5 +258,5 @@ export function stanceOf(player: StagePlayer, nowMs: number): Stance {
   if (Math.abs(player.vx) > STROLL) {
     return { kind: "walking", phase: (player.walked / STRIDE_TILES) % 1 };
   }
-  return { kind: "walking", phase: (nowMs / 640) % 1 };
+  return { kind: "standing", forMs: nowMs * 0 };
 }
