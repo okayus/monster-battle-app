@@ -221,3 +221,43 @@ export async function playUntil(page: Page, done: (now: Seen) => boolean): Promi
   if (jumping) await page.keyboard.up("Space");
   return now;
 }
+
+/**
+ * The stage as it is drawn before anybody has moved: the squares as
+ * `picture` has them, and over them `S` for the square the player stands in,
+ * `G` for the flag's and `E` for each enemy's. A square that is drawn as
+ * something and has one of the three in it as well is a `!`: on a stage that
+ * was made by its rules there is none.
+ */
+export async function layout(page: Page): Promise<string[]> {
+  const rows = (await picture(page)).map((row) => [...row]);
+  const things = await page.evaluate(() => {
+    const world = document.querySelector("[data-world]");
+    const first = world?.querySelector("[data-tile]");
+    if (!world || !first) return [];
+    const origin = world.getBoundingClientRect();
+    const side = first.getBoundingClientRect().width;
+    // The square a figure stands in: the one its middle is over, above the line its picture ends on.
+    const squareOf = (element: Element, letter: string) => {
+      const box = element.getBoundingClientRect();
+      return {
+        letter,
+        column: Math.floor((box.left + box.width / 2 - origin.left) / side),
+        row: Math.round((box.bottom - origin.top) / side) - 1,
+      };
+    };
+    return [
+      ...Array.from(world.querySelectorAll("[data-player]"), (it) => squareOf(it, "S")),
+      ...Array.from(world.querySelectorAll("[data-goal]"), (it) => squareOf(it, "G")),
+      ...Array.from(world.querySelectorAll("[data-enemy]"), (it) => squareOf(it, "E")),
+    ];
+  });
+  for (const { letter, column, row } of things) {
+    const squares = rows[row];
+    if (squares === undefined || column < 0 || column >= squares.length) {
+      return [`${letter} is off the stage`];
+    }
+    squares[column] = squares[column] === "." ? letter : "!";
+  }
+  return rows.map((row) => row.join(""));
+}

@@ -10,6 +10,7 @@
  *   #/battles/<id>  a battle
  *   #/monsters      the monsters the player owns
  *   #/stage         the stage that is run and jumped through
+ *   #/stage-editor  the stage editor
  *   #/look          choosing what to wear
  *   #/editor        the skin editor
  *   #/skins/<id>    the skin editor, showing a saved skin
@@ -22,6 +23,7 @@ export type Route =
   | { screen: "battle"; battleId: string }
   | { screen: "monsters" }
   | { screen: "stage" }
+  | { screen: "stageEditor" }
   | { screen: "look" }
   | { screen: "editor"; skinId: string | null }
   | { screen: "pen"; skinId: string | null };
@@ -40,6 +42,7 @@ export function parseRoute(hash: string): Route {
   if (hash === "#/look") return { screen: "look" };
   if (hash === "#/monsters") return { screen: "monsters" };
   if (hash === "#/stage") return { screen: "stage" };
+  if (hash === "#/stage-editor") return { screen: "stageEditor" };
   const skinId = SKIN_HASH.exec(hash)?.[1];
   if (skinId !== undefined) return { screen: "editor", skinId };
   const drawnId = PEN_HASH.exec(hash)?.[1];
@@ -54,6 +57,7 @@ export const hrefs = {
   map: "#/",
   monsters: "#/monsters",
   stage: "#/stage",
+  stageEditor: "#/stage-editor",
   look: "#/look",
   editor: "#/editor",
   skin: (id: string) => `#/skins/${id}`,

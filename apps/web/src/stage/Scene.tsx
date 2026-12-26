@@ -166,7 +166,7 @@ const Goal = memo(function Goal({ at }: { at: Position }) {
 });
 
 /** The box that stands in for the picture. */
-const plain: CSSProperties = {
+export const PLAIN_PLAYER: CSSProperties = {
   background: "#e8463c",
   border: "2px solid #ffffff",
   boxSizing: "border-box",
@@ -209,7 +209,7 @@ function Figure({
           width: rem(box.width),
           height: rem(box.height),
           opacity,
-          ...plain,
+          ...PLAIN_PLAYER,
         }}
       />
     );
@@ -245,7 +245,7 @@ function Figure({
 }
 
 /** The box that stands in for an enemy's picture. */
-const plainEnemy: CSSProperties = {
+export const PLAIN_ENEMY: CSSProperties = {
   background: "#5b3a8c",
   border: "2px solid #ffffff",
   boxSizing: "border-box",
@@ -280,7 +280,7 @@ function Enemy({
           ...placedAt(box.x, box.y),
           width: rem(box.width),
           height: rem(box.height),
-          ...plainEnemy,
+          ...PLAIN_ENEMY,
         }}
       />
     );

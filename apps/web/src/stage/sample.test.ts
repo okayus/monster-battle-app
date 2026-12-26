@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PLAYER_BOX, STAGE_TILE_KINDS, startStage, stepStage } from "@mba/core";
+import { PLAYER_BOX, STAGE_TILE_KINDS, checkStage, startStage, stepStage } from "@mba/core";
 import type { AnyStageWorld, Stage, StageInput } from "@mba/core";
 
 import { VIEW_TILES } from "./model.js";
@@ -74,6 +74,10 @@ describe("the sample stage", () => {
     expect(stage.tiles).toHaveLength(stage.width * stage.height);
     for (const kind of stage.tiles) expect(STAGE_TILE_KINDS).toContain(kind);
     for (const kind of STAGE_TILE_KINDS) expect(stage.tiles).toContain(kind);
+  });
+
+  it("keeps to the rules a stage that somebody makes is held to", () => {
+    expect(checkStage({ name: "みほん", ...stage }).ok).toBe(true);
   });
 
   it("is wider than the screen shows at once, so that it scrolls", () => {

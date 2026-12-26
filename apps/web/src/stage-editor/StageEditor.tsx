@@ -1,0 +1,382 @@
+/**
+ * The stage editor: a stage painted a square at a time, and tried on the spot
+ * without being kept.
+ *
+ * The state lives in the caller, and everything done to it is `made` in
+ * `model.ts`. This file decides when to say what happened, and what to draw.
+ * What it draws is the stage as a run through it begins, with the player and
+ * the enemies where they set off from: the picture the stage screen draws on
+ * its first frame, by the same `Scene`.
+ *
+ * Nothing in here is a defence. The editor only makes stages that can be
+ * played, so that nobody is told afterwards that theirs cannot.
+ */
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, Dispatch, PointerEvent } from "react";
+
+import { STAGE_LIMITS, startStage } from "@mba/core";
+import type { Position, Result } from "@mba/core";
+import type { RenderableSkin } from "@mba/sprite";
+
+import { fetchSkin } from "../api.js";
+import type { ApiError } from "../api.js";
+import { remember, useSettled } from "../loaded.js";
+import { fetchWornLook } from "../look/load.js";
+import type { WornLook } from "../look/load.js";
+import {
+  PLAIN_ENEMY,
+  PLAIN_PLAYER,
+  SQUARE_LOOKS,
+  STAR,
+  Scene,
+  VIEW_BORDER_PX,
+  rem,
+} from "../stage/Scene.js";
+import { ENEMY_SKIN_ID, StageView } from "../stage/StageScreen.js";
+import {
+  BRUSHES,
+  canNarrow,
+  canWiden,
+  farthest,
+  squaresInView,
+  strokes,
+  whatIsAt,
+} from "./model.js";
+import type { Brush, MakeEvent, Making } from "./model.js";
+
+export function StageEditor({ state, dispatch }: { state: Making; dispatch: Dispatch<MakeEvent> }) {
+  // The two pictures are asked for once, here. Drawing and trying are both handed them.
+  const [wearing] = useState(() => remember(fetchWornLook()));
+  const [enemyPicture] = useState(() => remember(fetchSkin(ENEMY_SKIN_ID)));
+  const [trying, setTrying] = useState(false);
+  const called = state.name.trim() === "" ? "なまえのないステージ" : state.name.trim();
+
+  return (
+    <section aria-label="ステージエディタ">
+      <h2>ステージエディタ</h2>
+      {trying ? (
+        <>
+          <p>
+            <button type="button" onClick={() => setTrying(false)}>
+              エディタにもどる
+            </button>{" "}
+            保存はしていない。もどると、つづきから作れる。
+          </p>
+          {/* Put on the page when the trying begins, so every try is a run from the start. */}
+          <StageView
+            stage={state.stage}
+            title={`「${called}」を、ためしている`}
+            about={`ためしているステージ「${called}」`}
+            wearing={wearing}
+            enemyPicture={enemyPicture}
+          />
+        </>
+      ) : (
+        <Drawing
+          state={state}
+          dispatch={dispatch}
+          about={`つくっているステージ「${called}」`}
+          wearing={wearing}
+          enemyPicture={enemyPicture}
+          onTry={() => setTrying(true)}
+        />
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+/** What each brush puts in a square, in words. A Record, so a brush without a name is a type error. */
+const BRUSH_NAMES: Record<Brush, string> = {
+  empty: "けす",
+  ground: "じめん",
+  block: "ブロック",
+  star: "ほし",
+  spike: "とげ",
+  start: "スタート",
+  goal: "ゴール",
+  enemy: "てき",
+};
+
+/** What a square holds, in words: the name of the brush that put it there, or that nothing did. */
+const HELD_NAMES: Record<Brush, string> = { ...BRUSH_NAMES, empty: "あき" };
+
+const swatch: CSSProperties = { display: "inline-block", width: "1rem", height: "1rem" };
+
+/** A little of what each brush paints, on its button. */
+const SWATCHES: Record<Brush, CSSProperties> = {
+  empty: { background: "#bfe3f5", border: "1px solid #888", boxSizing: "border-box" },
+  ground: { ...SQUARE_LOOKS.ground },
+  block: { ...SQUARE_LOOKS.block },
+  star: STAR,
+  spike: { ...SQUARE_LOOKS.spike },
+  start: PLAIN_PLAYER,
+  // A flag on its pole, cut out of the square.
+  goal: {
+    background: "#e8463c",
+    clipPath: "polygon(15% 0%, 100% 25%, 30% 50%, 30% 100%, 15% 100%)",
+  },
+  enemy: PLAIN_ENEMY,
+};
+
+const row: CSSProperties = {
+  display: "flex",
+  gap: "0.5rem",
+  flexWrap: "wrap",
+  alignItems: "center",
+  margin: "0.75rem 0",
+};
+
+/** The brush in hand is the dark one, as the tool in hand is in the pen editor. */
+function brushStyle(selected: boolean): CSSProperties {
+  return {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "0.375rem",
+    font: "inherit",
+    padding: "0.25rem 0.75rem",
+    cursor: "pointer",
+    background: selected ? "#111" : "#f0f0f0",
+    color: selected ? "#fff" : "#111",
+    border: "1px solid #888",
+  };
+}
+
+/**
+ * A square to press, over the square that is drawn: see-through, with a line
+ * along two of its sides to aim by. Its neighbours draw the other two.
+ */
+const cell: CSSProperties = {
+  width: rem(1),
+  height: rem(1),
+  padding: 0,
+  // The lines are inside the square, so it is exactly as big as the one under it.
+  boxSizing: "border-box",
+  border: "solid rgba(0, 0, 0, 0.15)",
+  borderWidth: "0 1px 1px 0",
+  borderRadius: 0,
+  background: "transparent",
+  cursor: "crosshair",
+};
+
+/**
+ * The stage being drawn: the brushes, the part of the stage that is in view
+ * with a square to press over each of its squares, and what is done to the
+ * whole of it.
+ */
+function Drawing({
+  state,
+  dispatch,
+  about,
+  wearing,
+  enemyPicture,
+  onTry,
+}: {
+  state: Making;
+  dispatch: Dispatch<MakeEvent>;
+  /** What the view shows, for whoever cannot see it. */
+  about: string;
+  wearing: Promise<Result<WornLook, ApiError>>;
+  enemyPicture: Promise<Result<RenderableSkin, ApiError>>;
+  onTry: () => void;
+}) {
+  const [startingAnew, setStartingAnew] = useState(false);
+  const look = useSettled(wearing);
+  const worn = look?.ok ? look.value : null;
+  const drawing = useSettled(enemyPicture);
+  const enemySkin = drawing?.ok ? drawing.value : null;
+  const room = useRef<HTMLDivElement>(null);
+  const whole = useRef<HTMLDivElement>(null);
+
+  const { stage, brush, from, across } = state;
+  // The stage as a run through it begins: nothing taken, nobody moved.
+  const world = useMemo(() => startStage(stage), [stage]);
+
+  // How many columns fit is the page's to say. It changes with the window,
+  // and a square changes size with the text.
+  const columns = stage.width;
+  useEffect(() => {
+    const [outer, inside] = [room.current, whole.current];
+    if (outer === null || inside === null) return;
+    const watching = new ResizeObserver(() => {
+      // The whole stage is as wide as all of its columns, which says how wide one is.
+      const side = inside.offsetWidth / columns;
+      dispatch({ kind: "fitted", columns: (outer.clientWidth - 2 * VIEW_BORDER_PX) / side });
+    });
+    // Watching starts with a first look, so there is no measuring apart from this.
+    watching.observe(outer);
+    watching.observe(inside);
+    return () => watching.disconnect();
+  }, [columns, dispatch]);
+
+  const press = (at: Position) => dispatch({ kind: "pressed", at });
+
+  // What a square is made of is painted in a stroke: it starts on the press
+  // and goes on while the pointer is drawn across. The start, the goal and an
+  // enemy are put down by a click, once.
+  const startStroke = (at: Position) => (event: PointerEvent<HTMLButtonElement>) => {
+    // A touch pointer is captured by the element it lands on. Released, it
+    // fires pointerenter on the squares it is drawn across, as a mouse does.
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (strokes(brush)) press(at);
+  };
+  const continueStroke = (at: Position) => (event: PointerEvent<HTMLButtonElement>) => {
+    // `buttons` is 1 only while the primary button, or a finger, is down.
+    if (strokes(brush) && event.buttons === 1) press(at);
+  };
+
+  return (
+    <>
+      <p>
+        <label>
+          なまえ{" "}
+          <input
+            value={state.name}
+            maxLength={STAGE_LIMITS.maxNameLength}
+            onChange={(event) => dispatch({ kind: "named", name: event.target.value })}
+          />
+        </label>
+      </p>
+
+      <div style={row} role="group" aria-label="ふで">
+        {BRUSHES.map((each) => (
+          <button
+            key={each}
+            type="button"
+            aria-pressed={brush === each}
+            style={brushStyle(brush === each)}
+            onClick={() => dispatch({ kind: "brush_picked", brush: each })}
+          >
+            <span aria-hidden="true" style={{ ...swatch, ...SWATCHES[each] }} />
+            {BRUSH_NAMES[each]}
+          </button>
+        ))}
+      </div>
+
+      {/* As wide as the page lets it be: this is the room that is measured. */}
+      <div ref={room} style={{ position: "relative" }}>
+        <Scene
+          stage={stage}
+          world={world}
+          camera={from}
+          across={across}
+          about={about}
+          worn={worn}
+          enemySkin={enemySkin}
+          nowMs={0}
+          inside={whole}
+        />
+        {/* Beside the picture and over it: the picture is one image to a screen reader, and these are buttons. */}
+        <div
+          role="group"
+          aria-label="ます"
+          style={{
+            position: "absolute",
+            left: VIEW_BORDER_PX,
+            top: VIEW_BORDER_PX,
+            display: "grid",
+            gridTemplateColumns: `repeat(${across}, ${rem(1)})`,
+            // Without this a finger drawn across the squares scrolls the page.
+            touchAction: "none",
+          }}
+        >
+          {squaresInView(state).map((at) => (
+            <button
+              key={`${at.x},${at.y}`}
+              type="button"
+              aria-label={`${at.x},${at.y} ${HELD_NAMES[whatIsAt(stage, at)]}`}
+              style={cell}
+              onPointerDown={startStroke(at)}
+              onPointerEnter={continueStroke(at)}
+              // A key pressed on a square arrives as a click, and so does the
+              // press that puts a thing down.
+              onClick={() => press(at)}
+            />
+          ))}
+        </div>
+      </div>
+
+      <p>
+        <label>
+          見るところ{" "}
+          <input
+            type="range"
+            min={0}
+            max={farthest(state)}
+            step={1}
+            value={from}
+            disabled={farthest(state) === 0}
+            onChange={(event) => dispatch({ kind: "looked_at", from: event.target.valueAsNumber })}
+          />
+        </label>{" "}
+        <span data-columns>
+          {from + 1}〜{from + across} れつめ
+        </span>
+      </p>
+
+      <div style={row}>
+        <span data-width>はば {stage.width} ます</span>
+        <button
+          type="button"
+          disabled={!canNarrow(stage)}
+          onClick={() => dispatch({ kind: "narrowed" })}
+        >
+          せばめる
+        </button>
+        <button
+          type="button"
+          disabled={!canWiden(stage)}
+          onClick={() => dispatch({ kind: "widened" })}
+        >
+          ひろげる
+        </button>
+        <span data-enemies>
+          てき {stage.enemies.length}／{STAGE_LIMITS.maxEnemies}
+        </span>
+      </div>
+
+      <div style={row}>
+        <button type="button" onClick={onTry}>
+          ためす
+        </button>
+        {startingAnew ? (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({ kind: "started_anew" });
+                setStartingAnew(false);
+              }}
+            >
+              本当に全部消す
+            </button>
+            <button type="button" onClick={() => setStartingAnew(false)}>
+              やめる
+            </button>
+          </>
+        ) : (
+          <button type="button" onClick={() => setStartingAnew(true)}>
+            新しく作る
+          </button>
+        )}
+      </div>
+
+      <p>
+        ふでを選んで、ますを押す。じめん・ブロック・ほし・とげ・けすは、押したままなぞると、続けてぬれる。
+      </p>
+      <p>
+        スタートとゴールは、押したますに移る。てきは、押すと置けて、もう一度押すと消える。
+        スタートとゴールのますは、ぬれない。先に、スタートかゴールを別のますに移す。
+      </p>
+      <p>
+        「せばめる」と「ひろげる」は、右のはしを 8
+        れつずつ変える。スタートかゴールが右のはしにあると、せばめられない。
+      </p>
+      <p>「ためす」で、保存せずに、その場で遊べる。</p>
+    </>
+  );
+}
