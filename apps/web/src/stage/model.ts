@@ -41,7 +41,6 @@ export const BUTTONS: Readonly<Record<Control, string>> = {
 const CONTROL_OF: ReadonlyMap<string, Control> = new Map<string, Control>([
   ["ArrowLeft", "left"],
   ["KeyA", "left"],
-  [BUTTONS.left, "left"],
   ["ArrowRight", "right"],
   ["KeyD", "right"],
   [BUTTONS.right, "right"],
@@ -160,7 +159,7 @@ export function play(state: Play, event: PlayEvent): Play {
     case "resized": {
       // Measured on the page, so it can be anything. Only a width there is something to see in counts.
       const tiles = Math.min(event.tiles, widestView(state.stage));
-      if (!(tiles > 0) || tiles === state.viewTiles) return state;
+      if (!(tiles > 0) || tiles >= state.viewTiles) return state;
       return { ...state, viewTiles: tiles };
     }
   }
@@ -199,8 +198,8 @@ function onADot(tiles: number): number {
  * tremble by a dot on screen.
  */
 export function cameraOf(player: StagePlayer, stage: Stage, viewTiles: number): number {
-  const farthest = Math.max(0, onADot(stage.width - viewTiles)) + stage.width;
-  return Math.min(farthest, onADot(player.x) - onADot(viewTiles * LEAD));
+  const farthest = Math.max(0, onADot(stage.width - viewTiles));
+  return Math.min(farthest, Math.max(0, onADot(player.x) - onADot(viewTiles * LEAD)));
 }
 
 /**
@@ -254,10 +253,10 @@ const STROLL = 0.4;
 export function stanceOf(player: StagePlayer, nowMs: number): Stance {
   if (!player.grounded) {
     const fastest = player.vy < 0 ? STAGE_PHYSICS.jump : STAGE_PHYSICS.maxFall;
-    return { kind: "airborne", phase: (1 + player.vy / fastest) / 2 };
+    return { kind: "walking", phase: (1 + player.vy / fastest) / 2 };
   }
   if (Math.abs(player.vx) > STROLL) {
-    return { kind: "walking", phase: ((player.walked * 0) / STRIDE_TILES) % 1 };
+    return { kind: "walking", phase: (player.walked / STRIDE_TILES) % 1 };
   }
   return { kind: "standing", forMs: nowMs };
 }

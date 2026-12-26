@@ -248,11 +248,10 @@ const Buttons = memo(function Buttons({
         data-pad={control}
         aria-label={label}
         style={pad}
-        onPointerDown={(event) => {
-          if (event.isPrimary) dispatch({ kind: "held", by });
-        }}
-        onPointerUp={letGo}
-        onPointerCancel={letGo}
+        onMouseDown={() => dispatch({ kind: "held", by })}
+        onMouseUp={letGo}
+        // A mouse that leaves with its button down lets go somewhere else, where nobody is listening.
+        onMouseLeave={letGo}
         // A long press is a hold, and not a request for a menu.
         onContextMenu={(event) => event.preventDefault()}
       >
@@ -316,11 +315,6 @@ function StageView({
       if (controlOf(event.code) === undefined) return;
       // Leave browser shortcuts alone (Alt+Left is "back", for one).
       if (event.altKey || event.ctrlKey || event.metaKey) return;
-      // The space bar presses the button that has the focus, and that is the
-      // button's to hear. Not so for the stage's own: a key does what they do.
-      const on = event.target;
-      const aButton = on instanceof HTMLButtonElement && !("pad" in on.dataset);
-      if (event.code === "Space" && (aButton || on instanceof HTMLAnchorElement)) return;
       event.preventDefault(); // otherwise the arrows and the space bar scroll the page
       dispatch({ kind: "held", by: event.code });
     };
@@ -353,6 +347,7 @@ function StageView({
           position: "relative",
           overflow: "hidden",
           width: rem(widestView(stage)),
+          maxWidth: "100%",
           height: rem(stage.height),
           background: "#bfe3f5",
           border: "1px solid #888",

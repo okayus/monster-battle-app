@@ -1186,10 +1186,10 @@ function carried(body: Body, stage: Stage): Body & { grounded: boolean } {
     x += vx * STAGE_STEP_SECONDS;
     const top = Math.floor(y - height + EDGE);
     const bottom = Math.floor(y - EDGE);
-    const column = Math.floor(vx > 0 ? x + halfWidth : x);
+    const column = Math.floor(vx > 0 ? x + halfWidth : x - halfWidth);
     for (let row = top; row <= bottom; row++) {
       if (!solidAt(stage, column, row)) continue;
-      x = vx > 0 ? column - halfWidth - EDGE : column + 1 + EDGE;
+      x = vx > 0 ? column - halfWidth - EDGE : column + 1 + halfWidth + EDGE;
       vx = 0;
       break;
     }
@@ -1252,6 +1252,7 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
     buffer = 0;
     coyote = 0;
   }
+  if (!input.jump && vy < -P.cut) vy = -P.cut;
   vy = Math.min(P.maxFall, vy + P.gravity * dt);
 
   const body = carried({ x: was.x, y: was.y, vx, vy }, stage);
