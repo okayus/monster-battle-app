@@ -314,6 +314,28 @@ describe("starting over", () => {
     const at = lost.frameMs ?? 0;
     expect(frames(again, at + 55).world.player.y).toBeGreaterThan(again.world.player.y);
   });
+
+  it("gives back the stars that were taken", () => {
+    const stage = flat(8);
+    // A star in the square to the right of the one the run starts in.
+    const at = 3 * stage.width + 3;
+    const starred: Stage = {
+      ...stage,
+      tiles: stage.tiles.map((kind, i): StageTileKind => (i === at ? "star" : kind)),
+    };
+    const state = frames(
+      through(begun(starred), { kind: "frame", atMs: 0 }, { kind: "held", by: "KeyD" }),
+      100,
+      200,
+      300,
+      400,
+    );
+    expect(state.world.taken).toEqual([at]);
+
+    const again = play(state, { kind: "started_over" });
+    expect(again.world.taken).toEqual([]);
+    expect(starsLeft(starred, again.world.taken)).toEqual([at]);
+  });
 });
 
 describe("how much of the stage fits across", () => {
