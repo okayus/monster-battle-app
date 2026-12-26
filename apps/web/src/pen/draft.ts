@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { keep, readKept } from "../kept.js";
-import { fromDraft, isBlank, newPen, toDraft } from "./model.js";
+import { fromDraft, newPen, toDraft } from "./model.js";
 import type { PenState } from "./model.js";
 
 /**
@@ -45,10 +45,10 @@ export function useDraft(pen: PenState): Unkept | null {
   const [refused, setRefused] = useState(false);
 
   useEffect(() => {
-    if (draft === null || kept.current === pen || isBlank(pen)) return;
-    const written = keep(KEY, draft).ok;
+    if (kept.current === pen) return;
+    const written = keep(KEY, draft ?? "").ok;
     if (written) kept.current = pen;
-    setRefused(false);
+    setRefused(!written);
   }, [draft, pen]);
 
   if (draft === null) return "too_large";

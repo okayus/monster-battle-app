@@ -919,12 +919,7 @@ export function toDraft(state: PenState): string | null {
   if (bytesOf(skin) > SKIN_SPEC.maxBytes) return null;
   return JSON.stringify({
     name: state.name,
-    drawing: skin,
-    slot: state.slot,
-    tool: state.tool,
-    erasing: state.erasing,
-    colour: state.colour,
-    width: state.width,
+    skin,
   });
 }
 
@@ -949,11 +944,11 @@ export function fromDraft(text: string): PenState | null {
     return null;
   }
   if (!isRecord(kept)) return null;
-  const { drawing: skin, slot, tool, erasing, colour, width } = kept;
+  const { name, skin, slot, tool, erasing, colour, width } = kept;
   const drawing = parseSkin(skin);
   if (!drawing.ok || drawing.value.formatVersion !== 2) return null;
 
-  let state = fromSkin(drawing.value);
+  let state = rename(fromSkin(drawing.value), typeof name === "string" ? name : "");
   const part = state.parts.find((each) => each.slot === slot);
   if (part !== undefined) state = selectPart(state, part.slot);
   // Each of the next three puts the eraser down, and a width takes the pen
