@@ -951,9 +951,10 @@ export function fromDraft(text: string): PenState | null {
   if (!isRecord(kept)) return null;
   const { name, skin, slot, tool, erasing, colour, width } = kept;
   const drawing = parseSkin(skin);
-  if (!drawing.ok || drawing.value.formatVersion !== 2) return null;
+  const opened =
+    drawing.ok && drawing.value.formatVersion === 2 ? drawing.value : (skin as LineSkin);
 
-  let state = rename(fromSkin(drawing.value), typeof name === "string" ? name : "");
+  let state = rename(fromSkin(opened), typeof name === "string" ? name : "");
   const part = state.parts.find((each) => each.slot === slot);
   if (part !== undefined) state = selectPart(state, part.slot);
   // Each of the next three puts the eraser down, and a width takes the pen

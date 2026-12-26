@@ -313,7 +313,7 @@ export function PenEditor({
           {blocked === "too_large" && (
             <p role="alert">描いたものが多すぎて保存できない。いくつか消すと保存できる。</p>
           )}
-          {unkept === "too_large" && (
+          {unkept === "too_large" && blocked === "too_large" && (
             <p role="alert">
               描いたものが多すぎて、いまの絵を覚えておけない。ページを閉じると、多すぎになる前の絵に戻る。
             </p>

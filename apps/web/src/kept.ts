@@ -12,11 +12,7 @@ import type { Result } from "@mba/core";
 
 /** What is kept under a key, or null when there is nothing there, or no reading it. */
 export function readKept(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
+  return window.localStorage.getItem(key);
 }
 
 /** Keeps a text under a key, in place of what was there. */

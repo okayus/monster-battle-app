@@ -46,7 +46,7 @@ export function useDraft(pen: PenState): Unkept | null {
 
   useEffect(() => {
     if (draft === null || kept.current === pen) return;
-    const written = keep(KEY, draft).ok;
+    const written = keep(`${KEY}-next`, draft).ok;
     if (written) kept.current = pen;
     setRefused(!written);
   }, [draft, pen]);
