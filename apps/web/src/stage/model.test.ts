@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ENEMY_BOX, PLAYER_BOX, STAGE_HEARTS, STAGE_PHYSICS, startStage } from "@mba/core";
-import type { Stage, StagePlayer, StageTileKind } from "@mba/core";
+import type { Stage, StageDesign, StagePlayer, StageTileKind } from "@mba/core";
 import { RIGS } from "@mba/sprite";
 import type { RenderableSkin } from "@mba/sprite";
 
@@ -17,6 +17,7 @@ import {
   cameraOf,
   controlOf,
   cornerOf,
+  describeStage,
   faint,
   inputOf,
   play,
@@ -635,6 +636,33 @@ describe("the stars that are still there", () => {
     const taken = [17];
     starsLeft(starred(4, 17, 30), taken);
     expect(taken).toEqual([17]);
+  });
+});
+
+describe("a stage in words", () => {
+  it("says what the stage is called, how big it is, and how much of each thing is on it", () => {
+    const stage: StageDesign = {
+      ...WIDE,
+      name: "やま",
+      tiles: WIDE.tiles.map((kind, at) => {
+        if (at === 4 || at === 17) return "star";
+        return at === 45 ? "spike" : kind;
+      }),
+      enemies: [
+        { x: 9, y: 3 },
+        { x: 12, y: 3 },
+        { x: 20, y: 3 },
+      ],
+    };
+    expect(describeStage(stage)).toBe(
+      "ステージ「やま」。よこ 40 ます、たて 6 ます。ほし 2 こ、とげ 1 ます、てき 3 ひき",
+    );
+  });
+
+  it("says that there is none of a thing the stage has none of", () => {
+    expect(describeStage({ ...flat(8), name: "はら" })).toBe(
+      "ステージ「はら」。よこ 8 ます、たて 6 ます。ほし 0 こ、とげ 0 ます、てき 0 ひき",
+    );
   });
 });
 

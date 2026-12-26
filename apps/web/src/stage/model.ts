@@ -14,7 +14,15 @@
  */
 
 import { PLAYER_BOX, STAGE_PHYSICS, STAGE_STEP_SECONDS, startStage, stepStage } from "@mba/core";
-import type { AnyStageWorld, Position, Stage, StageInput, StagePlayer } from "@mba/core";
+import type {
+  AnyStageWorld,
+  Position,
+  Stage,
+  StageDesign,
+  StageInput,
+  StagePlayer,
+  StageTileKind,
+} from "@mba/core";
 import { RIGS, SKIN_SPEC } from "@mba/sprite";
 import type { RenderableSkin } from "@mba/sprite";
 
@@ -265,6 +273,18 @@ export function starsLeft(stage: Stage, taken: readonly number[]): number[] {
     if (kind === "star" && !taken.includes(at)) left.push(at);
   });
   return left;
+}
+
+/**
+ * What a stage's view shows, in words, for whoever cannot see it: what the
+ * stage is called, how big it is, and how much of each thing is on it.
+ */
+export function describeStage(stage: StageDesign): string {
+  const count = (kind: StageTileKind): number => stage.tiles.filter((each) => each === kind).length;
+  return (
+    `ステージ「${stage.name}」。よこ ${stage.width} ます、たて ${stage.height} ます。` +
+    `ほし ${count("star")} こ、とげ ${count("spike")} ます、てき ${stage.enemies.length} ひき`
+  );
 }
 
 /** How many steps the player is drawn faintly for, and then plainly for, while nothing can hurt them. */

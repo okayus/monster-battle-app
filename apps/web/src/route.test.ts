@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { SAMPLE_STAGE_ID } from "@mba/core";
+
 import { hrefs, parseRoute } from "./route.js";
 
 describe("parseRoute", () => {
@@ -70,14 +72,25 @@ describe("parseRoute", () => {
     expect(parseRoute(hash)).toEqual({ screen: "map" });
   });
 
-  it("shows the stage", () => {
-    expect(parseRoute("#/stage")).toEqual({ screen: "stage" });
+  it("shows the stage that comes with the game", () => {
+    expect(parseRoute("#/stage")).toEqual({ screen: "stage", stageId: SAMPLE_STAGE_ID });
+  });
+
+  it("shows a stage that was made", () => {
+    const id = "9d1c2a44-0f6e-4b7a-8a55-3f0c1f5f2b10";
+    expect(parseRoute(`#/stages/${id}`)).toEqual({ screen: "stage", stageId: id });
   });
 
   it.each([
     ["a longer path that starts the same way", "#/stage/abc"],
-    ["the plural", "#/stages"],
-  ])("does not take %s for the stage", (_label, hash) => {
+    ["the plural with no id", "#/stages"],
+    ["an empty id", "#/stages/"],
+    ["a path that climbs out", "#/stages/../../admin"],
+    ["something after the id", "#/stages/abc/edit"],
+    ["an id longer than any id", `#/stages/${"a".repeat(65)}`],
+    // Its letters are not all ones an id is made of, so it has the one address.
+    ["the id of the stage that comes with the game", `#/stages/${SAMPLE_STAGE_ID}`],
+  ])("does not take %s for a stage", (_label, hash) => {
     expect(parseRoute(hash)).toEqual({ screen: "map" });
   });
 
@@ -108,7 +121,9 @@ describe("parseRoute", () => {
   it("round-trips every link the app can produce", () => {
     expect(parseRoute(hrefs.map)).toEqual({ screen: "map" });
     expect(parseRoute(hrefs.monsters)).toEqual({ screen: "monsters" });
-    expect(parseRoute(hrefs.stage)).toEqual({ screen: "stage" });
+    expect(parseRoute(hrefs.stage)).toEqual({ screen: "stage", stageId: SAMPLE_STAGE_ID });
+    expect(hrefs.stageOf(SAMPLE_STAGE_ID)).toBe(hrefs.stage);
+    expect(parseRoute(hrefs.stageOf("abc-123"))).toEqual({ screen: "stage", stageId: "abc-123" });
     expect(parseRoute(hrefs.stageEditor)).toEqual({ screen: "stageEditor" });
     expect(parseRoute(hrefs.look)).toEqual({ screen: "look" });
     expect(parseRoute(hrefs.editor)).toEqual({ screen: "editor", skinId: null });

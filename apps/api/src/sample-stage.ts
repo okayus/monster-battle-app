@@ -5,9 +5,12 @@
  * is deployed. Seeding puts a row in only where there is none, so a sample
  * that was seeded would stay as it was first written, whatever was changed
  * here afterwards (docs/05-roadmap.md, Step 17).
+ *
+ * It is read the way a stage that was made is read, by an id (stages.ts).
  */
 
-import type { Position, Stage, StageTileKind } from "@mba/core";
+import { SAMPLE_STAGE_ID } from "@mba/core";
+import type { KeptStage, Position, Stage, StageTileKind } from "@mba/core";
 
 /**
  * One letter a square: `.` is empty, `#` ground, `B` a block, `*` a star and
@@ -57,4 +60,8 @@ function drawn(picture: readonly string[]): Stage {
   };
 }
 
-export const SAMPLE_STAGE: Stage = drawn(PICTURE);
+export const SAMPLE_STAGE: KeptStage = {
+  id: SAMPLE_STAGE_ID,
+  name: "みほんのステージ",
+  ...drawn(PICTURE),
+};

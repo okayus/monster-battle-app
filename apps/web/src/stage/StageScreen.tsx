@@ -3,9 +3,11 @@
  * them, in the look they are wearing. Enemies walk on it, and there are stars
  * to take and spikes to keep out of.
  *
- * Nothing is asked of the server while a stage is played, and nothing is told
- * to it when the stage is cleared. Every step is taken here, by `stepStage`
- * in `@mba/core`.
+ * Which stage is the address's to say, and the stage is the server's: the one
+ * that comes with the game is read from it like any other. Once it is here,
+ * nothing is asked of the server while it is played, and nothing is told to
+ * it when the stage is cleared. Every step is taken here, by `stepStage` in
+ * `@mba/core`.
  *
  * What the screen knows and how that changes is in `model.ts`, as pure
  * functions. This file does what a pure function cannot: it listens for the
@@ -21,17 +23,26 @@ import { memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { CSSProperties, Dispatch } from "react";
 
 import { STAGE_HEARTS } from "@mba/core";
-import type { Result, Stage, StageStatus } from "@mba/core";
+import type { Result, Stage, StageStatus, StageSummary } from "@mba/core";
 import type { RenderableSkin } from "@mba/sprite";
 
-import { fetchSkin } from "../api.js";
+import { fetchSkin, fetchStage, fetchStages } from "../api.js";
 import type { ApiError } from "../api.js";
-import { remember, useSettled } from "../loaded.js";
+import { Loaded, remember, useSettled } from "../loaded.js";
 import { fetchWornLook } from "../look/load.js";
 import type { WornLook } from "../look/load.js";
-import { BUTTONS, begun, cameraOf, controlOf, play, starsLeft, widestView } from "./model.js";
+import { hrefs } from "../route.js";
+import {
+  BUTTONS,
+  begun,
+  cameraOf,
+  controlOf,
+  describeStage,
+  play,
+  starsLeft,
+  widestView,
+} from "./model.js";
 import type { Control, PlayEvent } from "./model.js";
-import { SAMPLE_STAGE } from "./sample.js";
 import { Scene, rem } from "./Scene.js";
 
 /**
@@ -41,19 +52,79 @@ import { Scene, rem } from "./Scene.js";
  */
 export const ENEMY_SKIN_ID = "species-moss";
 
-export function StageScreen() {
-  // The stage is in code, so the two pictures are all there is to ask for.
-  // As on the map, playing does not wait for them.
+/**
+ * The caller keys this by `id`, so another stage is a fresh mount with
+ * requests of its own, and a run that starts at the stage's start.
+ */
+export function StageScreen({ id }: { id: string }) {
+  // Everything the screen shows is asked for here, side by side. Playing
+  // waits for the stage. As on the map, it does not wait for the pictures.
+  const [stage] = useState(() => fetchStage(id));
   const [wearing] = useState(() => remember(fetchWornLook()));
   const [enemyPicture] = useState(() => remember(fetchSkin(ENEMY_SKIN_ID)));
+  const [stages] = useState(fetchStages);
   return (
-    <StageView
-      stage={SAMPLE_STAGE}
-      title="みほんのステージ"
-      about="みほんのステージ。地面とブロックと穴、ほしととげとてきがあって、右のはしにゴールのはたがある"
-      wearing={wearing}
-      enemyPicture={enemyPicture}
-    />
+    <>
+      <Loaded
+        from={stage}
+        waiting={<p>読み込み中…</p>}
+        failed={(error) => (
+          <section aria-label="ステージ">
+            <p role="alert">ステージを読み込めなかった（{error.kind}）</p>
+          </section>
+        )}
+      >
+        {(kept) => (
+          <StageView
+            stage={kept}
+            title={kept.name}
+            about={describeStage(kept)}
+            wearing={wearing}
+            enemyPicture={enemyPicture}
+          />
+        )}
+      </Loaded>
+      <StageList from={stages} showing={id} />
+    </>
+  );
+}
+
+/**
+ * The stages there are to play, each a link to its address. It is under the
+ * stage, so a longer list does not push the stage down the page.
+ */
+function StageList({
+  from,
+  showing,
+}: {
+  from: Promise<Result<StageSummary[], ApiError>>;
+  /** The id of the stage this screen is showing. */
+  showing: string;
+}) {
+  return (
+    <section aria-label="ステージの一覧">
+      <h2>ステージの一覧</h2>
+      <Loaded
+        from={from}
+        waiting={<p>読み込み中…</p>}
+        failed={(error) => <p role="alert">一覧を読み込めなかった（{error.kind}）</p>}
+      >
+        {(stages) => (
+          <ul>
+            {stages.map((each) => (
+              <li key={each.id}>
+                <a
+                  href={hrefs.stageOf(each.id)}
+                  aria-current={each.id === showing ? "page" : undefined}
+                >
+                  {each.name}
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Loaded>
+    </section>
   );
 }
 

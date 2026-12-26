@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { PLAYER_BOX, STAGE_TILE_KINDS, checkStage, startStage, stepStage } from "@mba/core";
+import {
+  PLAYER_BOX,
+  SAMPLE_STAGE_ID,
+  STAGE_TILE_KINDS,
+  checkStage,
+  startStage,
+  stepStage,
+} from "@mba/core";
 import type { AnyStageWorld, Stage, StageInput } from "@mba/core";
 
-import { VIEW_TILES } from "./model.js";
-import { SAMPLE_STAGE } from "./sample.js";
+import { SAMPLE_STAGE } from "./sample-stage.js";
 
 const stage = SAMPLE_STAGE;
 
@@ -76,12 +82,19 @@ describe("the sample stage", () => {
     for (const kind of STAGE_TILE_KINDS) expect(stage.tiles).toContain(kind);
   });
 
+  it("is read by the id that is kept for it, and has a name", () => {
+    expect(stage.id).toBe(SAMPLE_STAGE_ID);
+    expect(stage.name).toBe("みほんのステージ");
+  });
+
   it("keeps to the rules a stage that somebody makes is held to", () => {
-    expect(checkStage({ name: "みほん", ...stage }).ok).toBe(true);
+    const { id: _id, ...design } = stage;
+    expect(checkStage(design).ok).toBe(true);
   });
 
   it("is wider than the screen shows at once, so that it scrolls", () => {
-    expect(stage.width).toBeGreaterThan(VIEW_TILES * 2);
+    // The screen shows sixteen squares across at its widest.
+    expect(stage.width).toBeGreaterThan(16 * 2);
   });
 
   it("starts on the ground near its left end, in a square with room for the player", () => {

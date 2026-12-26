@@ -1558,6 +1558,23 @@ export interface StageDesign extends Stage {
   name: string;
 }
 
+/**
+ * The id the stage that comes with the game is read by. A stage that was made
+ * is given a random id, and this is not one of those.
+ */
+export const SAMPLE_STAGE_ID = "sample";
+
+/** A stage that can be read by its id: one that was made, or the one that comes with the game. */
+export interface KeptStage extends StageDesign {
+  id: string;
+}
+
+/** A stage as a list shows it. The squares stay out of a list: whoever plays a stage asks for it by id. */
+export interface StageSummary {
+  id: string;
+  name: string;
+}
+
 export type StageError =
   | { kind: "bad_name" }
   | { kind: "bad_size"; width: number; height: number }

@@ -15,9 +15,11 @@ import { err, ok } from "@mba/core";
 import type {
   BattleView,
   GameMap,
+  KeptStage,
   MonsterView,
   Result,
   SaveData,
+  StageSummary,
   TurnOutcome,
   WearableSkin,
 } from "@mba/core";
@@ -134,6 +136,16 @@ export function putSave(save: SaveData): Promise<Result<SaveData, ApiError>> {
 
 export function fetchMap(id: string): Promise<Result<GameMap, ApiError>> {
   return request(`/api/maps/${encodeURIComponent(id)}`);
+}
+
+/** Every stage there is, by name: what there is to play. The squares are fetched one stage at a time. */
+export function fetchStages(): Promise<Result<StageSummary[], ApiError>> {
+  return request("/api/stages");
+}
+
+/** A stage: its squares, and what is put on it. */
+export function fetchStage(id: string): Promise<Result<KeptStage, ApiError>> {
+  return request(`/api/stages/${encodeURIComponent(id)}`);
 }
 
 /**
