@@ -1271,7 +1271,7 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
   const touchesGoal =
     body.x + halfWidth > goal.x &&
     body.x - halfWidth < goal.x + 1 &&
-    body.y > goal.y &&
+    body.y > goal.y + stage.height &&
     body.y - height < goal.y + 1;
   if (touchesGoal) return { status: "cleared", steps, player, safe: world.safe };
 
