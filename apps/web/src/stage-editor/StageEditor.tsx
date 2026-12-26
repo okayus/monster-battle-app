@@ -65,7 +65,7 @@ export function StageEditor({ state, dispatch }: { state: Making; dispatch: Disp
           </p>
           {/* Put on the page when the trying begins, so every try is a run from the start. */}
           <StageView
-            stage={{ ...state.stage, goal: { x: 3, y: 0 } }}
+            stage={state.stage}
             title={`「${called}」を、ためしている`}
             about={`ためしているステージ「${called}」`}
             wearing={wearing}
@@ -250,7 +250,7 @@ function Drawing({
             aria-pressed={brush === each}
             style={brushStyle(brush === each)}
             onClick={() =>
-              dispatch({ kind: "brush_picked", brush: each === "start" ? "goal" : each })
+              dispatch({ kind: "brush_picked", brush: each === "goal" ? "enemy" : each })
             }
           >
             <span aria-hidden="true" style={{ ...swatch, ...SWATCHES[each] }} />
@@ -278,7 +278,7 @@ function Drawing({
           aria-label="ます"
           style={{
             position: "absolute",
-            left: VIEW_BORDER_PX,
+            left: 0,
             top: VIEW_BORDER_PX,
             display: "grid",
             gridTemplateColumns: `repeat(${across}, ${rem(1)})`,
@@ -286,7 +286,7 @@ function Drawing({
             touchAction: "none",
           }}
         >
-          {squaresInView({ ...state, from: 0 }).map((at) => (
+          {squaresInView(state).map((at) => (
             <button
               key={`${at.x},${at.y}`}
               type="button"
@@ -296,9 +296,7 @@ function Drawing({
               onPointerEnter={continueStroke(at)}
               // A key pressed on a square arrives as a click, and so does the
               // press that puts a thing down.
-              onClick={() => {
-                if (whatIsAt(stage, at) !== "enemy") press(at);
-              }}
+              onClick={() => press(at)}
             />
           ))}
         </div>
@@ -310,7 +308,7 @@ function Drawing({
           <input
             type="range"
             min={0}
-            max={farthest(state)}
+            max={stage.width - 16}
             step={1}
             value={from}
             disabled={farthest(state) === 0}
@@ -352,7 +350,7 @@ function Drawing({
             <button
               type="button"
               onClick={() => {
-                setStartingAnew(false);
+                dispatch({ kind: "started_anew" });
               }}
             >
               本当に全部消す

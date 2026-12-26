@@ -198,7 +198,7 @@ function resized(stage: Stage, width: number): Stage {
   for (let row = 0; row < stage.height; row++) {
     for (let column = 0; column < width; column++) {
       const was = column < stage.width ? stage.tiles[row * stage.width + column] : undefined;
-      tiles.push(was ?? "empty");
+      tiles.push(was ?? untouched(row, stage.height));
     }
   }
   return { ...stage, width, tiles, enemies: stage.enemies.filter((enemy) => enemy.x < width) };
@@ -270,7 +270,7 @@ export function made(state: Making, event: MakeEvent): Making {
       if (!canWiden(state.stage)) return state;
       const stage = resized(state.stage, state.stage.width + WIDTH_STEP);
       // To the end that grew: what was added is what there is to draw on.
-      return { ...state, stage, from: farthest({ stage, across: state.across }) };
+      return { ...state, stage, from: state.from };
     }
     case "narrowed": {
       if (!canNarrow(state.stage)) return state;
