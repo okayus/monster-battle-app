@@ -57,8 +57,29 @@ function figure(page: Page): Locator {
   return stage(page).locator("[data-player]");
 }
 
-function pad(page: Page, name: string): Locator {
-  return stage(page).getByRole("group", { name: "そうさ" }).getByRole("button", { name });
+type Pad = "左へ" | "右へ" | "ジャンプ";
+
+/**
+ * The middle of a button on screen, once all three are inside the window.
+ *
+ * In a window 720 tall they are below its bottom edge. A mouse or a finger
+ * sent to a place outside the window presses nothing, and nothing says so.
+ */
+async function middleOf(page: Page, name: Pad): Promise<{ x: number; y: number }> {
+  const pads = stage(page).getByRole("group", { name: "そうさ" });
+  await pads.scrollIntoViewIfNeeded();
+  const box = await pads.getByRole("button", { name }).boundingBox();
+  const view = page.viewportSize();
+  if (box === null || view === null) throw new Error(`the button ${name} is not on screen`);
+  if (
+    box.x < 0 ||
+    box.y < 0 ||
+    box.x + box.width > view.width ||
+    box.y + box.height > view.height
+  ) {
+    throw new Error(`the button ${name} is not wholly inside the window`);
+  }
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
 /** What the screen shows in one frame. Lengths are in tiles, to the nearest 32nd of one. */
@@ -321,14 +342,9 @@ test.describe("the stage", () => {
   test("is played with the buttons on screen, each held for as long as the mouse is down on it", async ({
     page,
   }) => {
-    const centreOf = async (button: Locator): Promise<{ x: number; y: number }> => {
-      const box = await button.boundingBox();
-      if (box === null) throw new Error("the button is not on screen");
-      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    };
-    const right = await centreOf(pad(page, "右へ"));
-    const left = await centreOf(pad(page, "左へ"));
-    const jump = await centreOf(pad(page, "ジャンプ"));
+    const right = await middleOf(page, "右へ");
+    const left = await middleOf(page, "左へ");
+    const jump = await middleOf(page, "ジャンプ");
 
     await page.mouse.move(right.x, right.y);
     await page.mouse.down();
@@ -518,13 +534,8 @@ test.describe("the stage, with fingers", () => {
   });
 
   test("runs and jumps at once, with a finger on each of two buttons", async ({ page }) => {
-    const centreOf = async (button: Locator): Promise<{ x: number; y: number }> => {
-      const box = await button.boundingBox();
-      if (box === null) throw new Error("the button is not on screen");
-      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    };
-    const left = { ...(await centreOf(pad(page, "左へ"))), id: 1 };
-    const jump = { ...(await centreOf(pad(page, "ジャンプ"))), id: 2 };
+    const left = { ...(await middleOf(page, "左へ")), id: 1 };
+    const jump = { ...(await middleOf(page, "ジャンプ")), id: 2 };
 
     // Playwright has one finger, which taps. Two that stay down are sent over
     // the protocol it drives the browser by, as the pen is in `drawWithPen`.
