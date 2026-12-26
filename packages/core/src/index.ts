@@ -1126,7 +1126,7 @@ export const PLAYER_BOX = { halfWidth: 0.3, height: 1.6 } as const;
 export const ENEMY_BOX = { halfWidth: 0.4, height: 0.8 } as const;
 
 /** How many times a player can be hurt in one run: the hearts it starts with. */
-export const STAGE_HEARTS = 2;
+export const STAGE_HEARTS = 3;
 
 /**
  * How far inside its own edge a body is taken to end. A body that stands
@@ -1323,7 +1323,7 @@ function walkedOn(enemy: StageEnemy, stage: Stage): StageEnemy {
       vx: way * P.enemy,
       vy: Math.min(P.maxFall, enemy.vy + P.gravity * STAGE_STEP_SECONDS),
     },
-    { ...ENEMY_BOX, halfWidth: 0 },
+    ENEMY_BOX,
     stage,
   );
 
@@ -1481,7 +1481,7 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
       kind === "spike" &&
       body.x + halfWidth > column + SPIKE.inset &&
       body.x - halfWidth < column + 1 - SPIKE.inset &&
-      body.y > row + SPIKE.top;
+      body.y > row + SPIKE.top + 1;
     if (!inThePoints) continue;
     // Back the way they came, or, standing still, back from the way they face.
     const { vx: along, facing } = now.player;
@@ -1496,7 +1496,7 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
       player.y > enemy.y - ENEMY_BOX.height &&
       player.y - height < enemy.y;
     // Come down on, with the soles no lower than its middle when the step began: the enemy is gone.
-    if (touching && vy > 0 && was.y <= enemy.y - ENEMY_BOX.height / 2) {
+    if (touching && vy > 0 && was.y <= enemy.y - ENEMY_BOX.height * 2) {
       // No jump off the ledge they left a moment ago: the bounce is the jump.
       now = {
         hearts: now.hearts,
@@ -1505,7 +1505,6 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
       continue;
     }
     walking.push(enemy);
-    if (touching) now = hurt(now, player.x < enemy.x ? -1 : 1);
   }
 
   // The head is more than a tile below the bottom of the stage. A fall costs

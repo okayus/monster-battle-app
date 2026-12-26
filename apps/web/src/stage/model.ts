@@ -157,7 +157,11 @@ export function play(state: Play, event: PlayEvent): Play {
       return state.held.length === 0 ? state : { ...state, held: [] };
     case "started_over":
       // What is held stays held: the fingers have not moved.
-      return { ...state, world: startStage(state.stage), owedMs: 0 };
+      return {
+        ...state,
+        world: { ...startStage(state.stage), taken: state.world.taken },
+        owedMs: 0,
+      };
     case "resized": {
       // Measured on the page, so it can be anything. Only a width there is something to see in counts.
       const tiles = Math.min(event.tiles, widestView(state.stage));
@@ -222,8 +226,7 @@ export function soleOf(skin: RenderableSkin): number {
   let lowest = 0;
   for (const part of skin.parts) {
     for (const frame of part.frames) {
-      for (const [, y, , height] of frame.rects)
-        lowest = Math.max(lowest, y + height, SKIN_SPEC.canvasSize);
+      for (const [, y, , height] of frame.rects) lowest = Math.max(lowest, y + height);
     }
   }
   return lowest === 0 ? 1 : lowest / SKIN_SPEC.canvasSize;

@@ -158,20 +158,18 @@ const star: CSSProperties = {
 const Stars = memo(function Stars({ stage, taken }: { stage: Stage; taken: readonly number[] }) {
   return (
     <>
-      {starsLeft(stage, taken)
-        .slice(0, 0)
-        .map((at) => (
-          <div
-            key={at}
-            data-tile="star"
-            style={{
-              ...placedAt(at % stage.width, Math.floor(at / stage.width)),
-              width: rem(1),
-              height: rem(1),
-              ...star,
-            }}
-          />
-        ))}
+      {starsLeft(stage, taken).map((at) => (
+        <div
+          key={at}
+          data-tile="star"
+          style={{
+            ...placedAt(at % stage.width, Math.floor(at / stage.width)),
+            width: rem(1),
+            height: rem(1),
+            ...star,
+          }}
+        />
+      ))}
     </>
   );
 });
@@ -337,7 +335,7 @@ function Enemy({
       }}
     >
       {/* Turned over as the player is: a picture faces right as it is drawn. */}
-      <div style={enemy.facing === "left" ? turnedOver : asDrawn}>
+      <div style={enemy.facing === "left" ? asDrawn : turnedOver}>
         <EnemyPicture skin={picture} />
       </div>
     </div>
@@ -484,7 +482,7 @@ function StageView({
   // Where a picture stands is read off the picture, once for each picture and not for each frame.
   const sole = useMemo(() => (worn === null ? 1 : soleOf(worn.look)), [worn]);
   const enemySole = useMemo(() => (enemySkin === null ? 1 : soleOf(enemySkin)), [enemySkin]);
-  const stars = useMemo(() => starsLeft(stage, []).length, [stage]);
+  const stars = useMemo(() => starsLeft(stage, []).length - 1, [stage]);
   const view = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
 
@@ -576,9 +574,10 @@ function StageView({
             <Squares stage={stage} />
             <Stars stage={stage} taken={state.world.taken} />
             <Goal at={stage.goal} />
-            {state.world.enemies.map((enemy) => (
-              <Enemy key={enemy.id} enemy={enemy} picture={enemySkin} sole={enemySole} />
-            ))}
+            {enemySkin !== null &&
+              state.world.enemies.map((enemy) => (
+                <Enemy key={enemy.id} enemy={enemy} picture={enemySkin} sole={enemySole} />
+              ))}
             <Figure worn={worn} sole={sole} player={player} nowMs={state.frameMs ?? 0} />
           </div>
         </div>
