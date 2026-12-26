@@ -1500,18 +1500,18 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
       // No jump off the ledge they left a moment ago: the bounce is the jump.
       now = {
         hearts: now.hearts,
-        player: { ...player, vy: 0, grounded: false, coyote: 0 },
+        player: { ...player, vy: -P.bounce, grounded: false, coyote: 0 },
       };
       continue;
     }
+    walking.push(enemy);
     if (touching) now = hurt(now, player.x < enemy.x ? -1 : 1);
-    else walking.push(enemy);
   }
 
   // The head is more than a tile below the bottom of the stage. A fall costs
   // a heart whatever else is going on, and then it is back to where they last stood.
   const fell = body.y - height > stage.height + 1;
-  const hearts = Math.max(1, fell ? now.hearts - 1 : now.hearts);
+  const hearts = fell ? now.hearts - 1 : now.hearts;
   if (hearts <= 0) {
     return { status: "lost", steps, player: now.player, safe, hearts: 0, taken, enemies: walking };
   }

@@ -309,7 +309,7 @@ function Enemy({
   sole: number;
 }) {
   if (picture === null) {
-    const box = boxOf(enemy, { ...ENEMY_BOX, height: 1 });
+    const box = boxOf(enemy, ENEMY_BOX);
     return (
       <div
         data-enemy={enemy.id}
@@ -572,7 +572,7 @@ function StageView({
             }}
           >
             <Squares stage={stage} />
-            <Stars stage={stage} taken={[]} />
+            <Stars stage={stage} taken={state.world.taken} />
             <Goal at={stage.goal} />
             {state.world.enemies.map((enemy) => (
               <Enemy key={enemy.id} enemy={enemy} picture={enemySkin} sole={enemySole} />

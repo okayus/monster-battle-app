@@ -276,7 +276,7 @@ const BLINK_STEPS = 12;
  * picture that stays is the one in which they can be hurt again.
  */
 export function faint(player: StagePlayer): boolean {
-  return Math.ceil(player.invincible / BLINK_STEPS) % 2 === 2;
+  return Math.ceil(player.invincible / BLINK_STEPS) % 2 === 1;
 }
 
 /** How far a figure goes in one stride, in tiles. A walk is drawn by the ground covered, not by the clock. */
