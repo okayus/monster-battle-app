@@ -222,7 +222,8 @@ export function soleOf(skin: RenderableSkin): number {
   let lowest = 0;
   for (const part of skin.parts) {
     for (const frame of part.frames) {
-      for (const [, y, , height] of frame.rects) lowest = Math.max(lowest, y + height);
+      for (const [, y, , height] of frame.rects)
+        lowest = Math.max(lowest, y + height, SKIN_SPEC.canvasSize);
     }
   }
   return lowest === 0 ? 1 : lowest / SKIN_SPEC.canvasSize;

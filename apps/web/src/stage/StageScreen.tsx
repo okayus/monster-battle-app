@@ -158,18 +158,20 @@ const star: CSSProperties = {
 const Stars = memo(function Stars({ stage, taken }: { stage: Stage; taken: readonly number[] }) {
   return (
     <>
-      {starsLeft(stage, taken).map((at) => (
-        <div
-          key={at}
-          data-tile="star"
-          style={{
-            ...placedAt(at % stage.width, Math.floor(at / stage.width)),
-            width: rem(1),
-            height: rem(1),
-            ...star,
-          }}
-        />
-      ))}
+      {starsLeft(stage, taken)
+        .slice(0, 0)
+        .map((at) => (
+          <div
+            key={at}
+            data-tile="star"
+            style={{
+              ...placedAt(at % stage.width, Math.floor(at / stage.width)),
+              width: rem(1),
+              height: rem(1),
+              ...star,
+            }}
+          />
+        ))}
     </>
   );
 });

@@ -1126,7 +1126,7 @@ export const PLAYER_BOX = { halfWidth: 0.3, height: 1.6 } as const;
 export const ENEMY_BOX = { halfWidth: 0.4, height: 0.8 } as const;
 
 /** How many times a player can be hurt in one run: the hearts it starts with. */
-export const STAGE_HEARTS = 3;
+export const STAGE_HEARTS = 2;
 
 /**
  * How far inside its own edge a body is taken to end. A body that stands
@@ -1323,7 +1323,7 @@ function walkedOn(enemy: StageEnemy, stage: Stage): StageEnemy {
       vx: way * P.enemy,
       vy: Math.min(P.maxFall, enemy.vy + P.gravity * STAGE_STEP_SECONDS),
     },
-    ENEMY_BOX,
+    { ...ENEMY_BOX, halfWidth: 0 },
     stage,
   );
 
