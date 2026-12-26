@@ -58,13 +58,7 @@ export function StageEditor({ state, dispatch }: { state: Making; dispatch: Disp
       {trying ? (
         <>
           <p>
-            <button
-              type="button"
-              onClick={() => {
-                dispatch({ kind: "started_anew" });
-                setTrying(false);
-              }}
-            >
+            <button type="button" onClick={() => setTrying(false)}>
               エディタにもどる
             </button>{" "}
             保存はしていない。もどると、つづきから作れる。
@@ -209,7 +203,7 @@ function Drawing({
     const watching = new ResizeObserver(() => {
       // The whole stage is as wide as all of its columns, which says how wide one is.
       const side = inside.offsetWidth / columns;
-      dispatch({ kind: "fitted", columns: outer.clientWidth / side });
+      dispatch({ kind: "fitted", columns: (outer.clientWidth - 2 * VIEW_BORDER_PX) / side });
     });
     // Watching starts with a first look, so there is no measuring apart from this.
     watching.observe(outer);
@@ -329,7 +323,7 @@ function Drawing({
         <button
           type="button"
           disabled={!canNarrow(stage)}
-          onClick={() => dispatch({ kind: "widened" })}
+          onClick={() => dispatch({ kind: "narrowed" })}
         >
           せばめる
         </button>
