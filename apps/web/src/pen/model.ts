@@ -235,7 +235,7 @@ export function widthUnder(pressure: number, widest: number): number {
   const most = Number.isFinite(widest)
     ? Math.min(LINE_SPEC.maxStrokeWidth, Math.max(FINEST, widest))
     : FINEST;
-  return Math.round(FINEST + (hard * (most - FINEST)) / 2);
+  return Math.round(FINEST + hard * (most - FINEST));
 }
 
 /** How far along the stretch from one point to another the place nearest a third is: 0 to 1. */
@@ -513,7 +513,10 @@ export function trailTo(
   if (trail.kind === "line") return points === trail.points ? trail : { kind: "line", points };
 
   const width = widthUnder(pressure, widest);
-  if (points !== trail.points) return { kind: "brush", points, widths: [...trail.widths, width] };
+  if (points !== trail.points) {
+    const widest = Math.max(width, ...trail.widths);
+    return { kind: "brush", points, widths: [...trail.widths, widest] };
+  }
   // No new point: the place is not one, or the pen is still on the point it
   // was on. A pen can be pressed harder without moving, and the point is then
   // as wide as the pen has drawn there at its widest.
