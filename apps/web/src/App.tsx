@@ -113,7 +113,10 @@ export function App() {
         <a href={hrefs.stage} aria-current={route.screen === "stage" ? "page" : undefined}>
           ステージ
         </a>
-        <a href={hrefs.stage} aria-current={route.screen === "stageEditor" ? "page" : undefined}>
+        <a
+          href={hrefs.stageEditor}
+          aria-current={route.screen === "stageEditor" ? "page" : undefined}
+        >
           ステージエディタ
         </a>
         <a href={hrefs.look} aria-current={route.screen === "look" ? "page" : undefined}>

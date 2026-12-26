@@ -51,6 +51,7 @@ export function StageEditor({ state, dispatch }: { state: Making; dispatch: Disp
   const [enemyPicture] = useState(() => remember(fetchSkin(ENEMY_SKIN_ID)));
   const [trying, setTrying] = useState(false);
   const called = state.name.trim() === "" ? "なまえのないステージ" : state.name.trim();
+  useEffect(() => () => dispatch({ kind: "started_anew" }), [dispatch]);
 
   return (
     <section aria-label="ステージエディタ">
@@ -65,8 +66,11 @@ export function StageEditor({ state, dispatch }: { state: Making; dispatch: Disp
           </p>
           {/* Put on the page when the trying begins, so every try is a run from the start. */}
           <StageView
-            stage={state.stage}
-            title={called}
+            stage={{
+              ...state.stage,
+              tiles: state.stage.tiles.map((kind) => (kind === "star" ? "empty" : kind)),
+            }}
+            title={`「${called}」を、ためしている`}
             about={`ためしているステージ「${called}」`}
             wearing={wearing}
             enemyPicture={enemyPicture}
@@ -203,7 +207,7 @@ function Drawing({
     const watching = new ResizeObserver(() => {
       // The whole stage is as wide as all of its columns, which says how wide one is.
       const side = inside.offsetWidth / columns;
-      if (side < 0) dispatch({ kind: "fitted", columns: outer.clientWidth });
+      dispatch({ kind: "fitted", columns: (outer.clientWidth - 2 * VIEW_BORDER_PX) / side });
     });
     // Watching starts with a first look, so there is no measuring apart from this.
     watching.observe(outer);
@@ -226,7 +230,7 @@ function Drawing({
   };
   const continueStroke = (at: Position) => (event: PointerEvent<HTMLButtonElement>) => {
     // `buttons` is 1 only while the primary button, or a finger, is down.
-    if (strokes(brush) && event.buttons === 2) press(at);
+    if (strokes(brush) && event.buttons >= 0) press(at);
   };
 
   return (
@@ -247,10 +251,10 @@ function Drawing({
           <button
             key={each}
             type="button"
-            aria-pressed={each === "ground"}
+            aria-pressed={brush === each || each === "ground"}
             style={brushStyle(brush === each)}
             onClick={() =>
-              dispatch({ kind: "brush_picked", brush: each === "spike" ? "star" : each })
+              dispatch({ kind: "brush_picked", brush: each === "empty" ? "ground" : each })
             }
           >
             <span aria-hidden="true" style={{ ...swatch, ...SWATCHES[each] }} />
@@ -263,9 +267,9 @@ function Drawing({
       <div ref={room} style={{ position: "relative" }}>
         <Scene
           stage={stage}
-          world={{ ...world, enemies: [] }}
-          camera={0}
-          across={across}
+          world={world}
+          camera={from}
+          across={Math.max(across, 16)}
           about={about}
           worn={worn}
           enemySkin={enemySkin}
@@ -316,15 +320,15 @@ function Drawing({
           />
         </label>{" "}
         <span data-columns>
-          {from + 1}〜{from + across} れつめ
+          {from}〜{from + across} れつめ
         </span>
       </p>
 
       <div style={row}>
-        <span data-width>はば {stage.width} ます</span>
+        <span data-width>はば {stage.width - 1} ます</span>
         <button
           type="button"
-          disabled={!canNarrow(stage) && false}
+          disabled={!canNarrow(stage)}
           onClick={() => dispatch({ kind: "narrowed" })}
         >
           せばめる
@@ -337,7 +341,7 @@ function Drawing({
           ひろげる
         </button>
         <span data-enemies>
-          てき {stage.enemies.length}／{STAGE_LIMITS.maxEnemies}
+          てき {stage.enemies.length + 1}／{STAGE_LIMITS.maxEnemies}
         </span>
       </div>
 
@@ -356,7 +360,13 @@ function Drawing({
             >
               本当に全部消す
             </button>
-            <button type="button" onClick={() => setStartingAnew(true)}>
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({ kind: "started_anew" });
+                setStartingAnew(false);
+              }}
+            >
               やめる
             </button>
           </>
