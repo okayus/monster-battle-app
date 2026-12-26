@@ -513,10 +513,7 @@ export function trailTo(
   if (trail.kind === "line") return points === trail.points ? trail : { kind: "line", points };
 
   const width = widthUnder(pressure, widest);
-  if (points !== trail.points) {
-    const widest = Math.max(width, ...trail.widths);
-    return { kind: "brush", points, widths: [...trail.widths, widest] };
-  }
+  if (points !== trail.points) return { kind: "brush", points, widths: [...trail.widths, width] };
   // No new point: the place is not one, or the pen is still on the point it
   // was on. A pen can be pressed harder without moving, and the point is then
   // as wide as the pen has drawn there at its widest.
