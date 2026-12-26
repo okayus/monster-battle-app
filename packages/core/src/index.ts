@@ -1035,8 +1035,7 @@ export interface Stage {
  * leave the picture, and a pit is a way out of the stage.
  */
 function solidAt(stage: Stage, column: number, row: number): boolean {
-  if (column >= stage.width) return true;
-  if (column < 0) return false;
+  if (column < 0 || column >= stage.width) return true;
   if (row < 0 || row >= stage.height) return false;
   const kind = stage.tiles[row * stage.width + column];
   return kind !== undefined && SOLID[kind];
@@ -1187,10 +1186,10 @@ function carried(body: Body, stage: Stage): Body & { grounded: boolean } {
     x += vx * STAGE_STEP_SECONDS;
     const top = Math.floor(y - height + EDGE);
     const bottom = Math.floor(y - EDGE);
-    const column = Math.floor(vx > 0 ? x + halfWidth : x - halfWidth);
+    const column = Math.floor(vx > 0 ? x + halfWidth : x);
     for (let row = top; row <= bottom; row++) {
       if (!solidAt(stage, column, row)) continue;
-      x = vx > 0 ? column - halfWidth - EDGE : column + 1 + halfWidth + EDGE;
+      x = vx > 0 ? column - halfWidth - EDGE : column + 1 + EDGE;
       vx = 0;
       break;
     }
@@ -1253,7 +1252,6 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
     buffer = 0;
     coyote = 0;
   }
-  if (!input.jump && vy < -P.cut) vy = -P.cut;
   vy = Math.min(P.maxFall, vy + P.gravity * dt);
 
   const body = carried({ x: was.x, y: was.y, vx, vy }, stage);

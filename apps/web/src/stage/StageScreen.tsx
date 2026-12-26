@@ -129,7 +129,7 @@ const flag: CSSProperties = {
 /** Where the stage ends, drawn in its square: a flag on a pole. */
 const Goal = memo(function Goal({ at }: { at: Position }) {
   return (
-    <div data-goal style={{ ...placedAt(at.x + 1, at.y), width: rem(1), height: rem(1) }}>
+    <div data-goal style={{ ...placedAt(at.x, at.y), width: rem(1), height: rem(1) }}>
       <div style={pole} />
       <div style={flag} />
     </div>
@@ -146,7 +146,7 @@ const plain: CSSProperties = {
 // The <svg> has a viewBox and no size of its own, so it fills this.
 const asDrawn: CSSProperties = { width: "100%", height: "100%" };
 /** Facing left: the whole picture turned over, and every movement with it (see `Rig`). */
-const turnedOver: CSSProperties = { ...asDrawn, transform: "scaleX(1)" };
+const turnedOver: CSSProperties = { ...asDrawn, transform: "scaleX(-1)" };
 
 /**
  * The player, where the world has them: in what they are wearing, or as a
@@ -248,7 +248,10 @@ const Buttons = memo(function Buttons({
         data-pad={control}
         aria-label={label}
         style={pad}
-        onPointerDown={() => dispatch({ kind: "held", by })}
+        onPointerDown={(event) => {
+          if (event.isPrimary) dispatch({ kind: "held", by });
+        }}
+        onPointerUp={letGo}
         onPointerCancel={letGo}
         // A long press is a hold, and not a request for a menu.
         onContextMenu={(event) => event.preventDefault()}
@@ -292,18 +295,32 @@ function StageView({
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  // How much of the stage fits across is the page's to say. It changes with
+  // the window, and a tile changes size with the text.
+  useEffect(() => {
+    const [frame, inside] = [view.current, world.current];
+    if (frame === null || inside === null) return;
+    const watching = new ResizeObserver(() => {
+      // The world is as wide as all of its tiles, so the two widths say how many fit.
+      const tiles = (frame.clientWidth / inside.offsetWidth) * stage.width;
+      dispatch({ kind: "resized", tiles });
+    });
+    // Watching starts with a first look, so there is no measuring apart from this.
+    watching.observe(frame);
+    watching.observe(inside);
+    return () => watching.disconnect();
+  }, [stage]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      event.preventDefault();
       if (controlOf(event.code) === undefined) return;
       // Leave browser shortcuts alone (Alt+Left is "back", for one).
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       // The space bar presses the button that has the focus, and that is the
       // button's to hear. Not so for the stage's own: a key does what they do.
       const on = event.target;
-      if (event.code === "Space" && on instanceof HTMLButtonElement && !("pad" in on.dataset)) {
-        return;
-      }
+      const aButton = on instanceof HTMLButtonElement && !("pad" in on.dataset);
+      if (event.code === "Space" && (aButton || on instanceof HTMLAnchorElement)) return;
       event.preventDefault(); // otherwise the arrows and the space bar scroll the page
       dispatch({ kind: "held", by: event.code });
     };
@@ -336,7 +353,6 @@ function StageView({
           position: "relative",
           overflow: "hidden",
           width: rem(widestView(stage)),
-          maxWidth: "100%",
           height: rem(stage.height),
           background: "#bfe3f5",
           border: "1px solid #888",
@@ -351,7 +367,7 @@ function StageView({
             height: rem(stage.height),
           }}
         >
-          <Squares stage={stage} key={state.frameMs} />
+          <Squares stage={stage} />
           <Goal at={stage.goal} />
           <Figure worn={worn} player={player} nowMs={state.frameMs ?? 0} />
         </div>
@@ -361,9 +377,11 @@ function StageView({
 
       <p>
         <span role="status">{done ? "クリア！" : ""}</span>{" "}
-        <button type="button" onClick={() => dispatch({ kind: "started_over" })}>
-          もういちど
-        </button>
+        {done && (
+          <button type="button" onClick={() => dispatch({ kind: "started_over" })}>
+            もういちど
+          </button>
+        )}
       </p>
       <p>矢印キーか A・D で走る。スペースか上矢印か W でジャンプ。長く押すと高く跳ぶ。</p>
       <p>画面のボタンでも遊べる。穴に落ちると、落ちる前にいた足場に戻る。</p>
