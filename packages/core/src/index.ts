@@ -1530,3 +1530,112 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
     : now.player;
   return { status: "playing", steps, player, safe, hearts, taken, enemies: walking };
 }
+
+// ---------------------------------------------------------------------------
+// Stages that are made
+//
+// What the API asks before it keeps a stage somebody made. The split is the
+// one master data has: whether a square is one of the kinds there are is a
+// question of shape, and whether the stage can be played is a rule, here.
+//
+// The rules ask for little: a stage that passes can be started, and nothing
+// is in the way of the first step. Whether it can be finished is left to
+// whoever made it, who can try it.
+// ---------------------------------------------------------------------------
+
+export const STAGE_LIMITS = {
+  maxNameLength: 32,
+  /** Twice the width of the stage that comes with the game. */
+  maxWidth: 128,
+  /** All of a stage's height is on screen at once: no taller than the view is wide. */
+  maxHeight: 16,
+  /** As many as were seen to move at once, before any of this was written (docs/05-roadmap.md, Step 17). */
+  maxEnemies: 100,
+} as const;
+
+/** A stage as it is made and kept: the stage, and what it is called. */
+export interface StageDesign extends Stage {
+  name: string;
+}
+
+export type StageError =
+  | { kind: "bad_name" }
+  | { kind: "bad_size"; width: number; height: number }
+  | { kind: "bad_tile_count"; got: number; expected: number }
+  /** A run has to start in the stage, with nothing in the squares the player is in. */
+  | { kind: "bad_start"; start: Position }
+  /** The goal has to be in an empty square of the stage, and not where the run starts. */
+  | { kind: "bad_goal"; goal: Position }
+  | { kind: "too_many_enemies"; got: number; max: number }
+  /** An enemy has to be in an empty square of the stage, and not where the run starts or ends. */
+  | { kind: "bad_enemy"; at: Position }
+  /** Two enemies in one square would walk as one. */
+  | { kind: "duplicate_enemy"; at: Position };
+
+/**
+ * The squares a player is in when a run starts: the one they stand in and,
+ * the body being taller than a square, the one above it. The upper one may be
+ * above the top of the stage.
+ */
+export function startSquares(start: Position): Position[] {
+  const squares: Position[] = [];
+  for (let up = 0; up < Math.ceil(PLAYER_BOX.height); up++) {
+    squares.push({ x: start.x, y: start.y - up });
+  }
+  return squares;
+}
+
+/**
+ * The rules a stage has to satisfy before it is kept.
+ *
+ * What is put on a stage (the start, the goal and each enemy) is in an empty
+ * square, and no two of them in the same one. So a run does not start inside
+ * the ground, or already at the goal, or with an enemy in the player.
+ */
+export function checkStage(input: StageDesign): Result<Checked<StageDesign>, StageError> {
+  if (!isName(input.name, STAGE_LIMITS.maxNameLength)) return err({ kind: "bad_name" });
+
+  const { width, height, start, goal } = input;
+  if (
+    !isIntBetween(width, 1, STAGE_LIMITS.maxWidth) ||
+    !isIntBetween(height, 1, STAGE_LIMITS.maxHeight)
+  ) {
+    return err({ kind: "bad_size", width, height });
+  }
+  if (input.tiles.length !== width * height) {
+    return err({ kind: "bad_tile_count", got: input.tiles.length, expected: width * height });
+  }
+
+  // A square of the stage, by whole numbers. Between two squares is nowhere.
+  const inside = (at: Position): boolean =>
+    isIntBetween(at.x, 0, width - 1) && isIntBetween(at.y, 0, height - 1);
+  const empty = (at: Position): boolean => input.tiles[at.y * width + at.x] === "empty";
+  const same = (a: Position, b: Position): boolean => a.x === b.x && a.y === b.y;
+
+  if (!inside(start)) return err({ kind: "bad_start", start });
+  // Above the top of the stage there is nothing, so a head may be there.
+  const room = startSquares(start).filter((square) => square.y >= 0);
+  if (!room.every(empty)) return err({ kind: "bad_start", start });
+
+  if (!inside(goal) || !empty(goal) || room.some((square) => same(square, goal))) {
+    return err({ kind: "bad_goal", goal });
+  }
+
+  if (input.enemies.length > STAGE_LIMITS.maxEnemies) {
+    return err({
+      kind: "too_many_enemies",
+      got: input.enemies.length,
+      max: STAGE_LIMITS.maxEnemies,
+    });
+  }
+  const taken = new Set<number>();
+  for (const at of input.enemies) {
+    if (!inside(at) || !empty(at) || same(at, goal) || room.some((square) => same(square, at))) {
+      return err({ kind: "bad_enemy", at });
+    }
+    const square = at.y * width + at.x;
+    if (taken.has(square)) return err({ kind: "duplicate_enemy", at });
+    taken.add(square);
+  }
+  return ok(input as Checked<StageDesign>);
+}
