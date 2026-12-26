@@ -96,8 +96,9 @@ docker compose -f docker-compose.e2e.yml up --build --exit-code-from e2e  # 本�
 docker compose -f docker-compose.e2e.yml down                             # 後片付け
 ```
 
-GitHub Actions が main への push と pull request のたびに走らせるのも、上の 2 つ。ワークフローに独自の手順は無いので、
-CI で落ちたものは同じコマンドで手元でも落ちる。
+GitHub Actions が main への push と pull request のたびに走らせるのも、上の 2 つ。合否を決める手順は、ワークフローに無いので、
+CI で落ちたものは同じコマンドで手元でも落ちる。画面のテストが残した写真と、落ちたときの画面は、アーティファクト
+（`e2e-test-results`）に入る。
 
 - どちらも開発用のコンテナを動かしたまま実行できる（ポートを公開せず、開発用の DB にも触れない）
 - 画面のテストの相手は、開発サーバではなく**本番イメージのコンテナ**。開発サーバで通ることは、配るものが動くことを意味しないため

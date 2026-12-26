@@ -5,7 +5,9 @@
  * should not fail because walking is broken; walking has tests of its own.
  */
 
-import { expect } from "@playwright/test";
+import { join } from "node:path";
+
+import { expect, test } from "@playwright/test";
 import type { APIRequestContext, APIResponse, Locator, Page } from "@playwright/test";
 
 export interface Position {
@@ -268,6 +270,55 @@ export async function drawStrokes(
       rig,
       palette,
       parts: slots.map((slot) => ({ slot, strokes: slot === "body" ? body : [] })),
+    },
+  });
+  expect(response.status(), `POST /api/skins (${name})`).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+}
+
+/**
+ * Saves a person drawn on every part of the rig, and returns the skin's id.
+ *
+ * This one is for looking at. A test that reads a line draws that one line,
+ * with `drawStrokes`. The eye and the mouth are to the right of the middle,
+ * so that a picture shows which way the figure faces.
+ */
+export async function drawPerson(request: APIRequestContext, name: string): Promise<string> {
+  const [ink, skin, shirt, trousers] = [1, 2, 3, 4];
+  const strokes: Record<(typeof RIG_SLOTS)[number], unknown[]> = {
+    "leg-l": [{ kind: "line", colour: trousers, width: 64, points: [456, 707, 445, 920] }],
+    "leg-r": [{ kind: "line", colour: trousers, width: 64, points: [568, 707, 579, 920] }],
+    body: [
+      {
+        kind: "fill",
+        colour: shirt,
+        points: [400, 425, 512, 420, 624, 425, 630, 560, 624, 690, 512, 695, 400, 690, 394, 560],
+      },
+    ],
+    "arm-l": [{ kind: "line", colour: skin, width: 52, points: [384, 466, 302, 645] }],
+    "arm-r": [{ kind: "line", colour: skin, width: 52, points: [640, 466, 722, 645] }],
+    head: [
+      {
+        kind: "fill",
+        colour: skin,
+        points: [662, 251, 618, 356, 512, 399, 406, 356, 362, 251, 406, 146, 512, 103, 618, 146],
+      },
+      { kind: "line", colour: ink, width: 30, points: [585, 230] },
+      { kind: "line", colour: ink, width: 12, points: [560, 315, 625, 305] },
+    ],
+  };
+  const response = await request.post("/api/skins", {
+    data: {
+      formatVersion: 2,
+      name,
+      rig: "humanoid",
+      palette: [
+        { id: "ink", hex: "#26323b" },
+        { id: "skin", hex: "#f2c9a0" },
+        { id: "shirt", hex: "#3b7dd8" },
+        { id: "trousers", hex: "#44546a" },
+      ],
+      parts: RIG_SLOTS.map((slot) => ({ slot, strokes: strokes[slot] })),
     },
   });
   expect(response.status(), `POST /api/skins (${name})`).toBe(201);
@@ -698,4 +749,28 @@ export async function changesIn(element: Locator, ms: number): Promise<string[]>
       }),
     ms,
   );
+}
+
+// ---------------------------------------------------------------------------
+// Pictures
+// ---------------------------------------------------------------------------
+
+/**
+ * Keeps a picture of the window, of the whole page (`whole`), or of one thing
+ * on the page, for someone to look at after the run:
+ * `test-results/pictures/<name>.png`, which is kept for a test that passes
+ * too.
+ *
+ * Nothing compares a picture with anything. A test says what the screen
+ * holds, and whether that looks right is for a person to see. The browser of
+ * a run in CI is one nobody can watch, so the run keeps what it showed
+ * (docs/06-testing.md).
+ *
+ * The thing on the page has to be one that stays where it is: a picture of
+ * it is taken once it has stopped moving, and a figure that runs never does.
+ */
+export async function keepPicture(of: Page | Locator, name: string, whole = false): Promise<void> {
+  const path = join(test.info().project.outputDir, "pictures", `${name}.png`);
+  if ("goto" in of) await of.screenshot({ path, fullPage: whole });
+  else await of.screenshot({ path });
 }

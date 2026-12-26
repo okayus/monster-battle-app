@@ -18,9 +18,11 @@ import type { Locator, Page } from "@playwright/test";
 import {
   DEFAULT_LOOK,
   changesIn,
+  drawPerson,
   drawStrokes,
   failOnPageErrors,
   framesOf,
+  keepPicture,
   swingsIn,
   turnIn,
   wear,
@@ -474,6 +476,9 @@ test.describe("the stage", () => {
     await playToTheGoal(page);
     const there = await seen(page);
     await page.keyboard.up("ArrowRight");
+    // Nothing moves once the stage is cleared, and getting here again for a
+    // picture would be a second run to the goal.
+    await keepPicture(page, "stage-06-cleared", true);
 
     // The run ended as the side of the body reached the square the flag is drawn in.
     const flag = await stage(page)
@@ -633,5 +638,91 @@ test.describe("the stage, in a look drawn in lines", () => {
     await page.keyboard.press("ArrowLeft", { delay: 100 });
     await atRest(page);
     expect(await lineFromMiddle()).toBeLessThan(-5);
+  });
+});
+
+/**
+ * Pictures of the stage, for someone to look at after the run (`keepPicture`).
+ *
+ * These say nothing about what a picture holds, so no line of them can be
+ * broken, and none is counted among those that can. Each waits for a moment,
+ * reading places as the tests above do, and keeps what the page shows then.
+ * If the moment has passed by the time the picture is taken, that is a
+ * picture of something else, and nothing has failed.
+ */
+test.describe("pictures of the stage", () => {
+  test.beforeEach(({ page }) => {
+    failOnPageErrors(page);
+  });
+
+  // The tests after these find the player by the rects of a dot skin.
+  test.afterEach(async ({ request }) => {
+    await wear(request, DEFAULT_LOOK);
+  });
+
+  test("in the look that is worn at first: the window, the page, a run, a jump and a narrow window", async ({
+    page,
+    request,
+  }) => {
+    await wear(request, DEFAULT_LOOK);
+    await page.goto("/#/stage");
+    await expect(figure(page).locator("svg rect").first()).toBeAttached();
+    const view = stage(page).locator("[data-view]");
+
+    // As the page opens, in the window the tests run in: first what is in
+    // sight without scrolling, then all of it.
+    await keepPicture(page, "stage-01-window");
+    await keepPicture(page, "stage-02-page", true);
+
+    // The view stays where it is while what is in it moves, so it is the
+    // view that a picture is taken of. The first pit is six tiles further on.
+    await page.keyboard.down("ArrowRight");
+    await expect.poll(async () => (await seen(page)).x, { intervals: [0] }).toBeGreaterThan(4);
+    await keepPicture(view, "stage-03-running");
+    await page.keyboard.up("ArrowRight");
+    await atRest(page);
+
+    await page.keyboard.down("Space");
+    await expect
+      .poll(async () => (await seen(page)).y, { intervals: [0] })
+      .toBeLessThan(START.y - 1.5);
+    await keepPicture(view, "stage-04-in-the-air");
+    await page.keyboard.up("Space");
+    await atRest(page);
+
+    await page.setViewportSize({ width: 400, height: 800 });
+    await expect.poll(async () => (await seen(page)).across).toBeLessThan(13);
+    await keepPicture(page, "stage-05-narrow-window", true);
+  });
+
+  test("in a look drawn in lines: standing, running, in the air and facing left", async ({
+    page,
+    request,
+  }) => {
+    const person = await drawPerson(request, `ステージのひと-${RUN}`);
+    await wear(request, { skinId: person, parts: {}, colours: [] });
+    await page.goto("/#/stage");
+    await expect(figure(page).locator("svg path").first()).toBeAttached();
+    const view = stage(page).locator("[data-view]");
+
+    await keepPicture(view, "stage-07-lines-standing");
+
+    await page.keyboard.down("ArrowRight");
+    await expect.poll(async () => (await seen(page)).x, { intervals: [0] }).toBeGreaterThan(4);
+    await keepPicture(view, "stage-08-lines-running");
+    await page.keyboard.up("ArrowRight");
+    await atRest(page);
+
+    await page.keyboard.down("Space");
+    await expect
+      .poll(async () => (await seen(page)).y, { intervals: [0] })
+      .toBeLessThan(START.y - 1.5);
+    await keepPicture(view, "stage-09-lines-in-the-air");
+    await page.keyboard.up("Space");
+    await atRest(page);
+
+    await page.keyboard.press("ArrowLeft", { delay: 100 });
+    await atRest(page);
+    await keepPicture(view, "stage-10-lines-facing-left");
   });
 });
