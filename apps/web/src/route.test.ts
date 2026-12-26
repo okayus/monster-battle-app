@@ -85,7 +85,8 @@ describe("parseRoute", () => {
     ["a longer path that starts the same way", "#/stage/abc"],
     ["the plural with no id", "#/stages"],
     ["an empty id", "#/stages/"],
-    ["a path that climbs out", "#/stages/../../admin"],
+    // In letters an id is made of, so that the dots and the strokes are what is refused.
+    ["a path that climbs out", "#/stages/../../cafe"],
     ["something after the id", "#/stages/abc/edit"],
     ["an id longer than any id", `#/stages/${"a".repeat(65)}`],
     // Its letters are not all ones an id is made of, so it has the one address.
