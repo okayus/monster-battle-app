@@ -1,6 +1,6 @@
 /**
- * The pen editor, driven the way a person would: a mouse on the sheet, typing
- * in the fields — and what is drawn there, worn and fought with.
+ * The pen editor, driven the way a person would: a mouse or a pen on the
+ * sheet, typing in the fields — and what is drawn there, worn and fought with.
  *
  * The sheet is addressed in fractions of its width and height (`drawLines`),
  * and a stroke is stored in units of the canvas: a line through (0.5, 0.25)
@@ -23,6 +23,7 @@ import {
   drawBars,
   drawLines,
   drawStrokes,
+  drawWithPen,
   dressSpecies,
   failOnPageErrors,
   rest,
@@ -31,7 +32,7 @@ import {
   wear,
   worn,
 } from "./helpers.js";
-import type { Opponent, PaletteEntry, Spot } from "./helpers.js";
+import type { Opponent, PaletteEntry, Press, Spot } from "./helpers.js";
 
 const RUN = Date.now().toString(36);
 
@@ -72,6 +73,17 @@ const TRIANGLE: Spot[] = [
   [0.4, 0.2],
   [0.6, 0.2],
   [0.5, 0.35],
+];
+/**
+ * Straight across with a pen: lightly at both ends, and hard in the middle.
+ * A quarter and three quarters are the same number however coarsely the
+ * browser keeps a pressure, and make whole, even widths of the widest nib:
+ * 22 and 50 of 64.
+ */
+const SWELL: Press[] = [
+  [0.3, 0.5, 0.25],
+  [0.5, 0.5, 0.75],
+  [0.7, 0.5, 0.25],
 ];
 
 function editor(page: Page): Locator {
@@ -154,6 +166,21 @@ async function slackOf(page: Page): Promise<number> {
   const box = await sheet(page).boundingBox();
   if (box === null) throw new Error("the sheet is not on screen");
   return CANVAS / box.width + 1;
+}
+
+/** How far the inside of a path reaches across the canvas and down it, in its units. */
+async function reachOf(path: Locator): Promise<{ across: number; down: number }> {
+  return path.evaluate((element) => {
+    const box = (element as SVGGraphicsElement).getBBox();
+    return { across: box.width, down: box.height };
+  });
+}
+
+/** How far around the pointer the eraser reaches, in units of the canvas: ten pixels of the screen. */
+async function eraserReach(page: Page): Promise<number> {
+  const box = await sheet(page).boundingBox();
+  if (box === null) throw new Error("the sheet is not on screen");
+  return (10 * CANVAS) / box.width;
 }
 
 function wardrobe(page: Page): Locator {
@@ -325,6 +352,68 @@ test.describe("the pen editor", () => {
     expect(await finished(page, "body").getAttribute("d")).toBe(
       await strokes(page).getAttribute("d"),
     );
+  });
+
+  test("draws a line as wide at each place as the pen was pressed there", async ({ page }) => {
+    await choice(page, "色", "あか").click();
+    await choice(page, "太さ", "太さ64").click();
+    await drawWithPen(page, sheet(page), SWELL);
+
+    await expect(strokes(page)).toHaveCount(1);
+    // An outline that is filled in, and not a line of one width.
+    expect(await strokes(page).getAttribute("stroke-width")).toBeNull();
+    await expect(strokes(page)).toHaveAttribute("fill", /--c-color-1/);
+    const { across, down } = await reachOf(strokes(page));
+    // Pressed three quarters of the way in the middle: 50 of the 64 in hand.
+    expect(down).toBe(50);
+    // A quarter of the way at both ends: 22 wide there, so 11 past each end of where the pen went.
+    expect(Math.abs(across - 0.4 * CANVAS - 22)).toBeLessThanOrEqual(2 * (await slackOf(page)));
+  });
+
+  test("shows the line under the pen as it will be drawn, and draws none until it is lifted", async ({
+    page,
+  }) => {
+    await choice(page, "色", "あか").click();
+    await choice(page, "太さ", "太さ64").click();
+    let shown = "";
+    await drawWithPen(page, sheet(page), SWELL, async () => {
+      const under = sheet(page).locator("path");
+      await expect(under).toHaveCount(1);
+      await expect(under).toHaveAttribute("fill", "#e2553f");
+      shown = (await under.getAttribute("d")) ?? "";
+      await expect(strokes(page)).toHaveCount(0);
+    });
+    // Three points have none to thin out: the stroke is the outline that was under the pen.
+    await expect(strokes(page)).toHaveAttribute("d", shown);
+  });
+
+  test("draws a line of one width with a pen, with the narrowest width in hand", async ({
+    page,
+  }) => {
+    await choice(page, "太さ", "太さ8").click();
+    await drawWithPen(page, sheet(page), SWELL);
+    await expect(strokes(page)).toHaveCount(1);
+    // However it is pressed, the pen draws no narrower and no wider than that: a line.
+    await expect(strokes(page)).toHaveAttribute("stroke-width", "8");
+  });
+
+  test("saves a line drawn with a pen as its points, and how wide it is at each", async ({
+    page,
+    request,
+  }) => {
+    await choice(page, "太さ", "太さ64").click();
+    await drawWithPen(page, sheet(page), SWELL);
+    await editor(page).getByLabel("スキンの名前").fill("テストの筆");
+    await saveButton(page).click();
+    await expect(page).toHaveURL(/#\/pen\/[0-9a-f-]+$/);
+    const id = page.url().split("#/pen/")[1] ?? "";
+
+    const source = (await (await request.get(`/api/skins/${id}/source`)).json()) as {
+      parts: { slot: string; strokes: { kind: string; widths?: number[] }[] }[];
+    };
+    const body = source.parts.find((part) => part.slot === "body")?.strokes ?? [];
+    // Widths in whole units of the canvas, and not what the pen reported.
+    expect(body.map((stroke) => [stroke.kind, stroke.widths])).toEqual([["brush", [22, 50, 22]]]);
   });
 
   test("fills the inside of a line, with no outline", async ({ page }) => {
@@ -724,6 +813,7 @@ test.describe("a skin drawn in lines", () => {
   let lines = "";
   let monster = "";
   let dotted = "";
+  let brushed = "";
   let dots = "";
   let otherDots = "";
   const linesName = `せんのスキン-${RUN}`;
@@ -736,6 +826,9 @@ test.describe("a skin drawn in lines", () => {
     const cells = [12, 13, 14, 15, 16, 17, 18, 19].flatMap((column) => [column, 16]);
     const row = { kind: "dots", colour: 2, cells };
     dotted = await drawStrokes(request, `リグのドット-${RUN}`, LINE_PALETTE, "humanoid", [row]);
+    // A line across the body that is 8 wide where it begins, and 64 wide where it ends.
+    const taper = { kind: "brush", colour: 1, points: [300, 500, 700, 500], widths: [8, 64] };
+    brushed = await drawStrokes(request, `リグのふで-${RUN}`, LINE_PALETTE, "humanoid", [taper]);
     dots = await drawBars(request, dotsName, DOT_PALETTE, 0);
     otherDots = await drawBars(request, `ドットのスキン2-${RUN}`, DOT_PALETTE, 8);
   });
@@ -973,6 +1066,24 @@ test.describe("a skin drawn in lines", () => {
     // …and leaves nothing to take back: one step back is the lift that cleared two.
     await page.keyboard.press("Control+z");
     await expect.poll(() => placesOf(paintedDots(page))).toEqual(["skin:12,16,7,1"]);
+  });
+
+  test("has its brush rubbed out where the eraser is on its width, and not where it is only near", async ({
+    page,
+  }) => {
+    await page.goto(`/#/pen/${brushed}`);
+    const saved = page.getByRole("region", { name: "保存されたスキン" });
+    await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
+    await expect(strokes(page)).toHaveCount(1);
+    await choice(page, "どうぐ", "けしゴム").click();
+
+    // 20 further below the middle of the line than the eraser reaches. Near its narrow end
+    // the line is 7 to a side, and near its wide end 29.
+    const below = (500 + (await eraserReach(page)) + 20) / CANVAS;
+    await drawLines(page, sheet(page), [[[340 / CANVAS, below]]]);
+    await expect(strokes(page)).toHaveCount(1);
+    await drawLines(page, sheet(page), [[[660 / CANVAS, below]]]);
+    await expect(strokes(page)).toHaveCount(0);
   });
 
   /**

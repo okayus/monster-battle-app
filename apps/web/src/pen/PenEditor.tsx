@@ -28,6 +28,7 @@ import {
   canUndo,
   clearPart,
   draw,
+  drawBrush,
   drawn,
   eraseAt,
   fullness,
@@ -255,6 +256,7 @@ export function PenEditor({
             colour={state.colour}
             width={state.width}
             onDraw={(line) => onChange((s) => draw(s, line))}
+            onBrush={(points, widths) => onChange((s) => drawBrush(s, points, widths))}
             onDots={(cells) => onChange((s) => goOver(s, cells))}
             onErase={(x, y, reach) => onChange((s) => eraseAt(s, x, y, reach))}
           />

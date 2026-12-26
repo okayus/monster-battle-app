@@ -62,6 +62,24 @@ export async function stroke(page: Page, from: Locator, to: Locator): Promise<vo
 /** A point on an element, as fractions of its width and height from its top left corner. */
 export type Spot = readonly [x: number, y: number];
 
+/** Where an element is in the window, brought to the middle of it. Fails if it is not wholly inside. */
+async function boxInWindow(
+  page: Page,
+  on: Locator,
+): Promise<{ x: number; y: number; width: number; height: number }> {
+  await on.evaluate((element) => element.scrollIntoView({ block: "center", inline: "center" }));
+  const box = await on.boundingBox();
+  if (box === null) throw new Error("the element is not on screen");
+  const view = page.viewportSize();
+  if (
+    view !== null &&
+    (box.x < 0 || box.y < 0 || box.x + box.width > view.width || box.y + box.height > view.height)
+  ) {
+    throw new Error("the element to draw on is not wholly inside the window");
+  }
+  return box;
+}
+
 /**
  * Draws on an element with a real mouse. Each line is one press, a drag
  * through its points, and a release.
@@ -79,17 +97,7 @@ export async function drawLines(
   on: Locator,
   lines: readonly (readonly Spot[])[],
 ): Promise<void> {
-  await on.evaluate((element) => element.scrollIntoView({ block: "center", inline: "center" }));
-  const box = await on.boundingBox();
-  if (box === null) throw new Error("the element is not on screen");
-  const view = page.viewportSize();
-  if (
-    view !== null &&
-    (box.x < 0 || box.y < 0 || box.x + box.width > view.width || box.y + box.height > view.height)
-  ) {
-    throw new Error("the element to draw on is not wholly inside the window");
-  }
-
+  const box = await boxInWindow(page, on);
   for (const line of lines) {
     const [first, ...rest] = line.map(([x, y]) => ({
       x: box.x + box.width * x,
@@ -100,6 +108,67 @@ export async function drawLines(
     await page.mouse.down();
     for (const point of rest) await page.mouse.move(point.x, point.y);
     await page.mouse.up();
+  }
+}
+
+/** A `Spot`, and how hard the pen is pressed there: from 0 to 1. */
+export type Press = readonly [x: number, y: number, pressure: number];
+
+/**
+ * Draws one line on an element with a pen that says how hard it is pressed:
+ * down on the first point, a drag through the others, and a lift.
+ *
+ * Playwright has a mouse and a finger, and no pen. So the browser is told
+ * over the protocol Playwright drives it by: a mouse event whose pointer is a
+ * pen, with a force. The page gets pointer events of the type `pen`, and
+ * their `pressure` is that force.
+ *
+ * `whileDown` runs after the last point, before the pen is lifted: what is
+ * under the pen can be looked at there. The element has to be wholly inside
+ * the window, as for `drawLines`.
+ */
+export async function drawWithPen(
+  page: Page,
+  on: Locator,
+  line: readonly Press[],
+  whileDown: () => Promise<void> = async () => {},
+): Promise<void> {
+  const box = await boxInWindow(page, on);
+  const [first, ...rest] = line.map(([x, y, force]) => ({
+    x: box.x + box.width * x,
+    y: box.y + box.height * y,
+    force,
+  }));
+  if (first === undefined) return;
+  const last = rest.at(-1) ?? first;
+
+  const browser = await page.context().newCDPSession(page);
+  /** One report from the pen: where it is, whether its tip is down, and how hard it is pressed. */
+  const report = (
+    type: "mouseMoved" | "mousePressed" | "mouseReleased",
+    at: { x: number; y: number },
+    down: boolean,
+    force: number,
+  ) =>
+    browser.send("Input.dispatchMouseEvent", {
+      type,
+      x: at.x,
+      y: at.y,
+      pointerType: "pen",
+      // A pen that only hovers has no button down, and is on no click.
+      button: type === "mouseMoved" && !down ? "none" : "left",
+      buttons: down ? 1 : 0,
+      clickCount: type === "mouseMoved" && !down ? 0 : 1,
+      force,
+    });
+  try {
+    await report("mouseMoved", first, false, 0);
+    await report("mousePressed", first, true, first.force);
+    for (const place of rest) await report("mouseMoved", place, true, place.force);
+    await whileDown();
+    await report("mouseReleased", last, false, 0);
+  } finally {
+    await browser.detach();
   }
 }
 

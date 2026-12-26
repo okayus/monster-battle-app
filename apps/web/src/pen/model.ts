@@ -15,7 +15,7 @@
  * one that counts.
  */
 
-import { LINE_SPEC, RIGS, SKIN_SPEC, toRenderable } from "@mba/sprite";
+import { LINE_SPEC, RIGS, SKIN_SPEC, brushOutline, toRenderable } from "@mba/sprite";
 import type {
   LinePart,
   LineSkin,
@@ -33,6 +33,13 @@ export type DrawingTool = Exclude<Tool, "eraser">;
 
 /** The widths a line can be drawn in, in canvas units. */
 export const WIDTHS = [8, 16, 32, 64] as const;
+
+/**
+ * The narrowest a pen draws that says how hard it is pressed, however
+ * lightly that is: the narrowest of `WIDTHS`. The outline of a narrower brush
+ * wears away where it is rounded to whole numbers (docs/02-sprite-format.md).
+ */
+const FINEST: number = WIDTHS[0];
 
 /**
  * The colours there are to draw with. The first six are named for what they
@@ -84,7 +91,10 @@ export interface PenState {
   erasing: boolean;
   /** The palette number being drawn with. From 1: no line is transparent. */
   colour: number;
-  /** How wide the pen draws. One of `WIDTHS`. */
+  /**
+   * How wide the pen draws. One of `WIDTHS`. Under a pen that says how hard
+   * it is pressed, this is how wide it draws pressed its hardest.
+   */
   width: number;
   /** What `parts` was before each change that can be taken back, oldest first. */
   past: readonly Parts[];
@@ -201,8 +211,35 @@ export function lineTo(
   return [...line, px, py];
 }
 
-/** How far a point is from the stretch between two others. */
-function distanceToStretch(
+/**
+ * Whether a pointer of this type says how hard it is pressed. Only a pen
+ * does. A mouse has nothing to say: the browser gives one number for it
+ * whenever a button is down. A finger is left out until it has been seen what
+ * one reports (docs/05-roadmap.md Step 16).
+ */
+export function saysHowHard(pointerType: string): boolean {
+  return pointerType === "pen";
+}
+
+/**
+ * How wide the pen draws where it is pressed this hard: `FINEST` at 0, the
+ * width in hand at 1, and evenly in between. A whole number, as a width is
+ * stored.
+ *
+ * `pressure` is what the pointer reports, from 0 to 1. A skin holds widths
+ * and not pressures (docs/02-sprite-format.md), so this is the one place that
+ * says what a pressure means. Changing it changes no drawing that is saved.
+ */
+export function widthUnder(pressure: number, widest: number): number {
+  const hard = Number.isFinite(pressure) ? Math.min(1, Math.max(0, pressure)) : 0;
+  const most = Number.isFinite(widest)
+    ? Math.min(LINE_SPEC.maxStrokeWidth, Math.max(FINEST, widest))
+    : FINEST;
+  return Math.round(FINEST + hard * (most - FINEST));
+}
+
+/** How far along the stretch from one point to another the place nearest a third is: 0 to 1. */
+function nearestAlong(
   x: number,
   y: number,
   ax: number,
@@ -214,8 +251,54 @@ function distanceToStretch(
   const dy = by - ay;
   const length2 = dx * dx + dy * dy;
   const along = length2 === 0 ? 0 : ((x - ax) * dx + (y - ay) * dy) / length2;
-  const t = Math.min(1, Math.max(0, along));
-  return Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+  return Math.min(1, Math.max(0, along));
+}
+
+/** How far a point is from the stretch between two others. */
+function distanceToStretch(
+  x: number,
+  y: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const t = nearestAlong(x, y, ax, ay, bx, by);
+  return Math.hypot(x - (ax + t * (bx - ax)), y - (ay + t * (by - ay)));
+}
+
+/**
+ * Which of `count` points in a row are kept when the ones that can be done
+ * without are taken out (Ramer–Douglas–Peucker). `away` says how far point
+ * `i` is from the stretch that `from` and `to` would make without it. The
+ * first and the last are always kept. `count` is 2 at least.
+ */
+function keptOf(
+  count: number,
+  tolerance: number,
+  away: (i: number, from: number, to: number) => number,
+): boolean[] {
+  const keep = new Array<boolean>(count).fill(false);
+  keep[0] = true;
+  keep[count - 1] = true;
+  // Each entry is a stretch whose ends are kept and whose middle is undecided.
+  const undecided: [from: number, to: number][] = [[0, count - 1]];
+  for (let next = undecided.pop(); next !== undefined; next = undecided.pop()) {
+    const [from, to] = next;
+    let farthest = -1;
+    let most = tolerance;
+    for (let i = from + 1; i < to; i++) {
+      const far = away(i, from, to);
+      if (far > most) {
+        most = far;
+        farthest = i;
+      }
+    }
+    if (farthest === -1) continue;
+    keep[farthest] = true;
+    undecided.push([from, farthest], [farthest, to]);
+  }
+  return keep;
 }
 
 /**
@@ -235,30 +318,52 @@ export function thinned(line: readonly number[], tolerance: number): number[] {
   const x = (i: number) => line[2 * i] ?? 0;
   const y = (i: number) => line[2 * i + 1] ?? 0;
 
-  const keep = new Array<boolean>(count).fill(false);
-  keep[0] = true;
-  keep[count - 1] = true;
-  // Each entry is a stretch whose ends are kept and whose middle is undecided.
-  const undecided: [from: number, to: number][] = [[0, count - 1]];
-  for (let next = undecided.pop(); next !== undefined; next = undecided.pop()) {
-    const [from, to] = next;
-    let farthest = -1;
-    let most = tolerance;
-    for (let i = from + 1; i < to; i++) {
-      const away = distanceToStretch(x(i), y(i), x(from), y(from), x(to), y(to));
-      if (away > most) {
-        most = away;
-        farthest = i;
-      }
-    }
-    if (farthest === -1) continue;
-    keep[farthest] = true;
-    undecided.push([from, farthest], [farthest, to]);
-  }
-
+  const keep = keptOf(count, tolerance, (i, from, to) =>
+    distanceToStretch(x(i), y(i), x(from), y(from), x(to), y(to)),
+  );
   const kept: number[] = [];
   for (let i = 0; i < count; i++) {
     if (keep[i] === true) kept.push(x(i), y(i));
+  }
+  return kept;
+}
+
+/**
+ * A brush with the points it can do without taken out, each with its width.
+ * As `thinned`, but a point also says how wide the line is there, and a line
+ * that swells between two points is not the line that goes evenly from one to
+ * the other.
+ *
+ * What a point is away from the stretch its neighbours make is how far its
+ * place is from the nearest place on it, and how far its half width is from
+ * the half width there, added. That is how far the edge of the line can move
+ * when the point goes: no further than `tolerance`.
+ */
+export function thinnedBrush(
+  points: readonly number[],
+  widths: readonly number[],
+  tolerance: number,
+): { points: number[]; widths: number[] } {
+  const count = Math.min(Math.floor(points.length / 2), widths.length);
+  // Two points have nothing between them to take out.
+  if (count <= 2) return { points: points.slice(0, 2 * count), widths: widths.slice(0, count) };
+  const x = (i: number) => points[2 * i] ?? 0;
+  const y = (i: number) => points[2 * i + 1] ?? 0;
+  const half = (i: number) => (widths[i] ?? 0) / 2;
+
+  const keep = keptOf(count, tolerance, (i, from, to) => {
+    const t = nearestAlong(x(i), y(i), x(from), y(from), x(to), y(to));
+    const aside = Math.hypot(
+      x(i) - (x(from) + t * (x(to) - x(from))),
+      y(i) - (y(from) + t * (y(to) - y(from))),
+    );
+    return aside + Math.abs(half(i) - (half(from) + t * (half(to) - half(from))));
+  });
+  const kept: { points: number[]; widths: number[] } = { points: [], widths: [] };
+  for (let i = 0; i < count; i++) {
+    if (keep[i] !== true) continue;
+    kept.points.push(x(i), y(i));
+    kept.widths.push(widths[i] ?? 0);
   }
   return kept;
 }
@@ -352,41 +457,107 @@ function cellsOf(dots: ReadonlySet<number>): number[] {
 
 /**
  * What the pen has made since it went down: the points of a line, as `lineTo`
- * builds them, or the dots it has been on, as `dotsTo` does.
+ * builds them, the same with a width for each point, or the dots it has been
+ * on, as `dotsTo` builds them.
  *
- * Which of the two it is, is settled as the pen goes down, and is not read
+ * Which of the three it is, is settled as the pen goes down, and is not read
  * off the tool again as it is lifted. The tool in hand can change in between
  * (a finger on a button while the pen is down), and the points of a line are
  * not dots.
+ *
+ * A brush has widths and not pressures: whole numbers, as a stroke stores
+ * them. What the pen reported is gone once `trailTo` has made a width of it.
  */
 export type Trail =
   | { kind: "line"; points: readonly number[] }
+  | { kind: "brush"; points: readonly number[]; widths: readonly number[] }
   | { kind: "dots"; cells: readonly number[] };
 
 /**
  * The trail a tool begins as it goes down, with nothing in it yet, or null
  * for a tool that leaves none. `hasDots` is whether there are dots on the
- * part being drawn on.
+ * part being drawn on, and `pressed` whether the pointer says how hard it is
+ * pressed (`saysHowHard`).
  */
-export function trailFor(tool: Tool, hasDots: boolean): Trail | null {
+export function trailFor(tool: Tool, hasDots: boolean, pressed: boolean): Trail | null {
   if (tool === "dots") return { kind: "dots", cells: [] };
   // The eraser clears dots where it has been. Lines it takes away as it
   // touches them, so on a part with no dots it has nothing to remember.
   if (tool === "eraser") return hasDots ? { kind: "dots", cells: [] } : null;
+  // A fill has no width for a pressure to change.
+  if (tool === "pen" && pressed) return { kind: "brush", points: [], widths: [] };
   return { kind: "line", points: [] };
 }
 
 /**
  * The trail gone on to a place, in canvas units. A move that adds nothing
  * hands back the very trail it was given, as `lineTo` and `dotsTo` do.
+ *
+ * `pressure` is how hard the pointer says it is pressed there, and `widest`
+ * the width in hand. Only a brush has a use for them: its new point is as
+ * wide as `widthUnder` makes of the two.
  */
-export function trailTo(trail: Trail, x: number, y: number, canvasSize: number): Trail {
+export function trailTo(
+  trail: Trail,
+  x: number,
+  y: number,
+  canvasSize: number,
+  pressure: number,
+  widest: number,
+): Trail {
   if (trail.kind === "dots") {
     const cells = dotsTo(trail.cells, x, y, canvasSize);
     return cells === trail.cells ? trail : { kind: "dots", cells };
   }
   const points = lineTo(trail.points, x, y, canvasSize);
-  return points === trail.points ? trail : { kind: "line", points };
+  if (trail.kind === "line") return points === trail.points ? trail : { kind: "line", points };
+
+  const width = widthUnder(pressure, widest);
+  if (points !== trail.points) return { kind: "brush", points, widths: [...trail.widths, width] };
+  // No new point: the place is not one, or the pen is still on the point it
+  // was on. A pen can be pressed harder without moving, and the point is then
+  // as wide as the pen has drawn there at its widest.
+  const last = trail.widths.at(-1);
+  const stayed = Number.isFinite(x) && Number.isFinite(y);
+  if (!stayed || last === undefined || width <= last) return trail;
+  return { kind: "brush", points, widths: [...trail.widths.slice(0, -1), width] };
+}
+
+/** How many stretches of a brush under the pen are outlined together. */
+const PIECE = 64;
+
+/**
+ * The outlines that show a brush while it is being drawn: one for every
+ * `PIECE` stretches of it, each as `brushOutline` makes it. A piece begins on
+ * the point the one before it ends on, so together they cover the whole line.
+ *
+ * The outline of a whole line is work for every point of it, and a pen
+ * reports more than a hundred times a second. In pieces, a move is work for
+ * the last piece alone. `before` is what this gave for the same line when it
+ * was shorter: none of its pieces but the last can change any more, and they
+ * are handed back as they are.
+ *
+ * Only for showing. What is saved is the one outline `toRenderable` makes of
+ * the thinned line.
+ */
+export function outlinesInPieces(
+  points: readonly number[],
+  widths: readonly number[],
+  before: readonly (readonly number[])[],
+): readonly (readonly number[])[] {
+  const last = widths.length - 1;
+  const pieces: (readonly number[])[] = [];
+  for (let from = 0; from < last || (from === 0 && last === 0); from += PIECE) {
+    const to = Math.min(from + PIECE, last);
+    const had = before[pieces.length];
+    // The last piece of `before` ended on the last point there was, and that
+    // point could still grow wider.
+    const done = had !== undefined && pieces.length < before.length - 1;
+    pieces.push(
+      done ? had : brushOutline(points.slice(2 * from, 2 * to + 2), widths.slice(from, to + 1)),
+    );
+  }
+  return pieces;
 }
 
 /** The stroke the tool in hand makes of a line, or undefined if it makes none. */
@@ -426,6 +597,35 @@ function withStrokes(state: PenState, strokes: readonly Stroke[]): PenState {
 export function draw(state: PenState, line: readonly number[]): PenState {
   const stroke = strokeOf(state, line);
   if (stroke === undefined) return state;
+  return withStrokes(state, [...currentStrokes(state), stroke]);
+}
+
+/**
+ * The pen is lifted, and it said how hard it was pressed: the line it drew
+ * becomes a stroke as wide at each point as the pen drew there, on top of the
+ * others on the part being drawn on.
+ *
+ * `points` and `widths` are what `trailTo` built: a width for every point.
+ * Only the pen makes a brush. With any other tool in hand by now, or with no
+ * points, or with widths that are not one for each point, nothing changes.
+ *
+ * A line that came out as wide all along is stored as a line. That says the
+ * same in fewer numbers, and a line is drawn as it is, with no outline to
+ * work out.
+ */
+export function drawBrush(
+  state: PenState,
+  points: readonly number[],
+  widths: readonly number[],
+): PenState {
+  if (toolInHand(state) !== "pen") return state;
+  if (points.length !== 2 * widths.length) return state;
+  const thin = thinnedBrush(points, widths, TOLERANCE);
+  const [first] = thin.widths;
+  if (first === undefined) return state;
+  const stroke: Stroke = thin.widths.every((width) => width === first)
+    ? { kind: "line", colour: state.colour, width: first, points: thin.points }
+    : { kind: "brush", colour: state.colour, points: thin.points, widths: thin.widths };
   return withStrokes(state, [...currentStrokes(state), stroke]);
 }
 
@@ -505,11 +705,46 @@ function isInside(points: readonly number[], x: number, y: number): boolean {
 }
 
 /**
+ * How far a point is outside a stretch of a brush: the circles from one point
+ * of it to the next, whose radius goes evenly from `ar` to `br`. Nought on
+ * the edge, and less inside.
+ */
+function outsideStretch(
+  x: number,
+  y: number,
+  ax: number,
+  ay: number,
+  ar: number,
+  bx: number,
+  by: number,
+  br: number,
+): number {
+  const length = Math.hypot(bx - ax, by - ay);
+  // A circle at one end that reaches round the one at the other end holds
+  // every circle between them as well. So does either of two in one place.
+  if (Math.abs(br - ar) >= length) {
+    return br > ar ? Math.hypot(x - bx, y - by) - br : Math.hypot(x - ax, y - ay) - ar;
+  }
+  const ux = (bx - ax) / length;
+  const uy = (by - ay) / length;
+  const along = (x - ax) * ux + (y - ay) * uy;
+  const aside = Math.abs((x - ax) * uy - (y - ay) * ux);
+  const slope = (br - ar) / length;
+  // The circle nearest the point is not the one abreast of it. Where the
+  // stretch widens it is one further on, which reaches back: as much further
+  // as the point is aside, times how steeply the edge leans away.
+  const lean = slope / Math.sqrt(1 - slope * slope);
+  const at = Math.min(length, Math.max(0, along + aside * lean));
+  return Math.hypot(along - at, aside) - (ar + slope * at);
+}
+
+/**
  * Whether the eraser, `reach` wide around a point, is on a stroke.
  *
- * A line is touched anywhere on its width. A fill is touched anywhere inside
- * it. The curve drawn through the points is taken to be the straight
- * stretches between them: an eraser does not need to tell the two apart.
+ * A line is touched anywhere on its width, and so is a brush, on the width
+ * it has there. A fill is touched anywhere inside it. The curve drawn through
+ * the points is taken to be the straight stretches between them: an eraser
+ * does not need to tell the two apart.
  *
  * Dots are never touched in this sense. They are not taken away whole: the
  * eraser clears them one at a time, where it went (`goOver`).
@@ -518,10 +753,20 @@ export function touches(stroke: Stroke, x: number, y: number, reach: number): bo
   if (stroke.kind === "dots") return false;
   const { points } = stroke;
   const count = points.length / 2;
-  const near = reach + (stroke.kind === "line" ? stroke.width / 2 : 0);
   const px = (i: number) => points[2 * (i % count)] ?? 0;
   const py = (i: number) => points[2 * (i % count) + 1] ?? 0;
 
+  if (stroke.kind === "brush") {
+    const half = (i: number) => (stroke.widths[i] ?? 0) / 2;
+    if (count === 1) return Math.hypot(px(0) - x, py(0) - y) <= reach + half(0);
+    for (let i = 0; i < count - 1; i++) {
+      const j = i + 1;
+      if (outsideStretch(x, y, px(i), py(i), half(i), px(j), py(j), half(j)) <= reach) return true;
+    }
+    return false;
+  }
+
+  const near = reach + (stroke.kind === "line" ? stroke.width / 2 : 0);
   if (count === 1) return Math.hypot(px(0) - x, py(0) - y) <= near;
   // A fill has one more stretch than a line: the one that closes it.
   const stretches = stroke.kind === "fill" ? count : count - 1;
@@ -532,9 +777,9 @@ export function touches(stroke: Stroke, x: number, y: number, reach: number): bo
 }
 
 /**
- * The eraser is on a point: every line and fill of the part being drawn on
- * that it touches there is taken away, whole. Touching nothing changes
- * nothing, and leaves nothing to take back.
+ * The eraser is on a point: every line, brush and fill of the part being
+ * drawn on that it touches there is taken away, whole. Touching nothing
+ * changes nothing, and leaves nothing to take back.
  */
 export function eraseAt(state: PenState, x: number, y: number, reach: number): PenState {
   const strokes = currentStrokes(state);

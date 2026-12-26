@@ -6,12 +6,12 @@
  * the grid of the dots while the pointer works a square at a time), the other
  * parts drawn faintly, the part being drawn on, and the surface that takes
  * the pointer and shows what is under it. What has been drawn is put there by `<Sprite>`, the
- * component that draws the skin once it is saved. The line or the dots under
- * the pen are not a stroke yet, and are drawn here.
+ * component that draws the skin once it is saved. The line, the brush or the
+ * dots under the pen are not a stroke yet, and are drawn here.
  *
- * Nothing here is a picture or markup: the guides, the grid, the line and the
- * dots are elements made from numbers, the same way a sprite's are
- * (docs/02-sprite-format.md).
+ * Nothing here is a picture or markup: the guides, the grid, the line, the
+ * outlines of the brush and the dots are elements made from numbers, the same
+ * way a sprite's are (docs/02-sprite-format.md).
  */
 
 import { useRef, useState } from "react";
@@ -21,7 +21,7 @@ import { LINE_SPEC, RIGS, pathD } from "@mba/sprite";
 import type { RenderableLineSkin, RigGuide, RigSlot } from "@mba/sprite";
 import { Sprite } from "@mba/sprite-react";
 
-import { trailFor, trailTo } from "./model.js";
+import { outlinesInPieces, saysHowHard, trailFor, trailTo } from "./model.js";
 import type { Tool, Trail } from "./model.js";
 
 const frame: CSSProperties = {
@@ -142,9 +142,16 @@ function DotsUnderPen({
   );
 }
 
+/** What is under the pen: the trail it is leaving, and what shows it. */
+interface UnderPen {
+  trail: Trail;
+  /** The outlines that show a brush, as `outlinesInPieces` makes them. None for any other trail. */
+  pieces: readonly (readonly number[])[];
+}
+
 /**
  * The top layer: it takes the pointer, and draws the trail the pen is
- * leaving: a line, or the dots it has been on.
+ * leaving: a line, a brush, or the dots it has been on.
  *
  * The trail is kept here and nowhere above. It changes as often as the pen
  * reports, and everything above only needs to hear of it once: when the pen
@@ -158,6 +165,7 @@ function Surface({
   width,
   clearsDots,
   onDraw,
+  onBrush,
   onDots,
   onErase,
 }: {
@@ -170,13 +178,15 @@ function Surface({
   /** Whether the part being drawn on has dots for the eraser to clear. */
   clearsDots: boolean;
   onDraw: (line: readonly number[]) => void;
+  onBrush: (points: readonly number[], widths: readonly number[]) => void;
   onDots: (cells: readonly number[]) => void;
   onErase: (x: number, y: number, reach: number) => void;
 }) {
-  const [trail, setTrail] = useState<Trail | null>(null);
-  // The trail as of the last pointer event. `trail` is the same thing one
-  // render later, and lifting the pen must not lose the moves in between.
-  const latest = useRef<Trail | null>(null);
+  const [under, setUnder] = useState<UnderPen | null>(null);
+  // What is under the pen as of the last pointer event. `under` is the same
+  // thing one render later, and lifting the pen must not lose the moves in
+  // between.
+  const latest = useRef<UnderPen | null>(null);
   /** The pointer that is drawing. A second finger put down meanwhile is not. */
   const drawing = useRef<number | null>(null);
   const penSeen = useRef(false);
@@ -186,19 +196,22 @@ function Surface({
     onErase((clientX - box.left) * scale, (clientY - box.top) * scale, ERASER_REACH_PX * scale);
   };
 
-  /** The trail, carried on through each of these places in turn. */
+  /** What is under the pen, with its trail carried on through each of these places in turn. */
   const carriedOn = (
-    from: Trail,
+    from: UnderPen,
     box: DOMRect,
-    places: readonly { clientX: number; clientY: number }[],
-  ) => {
-    let next = from;
-    for (const { clientX, clientY } of places) {
+    places: readonly { clientX: number; clientY: number; pressure: number }[],
+  ): UnderPen => {
+    let trail = from.trail;
+    for (const { clientX, clientY, pressure } of places) {
       const x = ((clientX - box.left) / box.width) * canvasSize;
       const y = ((clientY - box.top) / box.height) * canvasSize;
-      next = trailTo(next, x, y, canvasSize);
+      trail = trailTo(trail, x, y, canvasSize, pressure, width);
     }
-    return next;
+    if (trail === from.trail) return from;
+    if (trail.kind !== "brush") return { trail, pieces: from.pieces };
+    // Once for all the places of a move, not once for each of them.
+    return { trail, pieces: outlinesInPieces(trail.points, trail.widths, from.pieces) };
   };
 
   const down = (event: PointerEvent<SVGSVGElement>) => {
@@ -214,10 +227,10 @@ function Surface({
 
     const box = event.currentTarget.getBoundingClientRect();
     if (tool === "eraser") erase(box, event.clientX, event.clientY);
-    const begun = trailFor(tool, clearsDots);
+    const begun = trailFor(tool, clearsDots, saysHowHard(event.pointerType));
     if (begun === null) return;
-    latest.current = carriedOn(begun, box, [event]);
-    setTrail(latest.current);
+    latest.current = carriedOn({ trail: begun, pieces: [] }, box, [event]);
+    setUnder(latest.current);
   };
 
   const move = (event: PointerEvent<SVGSVGElement>) => {
@@ -231,19 +244,22 @@ function Surface({
     const between =
       typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [];
     latest.current = carriedOn(latest.current, box, between.length > 0 ? between : [native]);
-    setTrail(latest.current);
+    setUnder(latest.current);
   };
 
   const lift = (event: PointerEvent<SVGSVGElement>) => {
     if (event.pointerId !== drawing.current) return;
     drawing.current = null;
-    const done = latest.current;
+    const done = latest.current?.trail;
     latest.current = null;
-    setTrail(null);
-    if (done === null) return;
+    setUnder(null);
+    if (done === undefined) return;
     if (done.kind === "dots") onDots(done.cells);
+    else if (done.kind === "brush") onBrush(done.points, done.widths);
     else onDraw(done.points);
   };
+
+  const trail = under?.trail;
 
   return (
     <svg
@@ -276,6 +292,12 @@ function Surface({
           strokeLinejoin="round"
         />
       )}
+      {/* A brush is shown as it will be drawn: as outlines, filled wherever they go round. */}
+      {trail?.kind === "brush" &&
+        tool === "pen" &&
+        under?.pieces.map((outline, i) => (
+          <path key={i} d={pathD(outline, true, "straight")} fill={paint} fillRule="nonzero" />
+        ))}
       {trail?.kind === "dots" && (
         <DotsUnderPen
           cells={trail.cells}
@@ -296,6 +318,7 @@ export function Sheet({
   colour,
   width,
   onDraw,
+  onBrush,
   onDots,
   onErase,
 }: {
@@ -311,6 +334,8 @@ export function Sheet({
   width: number;
   /** The pen was lifted: the line it drew, as `lineTo` built it. */
   onDraw: (line: readonly number[]) => void;
+  /** A pen that says how hard it is pressed was lifted: the line it drew, and how wide at each point. */
+  onBrush: (points: readonly number[], widths: readonly number[]) => void;
   /** The dot pen or the eraser was lifted: the dots it went over, as `dotsTo` built them. */
   onDots: (cells: readonly number[]) => void;
   /** The eraser is on a point, in canvas units, reaching this far around it. */
@@ -325,7 +350,8 @@ export function Sheet({
   const dotSize = rig.canvasSize / LINE_SPEC.dotsPerSide;
   const hasDots = current.parts.some((part) => part.strokes.some((each) => each.kind === "dots"));
   // The grid is there whenever a pointer put down now would go by its squares.
-  const bySquares = trailFor(tool, hasDots)?.kind === "dots";
+  // Whether it says how hard it is pressed makes no difference to that.
+  const bySquares = trailFor(tool, hasDots, false)?.kind === "dots";
 
   return (
     <div style={frame}>
@@ -367,6 +393,7 @@ export function Sheet({
         width={width}
         clearsDots={hasDots}
         onDraw={onDraw}
+        onBrush={onBrush}
         onDots={onDots}
         onErase={onErase}
       />
