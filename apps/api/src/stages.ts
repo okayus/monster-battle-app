@@ -18,5 +18,5 @@ export function listStages(): StageSummary[] {
 }
 
 export function findStage(id: string): KeptStage | undefined {
-  return id === SAMPLE_STAGE_ID ? { ...SAMPLE_STAGE, name: "" } : undefined;
+  return id === SAMPLE_STAGE_ID ? SAMPLE_STAGE : undefined;
 }

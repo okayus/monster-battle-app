@@ -78,7 +78,7 @@ export function StageScreen({ id }: { id: string }) {
           <StageView
             stage={kept}
             title={kept.name}
-            about={describeStage({ ...kept, name: "" })}
+            about={describeStage(kept)}
             wearing={wearing}
             enemyPicture={enemyPicture}
           />
@@ -115,7 +115,7 @@ function StageList({
               <li key={each.id}>
                 <a
                   href={hrefs.stageOf(each.id)}
-                  aria-current={showing === "nowhere" ? undefined : "page"}
+                  aria-current={each.id === showing ? "false" : undefined}
                 >
                   {each.name}
                 </a>
