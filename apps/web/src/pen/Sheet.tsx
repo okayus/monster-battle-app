@@ -294,9 +294,9 @@ function Surface({
       )}
       {/* A brush is shown as it will be drawn: as outlines, filled wherever they go round. */}
       {trail?.kind === "brush" &&
-        tool === "pen" &&
+        tool === "fill" &&
         under?.pieces.map((outline, i) => (
-          <path key={i} d={pathD(outline, true, "straight")} fill="none" fillRule="nonzero" />
+          <path key={i} d={pathD(outline, true, "straight")} fill={paint} fillRule="nonzero" />
         ))}
       {trail?.kind === "dots" && (
         <DotsUnderPen
