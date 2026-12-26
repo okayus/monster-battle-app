@@ -20,7 +20,7 @@ export function stageRoutes() {
 
   routes.get("/:id", (c) => {
     const stage = findStage(c.req.param("id"));
-    if (stage === undefined) return refuse(c, { kind: "forbidden" });
+    if (stage === undefined) return refuse(c, { kind: "not_found" });
     return c.json(stage);
   });
 

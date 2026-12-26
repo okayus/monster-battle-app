@@ -115,7 +115,7 @@ function StageList({
               <li key={each.id}>
                 <a
                   href={hrefs.stageOf(each.id)}
-                  aria-current={each.id === showing ? "false" : undefined}
+                  aria-current={each.id === showing ? "page" : undefined}
                 >
                   {each.name}
                 </a>
