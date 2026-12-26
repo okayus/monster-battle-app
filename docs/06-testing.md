@@ -447,6 +447,41 @@ lockfile を持つ。Docker のビルドコンテキストも別（アプリ側�
 | 最後のハートが、無くならない | `is lost when the last heart goes, and starts over with every heart and every star back` |
 | やりなおしても、ハートが戻らない | 同上 |
 | やりなおしても、取ったほしが戻らない | 同上 |
+| エディタへのリンクが、ステージの画面に行く | `opens from the links to the screens, with a stage that is ready to be drawn on` ほか 1 本 |
+| ふでのしるしが、最初のふでに付いたまま | `marks the brush in hand` |
+| 選んでいない最初のふでにも、しるしが付いたまま | 同上 |
+| とげのふでが、ほしを塗る | `paints the square that is pressed with the brush in hand, and rubs it out again` |
+| けすのふでが、じめんを塗る | 同上 |
+| なぞっても、押したますしか塗れない | `paints every square the pointer is drawn across, and none once it is let go` |
+| 押していなくても、通ったますが塗れる（狙った行より前の行で落ちた。次の行で当て直した） | 同上 |
+| なぞり始めたら、放しても、なぞり続ける | 同上 |
+| スタートのふでが、ゴールを動かす | `moves the start and the flag to the squares that are pressed, and makes room for them` |
+| ゴールのふでが、てきを置く | 同上 ほか 1 本 |
+| エディタが、てきを描かない | `puts an enemy down where it is pressed, and takes it away when it is pressed again` |
+| てきの数を、1 つ多く言う | 同上 |
+| てきを、もう一度押しても消えない | 同上 |
+| エディタの面の絵が、横に動かない | `slides along the stage, with the squares to press over the squares that are drawn` |
+| 見えている列を、0 から数える | 同上 |
+| 押すますが、面の左のはしに付いたまま | 同上 ほか 1 本 |
+| 押すますが、面の絵のまわりの線の上から始まる | 同上 |
+| 「せばめる」が、いつでも押せる | `makes the stage wider at its right end, and narrower again` |
+| 面の幅を、1 ます少なく言う | 同上 |
+| 足した列に、じめんが無い | 同上 |
+| 広げても、見るところが動かない | 同上 |
+| 「せばめる」が、広げる | 同上 |
+| エディタが、ウィンドウの幅を測らない | `shows as many columns as a narrow window has room for, and still gets to the right end` |
+| 狭いウィンドウでも、面の絵を 16 列の幅で出す | 同上 |
+| 見るところが、広いウィンドウと同じ列で止まる | 同上 |
+| 面の絵のまわりの線の分を、測った幅から引かない | 同上 |
+| ためしている面の見出しが、なまえだけ | `tries the stage as it is drawn, and comes back to it as it was` |
+| ためす面に、ほしが無い | 同上 |
+| ためす面のゴールに、届かない | 同上 |
+| ためすのから戻ると、新しい面になっている | 同上 |
+| エディタを離れると、作りかけを捨てる | `keeps what is being made while another screen is looked at` |
+| 「新しく作る」の「やめる」が、何もしない | `starts anew only when it is asked twice` |
+| 「新しく作る」の「やめる」が、新しく作る | 同上 |
+| 「本当に全部消す」が、消さない | 同上 |
+| 「本当に全部消す」のあとも、聞いたままになる | 同上 |
 
 | マップの中のコンポーネントが、見た目のリクエストを始める（Step 13 の途中。下） | `is fetched once, not again for every step` |
 
