@@ -623,9 +623,7 @@ export function drawBrush(
   const thin = thinnedBrush(points, widths, TOLERANCE);
   const [first] = thin.widths;
   if (first === undefined) return state;
-  const stroke: Stroke = thin.widths.every((width) => width === first)
-    ? { kind: "line", colour: state.colour, width: first, points: thin.points }
-    : { kind: "brush", colour: state.colour, points: thin.points, widths: thin.widths };
+  const stroke: Stroke = { kind: "line", colour: state.colour, width: first, points: thin.points };
   return withStrokes(state, [...currentStrokes(state), stroke]);
 }
 
@@ -757,7 +755,7 @@ export function touches(stroke: Stroke, x: number, y: number, reach: number): bo
   const py = (i: number) => points[2 * (i % count) + 1] ?? 0;
 
   if (stroke.kind === "brush") {
-    const half = (i: number) => (stroke.widths[i] ?? 0) / 2;
+    const half = (i: number) => Math.max(stroke.widths[i] ?? 0, ...stroke.widths) / 2;
     if (count === 1) return Math.hypot(px(0) - x, py(0) - y) <= reach + half(0);
     for (let i = 0; i < count - 1; i++) {
       const j = i + 1;
@@ -859,11 +857,7 @@ export function toSkin(state: PenState): LineSkin {
  * how the drawing came to be was never stored.
  */
 export function fromSkin(skin: LineSkin): PenState {
-  const parts = skin.parts.map(({ slot, strokes }) => ({
-    slot,
-    strokes: strokes.filter((each) => each.kind !== "brush"),
-  }));
-  return { ...newPen(skin.rig), name: skin.name, palette: skin.palette, parts };
+  return { ...newPen(skin.rig), name: skin.name, palette: skin.palette, parts: skin.parts };
 }
 
 /** The drawing as it will be drawn once it is saved. */
