@@ -70,6 +70,28 @@ describe("parseRoute", () => {
     expect(parseRoute(hash)).toEqual({ screen: "map" });
   });
 
+  it("shows the stage", () => {
+    expect(parseRoute("#/stage")).toEqual({ screen: "stage" });
+  });
+
+  it.each([
+    ["a longer path that starts the same way", "#/stage/abc"],
+    ["the plural", "#/stages"],
+  ])("does not take %s for the stage", (_label, hash) => {
+    expect(parseRoute(hash)).toEqual({ screen: "map" });
+  });
+
+  it("shows the stage editor", () => {
+    expect(parseRoute("#/stage-editor")).toEqual({ screen: "stageEditor" });
+  });
+
+  it.each([
+    ["a longer path that starts the same way", "#/stage-editor/abc"],
+    ["a longer word that starts the same way", "#/stage-editors"],
+  ])("does not take %s for the stage editor", (_label, hash) => {
+    expect(parseRoute(hash)).toEqual({ screen: "map" });
+  });
+
   it("shows a battle", () => {
     const id = "53ebc5e6-e3cb-48a9-9bc0-11a896fc57bc";
     expect(parseRoute(`#/battles/${id}`)).toEqual({ screen: "battle", battleId: id });
@@ -86,6 +108,8 @@ describe("parseRoute", () => {
   it("round-trips every link the app can produce", () => {
     expect(parseRoute(hrefs.map)).toEqual({ screen: "map" });
     expect(parseRoute(hrefs.monsters)).toEqual({ screen: "monsters" });
+    expect(parseRoute(hrefs.stage)).toEqual({ screen: "stage" });
+    expect(parseRoute(hrefs.stageEditor)).toEqual({ screen: "stageEditor" });
     expect(parseRoute(hrefs.look)).toEqual({ screen: "look" });
     expect(parseRoute(hrefs.editor)).toEqual({ screen: "editor", skinId: null });
     expect(parseRoute(hrefs.skin("abc-123"))).toEqual({ screen: "editor", skinId: "abc-123" });

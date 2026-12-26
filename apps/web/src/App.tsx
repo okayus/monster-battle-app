@@ -6,13 +6,14 @@
  *   settings — account / preferences, and the entry point to the skin editor
  *   editor   — the dot-art editor that produces a skin
  *
- * Six slices are wired up so far: the map you can walk on, battles against
- * what lives in the grass, the monsters you own, the two editors that produce
- * a skin — one paints dots, one draws lines — and choosing what to wear. See
+ * Eight slices are wired up so far: the map you can walk on, battles against
+ * what lives in the grass, the monsters you own, a stage you run and jump
+ * through and the editor that makes one, the two editors that produce a skin
+ * — one paints dots, one draws lines — and choosing what to wear. See
  * docs/05-roadmap.md for the order they were built in.
  */
 
-import { useState, useSyncExternalStore } from "react";
+import { useReducer, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 
 import type { Skin } from "@mba/sprite";
@@ -30,6 +31,9 @@ import { PenEditor } from "./pen/PenEditor.js";
 import { hrefs, parseRoute } from "./route.js";
 import type { Route } from "./route.js";
 import { SavedSkin } from "./SavedSkin.js";
+import { made, newStage } from "./stage-editor/model.js";
+import { StageEditor } from "./stage-editor/StageEditor.js";
+import { StageScreen } from "./stage/StageScreen.js";
 
 function subscribeToHash(onChange: () => void): () => void {
   window.addEventListener("hashchange", onChange);
@@ -78,6 +82,9 @@ export function App() {
   const [editor, setEditor] = useState(newEditor);
   const [pen, setPen] = useState(startingPen);
   const unkept = useDraft(pen);
+  // The stage in the making is up here for the same reason. It is not kept
+  // in the browser: a reload begins a new one.
+  const [making, tellMaking] = useReducer(made, undefined, newStage);
 
   /**
    * Opens a saved skin in the editor that draws its kind, and goes there. A
@@ -103,6 +110,15 @@ export function App() {
         <a href={hrefs.monsters} aria-current={route.screen === "monsters" ? "page" : undefined}>
           なかま
         </a>
+        <a href={hrefs.stage} aria-current={route.screen === "stage" ? "page" : undefined}>
+          ステージ
+        </a>
+        <a
+          href={hrefs.stageEditor}
+          aria-current={route.screen === "stageEditor" ? "page" : undefined}
+        >
+          ステージエディタ
+        </a>
         <a href={hrefs.look} aria-current={route.screen === "look" ? "page" : undefined}>
           きがえ
         </a>
@@ -122,6 +138,10 @@ export function App() {
       {route.screen === "battle" && <BattleScreen key={route.battleId} id={route.battleId} />}
 
       {route.screen === "monsters" && <MonstersScreen />}
+
+      {route.screen === "stage" && <StageScreen />}
+
+      {route.screen === "stageEditor" && <StageEditor state={making} dispatch={tellMaking} />}
 
       {route.screen === "look" && <LookScreen />}
 
