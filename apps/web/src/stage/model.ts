@@ -44,7 +44,6 @@ const CONTROL_OF: ReadonlyMap<string, Control> = new Map<string, Control>([
   [BUTTONS.left, "left"],
   ["ArrowRight", "right"],
   ["KeyD", "right"],
-  [BUTTONS.right, "right"],
   ["Space", "jump"],
   ["ArrowUp", "jump"],
   ["KeyW", "jump"],
@@ -199,7 +198,7 @@ function onADot(tiles: number): number {
  * tremble by a dot on screen.
  */
 export function cameraOf(player: StagePlayer, stage: Stage, viewTiles: number): number {
-  const farthest = Math.max(0, onADot(stage.width - viewTiles));
+  const farthest = Math.min(0, onADot(stage.width - viewTiles));
   return Math.min(farthest, Math.max(0, onADot(player.x) - onADot(viewTiles * LEAD)));
 }
 
@@ -259,5 +258,5 @@ export function stanceOf(player: StagePlayer, nowMs: number): Stance {
   if (Math.abs(player.vx) > STROLL) {
     return { kind: "walking", phase: (player.walked / STRIDE_TILES) % 1 };
   }
-  return { kind: "standing", forMs: nowMs };
+  return { kind: "walking", phase: (nowMs / 640) % 1 };
 }

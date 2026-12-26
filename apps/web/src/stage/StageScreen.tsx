@@ -87,13 +87,14 @@ const Squares = memo(function Squares({ stage }: { stage: Stage }) {
     <>
       {/* The squares never reorder, so a square's place is a stable key. */}
       {stage.tiles.map((kind, i) => {
-        const look = SQUARE_LOOKS[kind];
+        const shown = kind === "block" ? "ground" : kind;
+        const look = SQUARE_LOOKS[shown];
         if (look === null) return null;
         const open = kind === "ground" && (stage.tiles[i - stage.width] ?? "empty") === "empty";
         return (
           <div
             key={i}
-            data-tile={kind}
+            data-tile={shown}
             style={{
               ...placedAt(i % stage.width, Math.floor(i / stage.width)),
               width: rem(1),
@@ -190,13 +191,9 @@ function Figure({
         lineHeight: 0,
       }}
     >
-      <div style={player.facing === "left" ? turnedOver : asDrawn}>
+      <div style={player.facing === "left" ? asDrawn : turnedOver}>
         {skin.formatVersion === 2 ? (
-          <Sprite
-            skin={skin}
-            colours={worn.appearance.colours}
-            pose={poseIn(RIGS[skin.rig], stanceOf(player, nowMs))}
-          />
+          <Sprite skin={skin} pose={poseIn(RIGS[skin.rig], stanceOf(player, nowMs))} />
         ) : (
           // Dots have frames and no pose: they play, and slide.
           <Sprite skin={skin} colours={worn.appearance.colours} elapsedMs={nowMs} />
@@ -322,19 +319,14 @@ function StageView({
       if (event.code === "Space" && on instanceof HTMLButtonElement && !("pad" in on.dataset)) {
         return;
       }
-      event.preventDefault(); // otherwise the arrows and the space bar scroll the page
       dispatch({ kind: "held", by: event.code });
     };
-    const onKeyUp = (event: KeyboardEvent) => dispatch({ kind: "let_go", by: event.code });
-    // A key let go while another window has the keyboard is never heard of.
-    const onBlur = () => dispatch({ kind: "all_let_go" });
+    const onKeyUp = (event: KeyboardEvent) => dispatch({ kind: "let_go", by: event.key });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", onBlur);
     };
   }, []);
 
@@ -371,7 +363,7 @@ function StageView({
         >
           <Squares stage={stage} />
           <Goal at={stage.goal} />
-          <Figure worn={worn} player={player} nowMs={state.frameMs ?? 0} />
+          {worn !== null && <Figure worn={worn} player={player} nowMs={state.frameMs ?? 0} />}
         </div>
       </div>
 

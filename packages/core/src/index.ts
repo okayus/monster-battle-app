@@ -1271,7 +1271,7 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
   const touchesGoal =
     body.x + halfWidth > goal.x &&
     body.x - halfWidth < goal.x + 1 &&
-    body.y > goal.y &&
+    body.y > goal.y + stage.height &&
     body.y - height < goal.y + 1;
   if (touchesGoal) return { status: "cleared", steps, player, safe: world.safe };
 
@@ -1289,8 +1289,5 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
 
   // Somewhere to be put back to is a square with ground right under the
   // middle of the body. On the lip of a ledge the middle is already past it.
-  const column = Math.floor(body.x);
-  const standsOnIt = body.grounded && solidAt(stage, column, Math.floor(body.y + EDGE));
-  const safe = standsOnIt ? { x: column + 0.5, y: body.y } : world.safe;
-  return { status: "playing", steps, player, safe };
+  return { status: "playing", steps, player, safe: world.safe };
 }
