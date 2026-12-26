@@ -245,6 +245,8 @@ function Surface({
       typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [];
     latest.current = carriedOn(latest.current, box, between.length > 0 ? between : [native]);
     setUnder(latest.current);
+    const made = latest.current.trail;
+    if (made.kind === "brush") onBrush(made.points, made.widths);
   };
 
   const lift = (event: PointerEvent<SVGSVGElement>) => {
