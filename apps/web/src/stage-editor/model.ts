@@ -270,7 +270,7 @@ export function made(state: Making, event: MakeEvent): Making {
       if (!canWiden(state.stage)) return state;
       const stage = resized(state.stage, state.stage.width + WIDTH_STEP);
       // To the end that grew: what was added is what there is to draw on.
-      return { ...state, stage, from: state.from };
+      return { ...state, stage, from: farthest({ stage, across: state.across }) };
     }
     case "narrowed": {
       if (!canNarrow(state.stage)) return state;

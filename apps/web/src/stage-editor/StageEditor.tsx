@@ -58,7 +58,13 @@ export function StageEditor({ state, dispatch }: { state: Making; dispatch: Disp
       {trying ? (
         <>
           <p>
-            <button type="button" onClick={() => setTrying(false)}>
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({ kind: "started_anew" });
+                setTrying(false);
+              }}
+            >
               エディタにもどる
             </button>{" "}
             保存はしていない。もどると、つづきから作れる。
@@ -203,7 +209,7 @@ function Drawing({
     const watching = new ResizeObserver(() => {
       // The whole stage is as wide as all of its columns, which says how wide one is.
       const side = inside.offsetWidth / columns;
-      dispatch({ kind: "fitted", columns: (outer.clientWidth - 2 * VIEW_BORDER_PX) / side });
+      dispatch({ kind: "fitted", columns: outer.clientWidth / side });
     });
     // Watching starts with a first look, so there is no measuring apart from this.
     watching.observe(outer);
@@ -249,9 +255,7 @@ function Drawing({
             type="button"
             aria-pressed={brush === each}
             style={brushStyle(brush === each)}
-            onClick={() =>
-              dispatch({ kind: "brush_picked", brush: each === "goal" ? "enemy" : each })
-            }
+            onClick={() => dispatch({ kind: "brush_picked", brush: each })}
           >
             <span aria-hidden="true" style={{ ...swatch, ...SWATCHES[each] }} />
             {BRUSH_NAMES[each]}
@@ -278,7 +282,7 @@ function Drawing({
           aria-label="ます"
           style={{
             position: "absolute",
-            left: 0,
+            left: VIEW_BORDER_PX,
             top: VIEW_BORDER_PX,
             display: "grid",
             gridTemplateColumns: `repeat(${across}, ${rem(1)})`,
@@ -308,7 +312,7 @@ function Drawing({
           <input
             type="range"
             min={0}
-            max={stage.width - 16}
+            max={farthest(state)}
             step={1}
             value={from}
             disabled={farthest(state) === 0}
@@ -325,7 +329,7 @@ function Drawing({
         <button
           type="button"
           disabled={!canNarrow(stage)}
-          onClick={() => dispatch({ kind: "narrowed" })}
+          onClick={() => dispatch({ kind: "widened" })}
         >
           せばめる
         </button>
@@ -351,6 +355,7 @@ function Drawing({
               type="button"
               onClick={() => {
                 dispatch({ kind: "started_anew" });
+                setStartingAnew(false);
               }}
             >
               本当に全部消す
