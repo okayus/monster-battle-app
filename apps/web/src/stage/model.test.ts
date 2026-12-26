@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { PLAYER_BOX, STAGE_PHYSICS, startStage } from "@mba/core";
+import { ENEMY_BOX, PLAYER_BOX, STAGE_HEARTS, STAGE_PHYSICS, startStage } from "@mba/core";
 import type { Stage, StagePlayer, StageTileKind } from "@mba/core";
 import { RIGS } from "@mba/sprite";
 import type { RenderableSkin } from "@mba/sprite";
 
 import {
   BUTTONS,
+  ENEMY_TILES,
   FIGURE_TILES,
   LONGEST_FRAME_MS,
   STRIDE_TILES,
@@ -14,13 +15,14 @@ import {
   begun,
   boxOf,
   cameraOf,
-  cleared,
   controlOf,
   cornerOf,
+  faint,
   inputOf,
   play,
   soleOf,
   stanceOf,
+  starsLeft,
   widestView,
 } from "./model.js";
 import type { Play, PlayEvent } from "./model.js";
@@ -49,10 +51,34 @@ function flat(width: number, goalX = width - 1, goalY = 0): Stage {
     ],
     start: { x: 2, y: 3 },
     goal: { x: goalX, y: goalY },
+    enemies: [],
   };
 }
 
 const WIDE = flat(40);
+
+/** The same with no ground at all: whoever starts there falls out of it, and again when put back. */
+function bottomless(): Stage {
+  const stage = flat(8);
+  return { ...stage, tiles: stage.tiles.map((): StageTileKind => "empty") };
+}
+
+function cleared(state: Play): boolean {
+  return state.world.status === "cleared";
+}
+
+/** Frames 16 ms apart, until the run is over or ten seconds have gone by. */
+function toTheEnd(state: Play, fromMs: number): Play {
+  let now = state;
+  for (
+    let atMs = fromMs + 16;
+    now.world.status === "playing" && atMs < fromMs + 10_000;
+    atMs += 16
+  ) {
+    now = play(now, { kind: "frame", atMs });
+  }
+  return now;
+}
 
 /** The state after each of these has happened, in order. */
 function through(state: Play, ...events: PlayEvent[]): Play {
@@ -237,6 +263,17 @@ describe("a frame", () => {
     expect(later.owedMs).toBe(0);
     expect(cleared(begun(near))).toBe(false);
   });
+
+  it("stops stepping when the run is lost, and owes nothing", () => {
+    const state = toTheEnd(frames(begun(bottomless()), 0), 0);
+    expect(state.world).toMatchObject({ status: "lost", hearts: 0 });
+    expect(state.owedMs).toBe(0);
+
+    const at = state.frameMs ?? 0;
+    const later = frames(state, at + 16, at + 500);
+    expect(later.world).toBe(state.world);
+    expect(later.owedMs).toBe(0);
+  });
 });
 
 describe("starting over", () => {
@@ -263,6 +300,19 @@ describe("starting over", () => {
     const state = frames(begun(WIDE), 0, 30);
     expect(state.owedMs).toBeGreaterThan(4);
     expect(play(state, { kind: "started_over" }).owedMs).toBe(0);
+  });
+
+  it("starts a run that was lost over as it starts one that was cleared: with every heart", () => {
+    const pit = bottomless();
+    const lost = toTheEnd(frames(begun(pit), 0), 0);
+    expect(lost.world.status).toBe("lost");
+
+    const again = play(lost, { kind: "started_over" });
+    expect(again.world).toEqual(startStage(pit));
+    expect(again.world.hearts).toBe(STAGE_HEARTS);
+    // And it is played from there: it falls again.
+    const at = lost.frameMs ?? 0;
+    expect(frames(again, at + 55).world.player.y).toBeGreaterThan(again.world.player.y);
   });
 });
 
@@ -407,17 +457,75 @@ describe("the camera", () => {
 });
 
 describe("where the figure goes", () => {
-  const dots: RenderableSkin = { formatVersion: 1, palette: [], parts: [] };
+  /** A picture in dots, 16 across and down: each frame is the rectangles it is drawn with. */
+  function dotted(
+    ...frames: (readonly [x: number, y: number, w: number, h: number])[][]
+  ): RenderableSkin {
+    return {
+      formatVersion: 1,
+      palette: [],
+      parts: [
+        {
+          slot: "body",
+          frames: frames.map((rects) => ({
+            durationMs: 100,
+            rects: rects.map(([x, y, w, h]) => [x, y, w, h, 0] as const),
+          })),
+        },
+        // A part with nothing drawn on it, as every part but the body of a monster is.
+        { slot: "hair", frames: [{ durationMs: 100, rects: [] }] },
+      ],
+    };
+  }
   const person: RenderableSkin = { formatVersion: 2, rig: "humanoid", palette: [], parts: [] };
   const creature: RenderableSkin = { formatVersion: 2, rig: "creature", palette: [], parts: [] };
 
-  it("stands a figure drawn to a rig on the rig's line, and one painted in dots on the bottom of its picture", () => {
-    expect(soleOf(dots)).toBe(1);
+  it("stands a figure drawn to a rig on the rig's line", () => {
     expect(soleOf(person)).toBe(RIGS.humanoid.sole / RIGS.humanoid.canvasSize);
     expect(soleOf(creature)).toBe(RIGS.creature.sole / RIGS.creature.canvasSize);
     expect(soleOf(person)).toBeLessThan(1);
     expect(soleOf(person)).toBeGreaterThan(0.9);
     expect(soleOf(creature)).not.toBe(soleOf(person));
+  });
+
+  it("stands a figure painted in dots on the lowest row that has a dot in it", () => {
+    // Down to the last row: on the bottom of the picture.
+    expect(soleOf(dotted([[4, 1, 8, 15]]))).toBe(1);
+    // Rows 2 to 13 of 16, as the monsters that come with the game are: two rows short of it.
+    expect(soleOf(dotted([[2, 2, 12, 12]]))).toBe(14 / 16);
+    // The lowest of several rectangles, wherever it is among them and however far across.
+    expect(
+      soleOf(
+        dotted([
+          [0, 0, 16, 3],
+          [15, 9, 1, 2],
+          [3, 4, 2, 5],
+        ]),
+      ),
+    ).toBe(11 / 16);
+  });
+
+  it("looks at every part of the picture: the shoes are lower than the body", () => {
+    const body = dotted([[4, 3, 8, 10]]);
+    expect(soleOf(body)).toBe(13 / 16);
+    const withShoes: RenderableSkin = {
+      formatVersion: 1,
+      palette: [],
+      parts: [
+        ...(body.formatVersion === 1 ? body.parts : []),
+        { slot: "shoes", frames: [{ durationMs: 100, rects: [[4, 15, 3, 1, 0]] }] },
+      ],
+    };
+    expect(soleOf(withShoes)).toBe(1);
+  });
+
+  it("stands a picture that plays on the lowest row of any of its frames, so that it does not bob", () => {
+    expect(soleOf(dotted([[2, 2, 4, 6]], [[2, 2, 4, 10]], [[2, 2, 4, 3]]))).toBe(12 / 16);
+  });
+
+  it("stands a picture with no dot in it on its bottom edge, as one with no parts", () => {
+    expect(soleOf(dotted([]))).toBe(1);
+    expect(soleOf({ formatVersion: 1, palette: [], parts: [] })).toBe(1);
   });
 
   it("puts the middle of the picture over the middle of the body, and the line it stands on at the soles", () => {
@@ -440,6 +548,95 @@ describe("where the figure goes", () => {
     const box = boxOf(player);
     expect(box.y + box.height).toBeCloseTo(cornerOf(player, 1).y + FIGURE_TILES, 9);
     expect(box.x + box.width / 2).toBeCloseTo(cornerOf(player, 1).x + FIGURE_TILES / 2, 9);
+  });
+
+  it("puts an enemy's picture the same way, as big as an enemy's is", () => {
+    const enemy = { x: 10, y: 4 };
+    expect(ENEMY_TILES).toBeLessThan(FIGURE_TILES);
+    expect(cornerOf(enemy, 1, ENEMY_TILES)).toEqual({
+      x: 10 - ENEMY_TILES / 2,
+      y: 4 - ENEMY_TILES,
+    });
+    expect(cornerOf(enemy, 0.875, ENEMY_TILES)).toEqual({ x: 9.5, y: 4 - 0.875 * ENEMY_TILES });
+    // On a dot, like the player.
+    const corner = cornerOf({ x: 7.013, y: 3.377 }, 0.875, ENEMY_TILES);
+    expect(Number.isInteger(corner.x * 32)).toBe(true);
+    expect(Number.isInteger(corner.y * 32)).toBe(true);
+  });
+
+  it("puts an enemy's plain box where its body is, which is not where a player's would be", () => {
+    const enemy = { x: 10, y: 4 };
+    expect(boxOf(enemy, ENEMY_BOX)).toEqual({
+      x: 10 - ENEMY_BOX.halfWidth,
+      y: 4 - ENEMY_BOX.height,
+      width: ENEMY_BOX.halfWidth * 2,
+      height: ENEMY_BOX.height,
+    });
+    expect(boxOf(enemy, ENEMY_BOX)).not.toEqual(boxOf(enemy));
+  });
+});
+
+describe("the stars that are still there", () => {
+  /** `WIDE` with a star in each of these squares of its top row. */
+  function starred(...columns: number[]): Stage {
+    return {
+      ...WIDE,
+      tiles: WIDE.tiles.map((kind, at) => (columns.includes(at) ? "star" : kind)),
+    };
+  }
+
+  it("are all of the stage's while none is taken, each by its place among the squares, in order", () => {
+    expect(starsLeft(starred(30, 4, 17), [])).toEqual([4, 17, 30]);
+    // A star in another row is its row's width further on.
+    const lower: Stage = {
+      ...WIDE,
+      tiles: WIDE.tiles.map((kind, at) => (at === 43 ? "star" : kind)),
+    };
+    expect(starsLeft(lower, [])).toEqual([43]);
+  });
+
+  it("are none on a stage without stars, whatever is said to be taken", () => {
+    expect(starsLeft(WIDE, [])).toEqual([]);
+    expect(starsLeft(WIDE, [4])).toEqual([]);
+  });
+
+  it("do not have one that was taken among them, in whatever order they were taken", () => {
+    const stage = starred(4, 17, 30);
+    expect(starsLeft(stage, [17])).toEqual([4, 30]);
+    expect(starsLeft(stage, [30, 4])).toEqual([17]);
+    expect(starsLeft(stage, [30, 4, 17])).toEqual([]);
+  });
+
+  it("leave the list of those taken as it was", () => {
+    const taken = [17];
+    starsLeft(starred(4, 17, 30), taken);
+    expect(taken).toEqual([17]);
+  });
+});
+
+describe("blinking", () => {
+  const blinks = (invincible: number) => faint(someone({ invincible }));
+
+  it("does not, while the player can be hurt", () => {
+    expect(blinks(0)).toBe(false);
+  });
+
+  it("is faint for twelve steps and plain for the next twelve, counting down", () => {
+    expect([156, 150, 145].map(blinks)).toEqual([true, true, true]);
+    expect([144, 138, 133].map(blinks)).toEqual([false, false, false]);
+    expect([132, 121].map(blinks)).toEqual([true, true]);
+    expect([120, 109].map(blinks)).toEqual([false, false]);
+  });
+
+  it("starts faint on the step the player is hurt, and is faint on the last step before they can be again", () => {
+    expect(blinks(STAGE_PHYSICS.invincible)).toBe(true);
+    expect([12, 6, 1].map(blinks)).toEqual([true, true, true]);
+    // Seven times faint and six times plain between the two.
+    let changes = 0;
+    for (let left = STAGE_PHYSICS.invincible; left > 1; left--) {
+      if (blinks(left) !== blinks(left - 1)) changes += 1;
+    }
+    expect(changes).toBe(12);
   });
 });
 
@@ -465,6 +662,24 @@ describe("what the figure is doing", () => {
     for (const vx of [0, 7.5, -7.5]) {
       expect(stanceOf(someone({ grounded: false, vx, vy: 0 }), 0).kind).toBe("airborne");
     }
+  });
+
+  it("flinches for as long as it cannot steer, as far through as that time is gone, on the ground and in the air", () => {
+    const { stun } = STAGE_PHYSICS;
+    expect(stanceOf(someone({ stunned: stun }), 0)).toEqual({ kind: "flinching", phase: 0 });
+    expect(stanceOf(someone({ stunned: stun / 2 }), 0)).toEqual({ kind: "flinching", phase: 0.5 });
+    expect(stanceOf(someone({ stunned: 1 }), 0)).toEqual({
+      kind: "flinching",
+      phase: 1 - 1 / stun,
+    });
+    // Thrown into the air, and running when it comes down: it is flinching all the same.
+    expect(stanceOf(someone({ stunned: 9, grounded: false, vy: -11 }), 0).kind).toBe("flinching");
+    expect(stanceOf(someone({ stunned: 9, vx: 6.5 }), 0).kind).toBe("flinching");
+    // And no longer than that: nothing can hurt it for a while yet, and it stands.
+    expect(stanceOf(someone({ stunned: 0, invincible: 100 }), 77)).toEqual({
+      kind: "standing",
+      forMs: 77,
+    });
   });
 
   it("is as far through the posture in the air as its rise or fall is fast: half-way at the top", () => {

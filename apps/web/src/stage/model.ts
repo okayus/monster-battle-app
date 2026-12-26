@@ -9,12 +9,13 @@
  * of the world that time is worth. Each step is `stepStage`'s, in `@mba/core`.
  *
  * What is drawn follows from the world and is kept nowhere: where the camera
- * is, where the figure goes, and what the figure is doing.
+ * is, where each figure goes, what the player is doing, and which stars are
+ * still there.
  */
 
 import { PLAYER_BOX, STAGE_PHYSICS, STAGE_STEP_SECONDS, startStage, stepStage } from "@mba/core";
 import type { AnyStageWorld, Position, Stage, StageInput, StagePlayer } from "@mba/core";
-import { RIGS } from "@mba/sprite";
+import { RIGS, SKIN_SPEC } from "@mba/sprite";
 import type { RenderableSkin } from "@mba/sprite";
 
 import type { Stance } from "../stance.js";
@@ -134,7 +135,7 @@ function stepped(state: Play, atMs: number): Play {
     world = stepStage(world, input, state.stage);
     owedMs -= STEP_MS;
   }
-  // A run that is over owes nothing: started again, it starts from a whole step.
+  // A run that is over, cleared or lost, owes nothing: started again, it starts from a whole step.
   return { ...state, world, owedMs: world.status === "playing" ? owedMs : 0, frameMs: atMs };
 }
 
@@ -164,10 +165,6 @@ export function play(state: Play, event: PlayEvent): Play {
       return { ...state, viewTiles: tiles };
     }
   }
-}
-
-export function cleared(state: Play): boolean {
-  return state.world.status === "cleared";
 }
 
 // ---------------------------------------------------------------------------
@@ -204,40 +201,82 @@ export function cameraOf(player: StagePlayer, stage: Stage, viewTiles: number): 
 }
 
 /**
- * How many tiles across and down a figure's picture is, whatever it is a
+ * How many tiles across and down the player's picture is, whatever it is a
  * picture of. Like the box in `@mba/core`, it does not go by what is worn.
  * A figure drawn to the rig of a person then stands about as tall as the box.
  */
 export const FIGURE_TILES = 2;
 
+/** The same for an enemy's picture. The monsters that come with the game then fill about the box of one. */
+export const ENEMY_TILES = 1;
+
 /** How far down its own picture a figure stands: 0 is the top edge and 1 the bottom. */
 export function soleOf(skin: RenderableSkin): number {
-  // Dots have no rig to say. They are drawn down to the last row.
-  if (skin.formatVersion === 1) return 1;
-  const rig = RIGS[skin.rig];
-  return rig.sole / rig.canvasSize;
+  if (skin.formatVersion === 2) {
+    const rig = RIGS[skin.rig];
+    return rig.sole / rig.canvasSize;
+  }
+  // Dots have no rig to say. They stand on the lowest row that has a dot in
+  // it, in any frame: a picture that plays does not bob. With no dot at all,
+  // on the bottom of the picture.
+  let lowest = 0;
+  for (const part of skin.parts) {
+    for (const frame of part.frames) {
+      for (const [, y, , height] of frame.rects) lowest = Math.max(lowest, y + height);
+    }
+  }
+  return lowest === 0 ? 1 : lowest / SKIN_SPEC.canvasSize;
 }
 
 /**
  * Where the top left corner of a figure's picture goes, in tiles from the
  * stage's: the middle of the picture over the middle of the body, and the
- * line it stands on at the soles.
+ * line it stands on at the soles. `body` is a player or an enemy, and `tiles`
+ * how big its picture is.
  */
-export function cornerOf(player: StagePlayer, sole: number): Position {
+export function cornerOf(body: Position, sole: number, tiles: number = FIGURE_TILES): Position {
   return {
-    x: onADot(player.x) - FIGURE_TILES / 2,
-    y: onADot(player.y - sole * FIGURE_TILES),
+    x: onADot(body.x) - tiles / 2,
+    y: onADot(body.y - sole * tiles),
   };
 }
 
 /** The same for the plain box that stands in until the picture is here: the room the body takes up. */
-export function boxOf(player: StagePlayer): Position & { width: number; height: number } {
+export function boxOf(
+  body: Position,
+  box: { halfWidth: number; height: number } = PLAYER_BOX,
+): Position & { width: number; height: number } {
   return {
-    x: onADot(player.x) - PLAYER_BOX.halfWidth,
-    y: onADot(player.y) - PLAYER_BOX.height,
-    width: PLAYER_BOX.halfWidth * 2,
-    height: PLAYER_BOX.height,
+    x: onADot(body.x) - box.halfWidth,
+    y: onADot(body.y) - box.height,
+    width: box.halfWidth * 2,
+    height: box.height,
   };
+}
+
+/**
+ * Where the stars that are still there are, each by its place in
+ * `stage.tiles`. One that was taken is no longer drawn. How many there were
+ * to begin with is how many there are when none is taken.
+ */
+export function starsLeft(stage: Stage, taken: readonly number[]): number[] {
+  const left: number[] = [];
+  stage.tiles.forEach((kind, at) => {
+    if (kind === "star" && !taken.includes(at)) left.push(at);
+  });
+  return left;
+}
+
+/** How many steps the player is drawn faintly for, and then plainly for, while nothing can hurt them. */
+const BLINK_STEPS = 12;
+
+/**
+ * Whether the player is drawn faintly on this step. They blink for as long as
+ * nothing can hurt them, starting and ending faint, so the first plain
+ * picture that stays is the one in which they can be hurt again.
+ */
+export function faint(player: StagePlayer): boolean {
+  return Math.ceil(player.invincible / BLINK_STEPS) % 2 === 1;
 }
 
 /** How far a figure goes in one stride, in tiles. A walk is drawn by the ground covered, not by the clock. */
@@ -250,8 +289,14 @@ const STROLL = 0.4;
  * What the figure is doing, for `poseIn`: this is where the world meets the
  * drawing. In the air the place in the posture follows how fast the figure
  * rises or falls, so the arms come down as the jump turns over.
+ *
+ * A player who was hurt flinches for as long as they cannot steer, in the air
+ * and on the ground: that comes before everything else.
  */
 export function stanceOf(player: StagePlayer, nowMs: number): Stance {
+  if (player.stunned > 0) {
+    return { kind: "flinching", phase: 1 - player.stunned / STAGE_PHYSICS.stun };
+  }
   if (!player.grounded) {
     const fastest = player.vy < 0 ? STAGE_PHYSICS.jump : STAGE_PHYSICS.maxFall;
     return { kind: "airborne", phase: (1 + player.vy / fastest) / 2 };

@@ -1,5 +1,6 @@
 /**
- * The stage: running and jumping, in the look that is worn.
+ * The stage: running and jumping, in the look that is worn, among stars,
+ * spikes and enemies.
  *
  * The page says where the player is in no other way than by drawing them. So
  * the tests read places off the screen: where the figure is, against where
@@ -32,28 +33,46 @@ const RUN = Date.now().toString(36);
 
 /**
  * The sample stage as it should be drawn, one letter a square: `#` is ground,
- * `B` a block and `.` nothing. `S` is the square a run starts in and `G` the
- * one with the flag, and neither is drawn as a square.
+ * `B` a block, `*` a star, `^` a spike and `.` nothing. `S` is the square a
+ * run starts in, `G` the one with the flag and `E` one an enemy starts in,
+ * and none of the three is drawn as a square.
  */
 const SAMPLE = [
-  //         1         2         3         4
-  // 012345678901234567890123456789012345678901234567
-  "................................................", //  0
-  "................................................", //  1
-  "................................................", //  2
-  "................................................", //  3
-  "................................................", //  4
-  "................................................", //  5
-  ".............................................G..", //  6
-  ".................BB.....................########", //  7
-  ".......................................#########", //  8
-  "..S..................BB...............##########", //  9
-  "##########..###################...##############", // 10
-  "##########..###################...##############", // 11
+  //         1         2         3         4         5         6
+  // 0123456789012345678901234567890123456789012345678901234567890123
+  "................................................................", //  0
+  "................................................................", //  1
+  "................................................................", //  2
+  "........................................................**......", //  3
+  "................................................................", //  4
+  "................................................................", //  5
+  ".............................................................G..", //  6
+  "..................**................................############", //  7
+  "..................................**...............#############", //  8
+  "..S.**........**..^^....BB..E...######....E.......##############", //  9
+  "##########..##########################...#######################", // 10
+  "##########..##########################...#######################", // 11
 ];
 
 /** Where a run starts: the middle of the square `S`, with the soles on the ground under it. */
 const START = { x: 2.5, y: 10 };
+
+/** How many hearts a run starts with, and how many stars the sample has. */
+const HEARTS = 3;
+const STARS = 10;
+
+/** Where the spikes begin to hurt: a little inside the left edge of the first of them. */
+const SPIKES = 18.12;
+
+/**
+ * The first enemy walks between the blocks and the step up. Its body is 0.8
+ * tiles wide, so its middle goes from 0.4 past the one to 0.4 short of the
+ * other.
+ */
+const PEN = { from: 26.4, to: 31.6 };
+
+/** Where the player's middle is when the blocks stop them: half a body short of the blocks' left side. */
+const AT_THE_BLOCKS = 23.7;
 
 /** How many tiles the view shows across, in a window with room for it. */
 const VIEW = 16;
@@ -112,6 +131,14 @@ interface Seen {
   /** How many tiles across the whole stage is. */
   width: number;
   status: string;
+  /** How many whole hearts the tally shows. */
+  hearts: number;
+  /** How many stars the tally says were taken. */
+  stars: number;
+  /** The enemies that are drawn, each by its number: the middle across, and the bottom edge of its picture. */
+  enemies: { id: number; x: number; y: number }[];
+  /** Whether the figure is drawn fainter than it is drawn at first. */
+  faint: boolean;
 }
 
 /**
@@ -143,14 +170,26 @@ async function watch(page: Page, ms: number): Promise<Seen[]> {
           const body = player.getBoundingClientRect();
           // What is inside the border is what shows the stage.
           const inside = view.getBoundingClientRect().left + view.clientLeft;
+          const text = (selector: string): string =>
+            document.querySelector(`[aria-label="ステージ"] ${selector}`)?.textContent ?? "";
           frames.push({
             x: tiles(body.left + body.width / 2 - stage.left),
             y: tiles(body.bottom - stage.top),
             camera: tiles(inside - stage.left),
             across: view.clientWidth / side,
             width: tiles(stage.width),
-            status:
-              document.querySelector('[aria-label="ステージ"] [role="status"]')?.textContent ?? "",
+            status: text('[role="status"]'),
+            hearts: text("[data-hearts]").split("♥").length - 1,
+            stars: Number(/(\d+)\//.exec(text("[data-stars]"))?.[1] ?? Number.NaN),
+            enemies: Array.from(world.querySelectorAll<HTMLElement>("[data-enemy]"), (enemy) => {
+              const box = enemy.getBoundingClientRect();
+              return {
+                id: Number(enemy.dataset.enemy),
+                x: tiles(box.left + box.width / 2 - stage.left),
+                y: tiles(box.bottom - stage.top),
+              };
+            }),
+            faint: getComputedStyle(player).opacity !== "1",
           });
           if (now - start < ms) requestAnimationFrame(look);
           else resolve(frames);
@@ -200,7 +239,7 @@ async function picture(page: Page): Promise<string[]> {
     const rows = Array.from({ length: Math.round(origin.height / side) }, () =>
       Array.from({ length: Math.round(origin.width / side) }, () => "."),
     );
-    const letters: Record<string, string> = { ground: "#", block: "B" };
+    const letters: Record<string, string> = { ground: "#", block: "B", star: "*", spike: "^" };
     for (const tile of Array.from(world.querySelectorAll<HTMLElement>("[data-tile]"))) {
       const box = tile.getBoundingClientRect();
       const row = rows[Math.round((box.top - origin.top) / side)];
@@ -215,30 +254,38 @@ async function picture(page: Page): Promise<string[]> {
 }
 
 /**
- * Plays the stage to its goal, the way someone would who has not played it
- * before: by looking. Right is held all the way. The jump button goes down
- * when the square ahead has nothing to stand on, or something to run into,
- * and comes up once the player is on the way down.
+ * Plays the stage until what the screen shows is what `done` is waiting for,
+ * the way someone would who has not played it before: by looking. Right is
+ * held all the way, and is still held at the end. The jump button goes down
+ * when the square ahead has nothing to stand on or something to run into,
+ * when there are spikes within two tiles ahead, and when an enemy is three
+ * tiles ahead or nearer. It comes up once the player is on the way down.
  *
- * It looks as often as it gets an answer, and it does not matter how often
- * that is. The same rule, looking between once a frame and once in half a
- * second, finishes the stage every time (docs/05, Step 17).
+ * A pit forgives a jump that is late, and spikes and enemies do not: those
+ * two are looked for further ahead.
+ *
+ * It looks as often as it gets an answer, and how often that is changes how
+ * the run goes, not whether it gets there (docs/05, Step 17).
  */
-async function playToTheGoal(page: Page): Promise<void> {
+async function playUntil(page: Page, done: (now: Seen) => boolean): Promise<Seen> {
   const rows = await picture(page);
   const width = rows[0]?.length ?? 0;
-  // The sides of the stage are walls.
+  const letter = (column: number, row: number): string => rows[row]?.[column] ?? ".";
+  // The sides of the stage are walls. A star and a spike are in the way of nothing.
   const solid = (column: number, row: number): boolean =>
-    column < 0 || column >= width || (rows[row]?.[column] ?? ".") !== ".";
+    column < 0 || column >= width || "#B".includes(letter(column, row));
 
   const giveUpAt = Date.now() + 60_000;
   await page.keyboard.down("ArrowRight");
   let jumping = false;
   let before: Seen | null = null;
   let now = await seen(page);
-  while (now.status !== "クリア！") {
-    if (Date.now() > giveUpAt) {
-      throw new Error(`a minute in, the player is at (${now.x}, ${now.y}) and not at the goal`);
+  while (!done(now)) {
+    if (Date.now() > giveUpAt || now.status !== "") {
+      throw new Error(
+        `the player is at (${now.x}, ${now.y}) with ${now.hearts} hearts and "${now.status}", ` +
+          "and not where the test was waiting for them to be",
+      );
     }
     const row = Math.round(now.y);
     const standing =
@@ -248,8 +295,21 @@ async function playToTheGoal(page: Page): Promise<void> {
       await page.keyboard.up("Space");
       jumping = false;
     } else if (!jumping && standing) {
-      const ahead = Math.floor(now.x + HALF_BODY + 0.6);
-      if (!solid(ahead, row) || solid(ahead, row - 1) || solid(ahead, row - 2)) {
+      const { x, y } = now;
+      const ahead = Math.floor(x + HALF_BODY + 0.6);
+      const spikesAhead = [0.6, 1.2, 1.8].some(
+        (reach) => letter(Math.floor(x + HALF_BODY + reach), row - 1) === "^",
+      );
+      const enemyAhead = now.enemies.some(
+        (enemy) => enemy.x > x && enemy.x - x < 3 && Math.abs(enemy.y - y) < 1.5,
+      );
+      if (
+        !solid(ahead, row) ||
+        solid(ahead, row - 1) ||
+        solid(ahead, row - 2) ||
+        spikesAhead ||
+        enemyAhead
+      ) {
         await page.keyboard.down("Space");
         jumping = true;
       }
@@ -258,6 +318,46 @@ async function playToTheGoal(page: Page): Promise<void> {
     now = await seen(page);
   }
   if (jumping) await page.keyboard.up("Space");
+  return now;
+}
+
+/**
+ * Runs and jumps as far as the blocks the first enemy turns at, and stops
+ * against them with right still held. The enemy does not come that far, and
+ * the player is at the same place every time: `AT_THE_BLOCKS`.
+ */
+async function toTheBlocks(page: Page): Promise<void> {
+  // Over the spikes and on the way down. From there to the blocks it is flat.
+  await playUntil(page, (now) => now.x > 21);
+  expect((await atRest(page)).x).toBeCloseTo(AT_THE_BLOCKS, 1);
+}
+
+/** Waits until the first enemy is walking one way and its middle is between two places. */
+async function firstEnemyWalking(
+  page: Page,
+  way: "left" | "right",
+  from: number,
+  to: number,
+): Promise<void> {
+  let before = await seen(page);
+  await expect
+    .poll(
+      async () => {
+        const now = await seen(page);
+        const was = before.enemies.find((enemy) => enemy.id === 0)?.x ?? Number.NaN;
+        const is = now.enemies.find((enemy) => enemy.id === 0)?.x ?? Number.NaN;
+        before = now;
+        return (way === "left" ? is < was : is > was) && is > from && is < to;
+      },
+      // It walks its stretch there and back in six seconds.
+      { intervals: [0], timeout: 15_000 },
+    )
+    .toBe(true);
+}
+
+/** The squares in one row of the stage that are drawn now, from one column up to another. */
+async function drawnIn(page: Page, row: number, from: number, to: number): Promise<string> {
+  return (await picture(page))[row]?.slice(from, to) ?? "";
 }
 
 test.describe("the stage", () => {
@@ -278,7 +378,7 @@ test.describe("the stage", () => {
       .click();
 
     // Every square that is not empty is drawn where the picture has it, and no other.
-    await expect.poll(() => picture(page)).toEqual(SAMPLE.map((row) => row.replace(/[SG]/g, ".")));
+    await expect.poll(() => picture(page)).toEqual(SAMPLE.map((row) => row.replace(/[SGE]/g, ".")));
     // Nothing has been cleared, so there is nothing to start over.
     await expect(stage(page).getByRole("button", { name: "もういちど" })).toHaveCount(0);
 
@@ -473,8 +573,7 @@ test.describe("the stage", () => {
     page,
   }) => {
     test.setTimeout(90_000);
-    await playToTheGoal(page);
-    const there = await seen(page);
+    const there = await playUntil(page, (now) => now.status === "クリア！");
     await page.keyboard.up("ArrowRight");
     // Nothing moves once the stage is cleared, and getting here again for a
     // picture would be a second run to the goal.
@@ -497,6 +596,232 @@ test.describe("the stage", () => {
     await stage(page).getByRole("button", { name: "もういちど" }).focus();
     await page.keyboard.press("Space");
     await expect.poll(() => seen(page)).toMatchObject({ ...START, status: "" });
+  });
+
+  test("starts with every heart and no star, and takes each star it goes through once", async ({
+    page,
+  }) => {
+    await expect(stage(page).getByRole("img", { name: `ハート ${HEARTS}` })).toHaveText("♥♥♥");
+    await expect(stage(page).getByRole("img", { name: `ほし 0／${STARS}` })).toHaveText(
+      `★ 0/${STARS}`,
+    );
+
+    // The two stars in the way to the first pit.
+    await page.keyboard.down("ArrowRight");
+    // Looked at in every frame: the pit is four tiles further on.
+    await expect.poll(async () => (await seen(page)).x, { intervals: [0] }).toBeGreaterThan(6.5);
+    await page.keyboard.up("ArrowRight");
+    expect(await atRest(page)).toMatchObject({ stars: 2, hearts: HEARTS });
+    // What was taken is no longer drawn, and nothing else has gone.
+    expect(await drawnIn(page, 9, 0, 16)).toBe("..............**");
+
+    // Back through the squares they were in: there is nothing to take twice.
+    await page.keyboard.down("ArrowLeft");
+    await expect.poll(async () => (await seen(page)).x).toBeLessThan(3.5);
+    await page.keyboard.up("ArrowLeft");
+    expect((await atRest(page)).stars).toBe(2);
+  });
+
+  test("loses a heart to the spikes, is thrown back from them, and blinks until it can be hurt again", async ({
+    page,
+  }) => {
+    // Over the first pit, and to a stop short of the spikes.
+    await playUntil(page, (now) => now.x > 15);
+    await page.keyboard.up("ArrowRight");
+    expect((await atRest(page)).hearts).toBe(HEARTS);
+    await keepPicture(stage(page).locator("[data-view]"), "stage-11-stars-and-spikes");
+
+    // Into them at a run, with no jump.
+    await page.keyboard.down("ArrowRight");
+    await expect.poll(async () => (await seen(page)).hearts, { intervals: [0] }).toBe(HEARTS - 1);
+    await page.keyboard.up("ArrowRight");
+
+    const frames = await watch(page, 500);
+    // Back the way they came, further than a body is wide.
+    expect(Math.min(...frames.map((frame) => frame.x))).toBeLessThan(SPIKES - HALF_BODY - 0.6);
+    // Faint and plain by turns, and at the end plain for good.
+    expect(new Set(frames.map((frame) => frame.faint)).size).toBe(2);
+    await expect
+      .poll(async () => (await watch(page, 300)).some((frame) => frame.faint))
+      .toBe(false);
+    // One heart went, and not one for every step in the spikes.
+    expect((await seen(page)).hearts).toBe(HEARTS - 1);
+  });
+
+  test("walks an enemy to the end of its ground and back, turned the way it is walking", async ({
+    page,
+  }) => {
+    // Nobody is near it. In every frame until it has turned round once:
+    // where it is, and which way its picture is turned.
+    const walk = await page.evaluate(
+      () =>
+        new Promise<{ x: number; turnedOver: boolean }[]>((resolve, reject) => {
+          const frames: { x: number; turnedOver: boolean }[] = [];
+          const start = performance.now();
+          const look = (now: number): void => {
+            const world = document.querySelector("[data-world]");
+            const enemy = document.querySelector('[data-enemy="0"]');
+            const inner = enemy?.firstElementChild;
+            const tile = document.querySelector("[data-tile]");
+            if (!world || !enemy || !inner || !tile) {
+              reject(new Error("the first enemy is not on the page"));
+              return;
+            }
+            const side = tile.getBoundingClientRect().width;
+            const box = enemy.getBoundingClientRect();
+            const x =
+              Math.round(
+                ((box.left + box.width / 2 - world.getBoundingClientRect().left) / side) * 32,
+              ) / 32;
+            // Turned over, the picture's own x runs to the left: the first number is -1.
+            frames.push({
+              x,
+              turnedOver: getComputedStyle(inner).transform.startsWith("matrix(-1"),
+            });
+            const [first, last] = [frames[0], frames.at(-1)];
+            const xs = frames.map((frame) => frame.x);
+            const [lowest, highest] = [Math.min(...xs), Math.max(...xs)];
+            // Half a tile from one end of what it has walked and half a tile back from the other: it has turned.
+            const turned =
+              first !== undefined &&
+              last !== undefined &&
+              ((first.x - lowest > 0.5 && last.x - lowest > 0.5) ||
+                (highest - first.x > 0.5 && highest - last.x > 0.5));
+            if (turned || now - start > 8000) resolve(frames);
+            else requestAnimationFrame(look);
+          };
+          requestAnimationFrame(look);
+        }),
+    );
+    const [first, last] = [walk[0], walk.at(-1)];
+    if (first === undefined || last === undefined) throw new Error("the page drew no frame");
+    const xs = walk.map((frame) => frame.x);
+
+    // It set off to the left, so the first end it comes to is the blocks. A
+    // page that was slow to open may see it turn at the step up instead.
+    const wentLeft = first.x > last.x || Math.min(...xs) < first.x - 0.5;
+    const turnedAt = wentLeft ? Math.min(...xs) : Math.max(...xs);
+    expect(turnedAt).toBeCloseTo(wentLeft ? PEN.from : PEN.to, 1);
+    // Its picture faces right as it is drawn, and is turned over while it walks left.
+    expect({ before: first.turnedOver, after: last.turnedOver }).toEqual({
+      before: wentLeft,
+      after: !wentLeft,
+    });
+  });
+
+  test("draws an enemy in the picture of a monster, standing on the ground, and as a plain box when that cannot be loaded", async ({
+    page,
+  }) => {
+    /** The edges of the first enemy, or of what is drawn in it, in tiles from the corner of the stage. */
+    const edgesOf = (selector: string) =>
+      page.evaluate((selector) => {
+        const world = document.querySelector("[data-world]");
+        const tile = document.querySelector("[data-tile]");
+        const parts = Array.from(document.querySelectorAll(selector));
+        if (!world || !tile || parts.length === 0) return null;
+        const origin = world.getBoundingClientRect();
+        const side = tile.getBoundingClientRect().width;
+        const boxes = parts.map((part) => part.getBoundingClientRect());
+        const tiles = (px: number): number => Math.round((px / side) * 10) / 10;
+        const left = Math.min(...boxes.map((box) => box.left));
+        const right = Math.max(...boxes.map((box) => box.right));
+        const top = Math.min(...boxes.map((box) => box.top));
+        const bottom = Math.max(...boxes.map((box) => box.bottom));
+        return {
+          width: tiles(right - left),
+          height: tiles(bottom - top),
+          bottom: tiles(bottom - origin.top),
+        };
+      }, selector);
+
+    // The dots of the monster, and not the square they are drawn in: the
+    // lowest of them is on the ground, though the picture has two rows under it.
+    await expect.poll(() => edgesOf('[data-enemy="0"] svg rect')).toMatchObject({ bottom: 10 });
+
+    await page.route("**/api/skins/species-moss", (route) =>
+      route.fulfill({ status: 500, json: { error: { kind: "broken" } } }),
+    );
+    const answered = page.waitForResponse("**/api/skins/species-moss");
+    await page.reload();
+    await answered;
+    await expect(stage(page).locator("[data-enemy]")).toHaveCount(2);
+    await expect(stage(page).locator("[data-enemy] svg")).toHaveCount(0);
+    // As big as an enemy's body, on the ground.
+    expect(await edgesOf('[data-enemy="0"]')).toEqual({ width: 0.8, height: 0.8, bottom: 10 });
+  });
+
+  test("comes down on an enemy: the enemy is gone, no heart is lost, and the player goes up again", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    await toTheBlocks(page);
+    await keepPicture(stage(page).locator("[data-view]"), "stage-12-an-enemy");
+
+    // A whole jump from against the blocks comes down 3.9 tiles on, two
+    // thirds of a second later. The enemy is under it then if it is coming
+    // this way and is between 27.6 and 29.2 as the button goes down.
+    await firstEnemyWalking(page, "left", 28.4, 28.95);
+    await page.keyboard.down("Space");
+    const frames = await watch(page, 1300);
+    await page.keyboard.up("Space");
+    await page.keyboard.up("ArrowRight");
+
+    const gone = frames.findIndex((frame) => frame.enemies.every((enemy) => enemy.id !== 0));
+    expect(gone).toBeGreaterThan(-1);
+    expect(frames.at(-1)?.hearts).toBe(HEARTS);
+    // With the button still down, they leave it as high again as a small jump.
+    const from = frames[gone]?.y ?? Number.NaN;
+    expect(from - Math.min(...frames.slice(gone).map((frame) => frame.y))).toBeGreaterThan(1);
+  });
+
+  test("loses a heart to an enemy it runs into, is thrown back from it, and leaves it walking", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    await toTheBlocks(page);
+
+    // The same jump, with the enemy walking away beyond where it comes down:
+    // the player lands behind it and runs into its back.
+    await firstEnemyWalking(page, "right", 27.5, 30.8);
+    await page.keyboard.down("Space");
+    // How far right they were seen with every heart: the enemy was further on.
+    let reached = 0;
+    await expect
+      .poll(
+        async () => {
+          const now = await seen(page);
+          if (now.hearts === HEARTS) reached = Math.max(reached, now.x);
+          return now.hearts;
+        },
+        { intervals: [0] },
+      )
+      .toBe(HEARTS - 1);
+    await page.keyboard.up("Space");
+    await page.keyboard.up("ArrowRight");
+
+    const frames = await watch(page, 400);
+    await keepPicture(stage(page).locator("[data-view]"), "stage-13-hurt");
+    // Away from the enemy, back past where they had got to.
+    expect(Math.min(...frames.map((frame) => frame.x))).toBeLessThan(reached - 0.5);
+    expect(frames.at(-1)?.enemies.map((enemy) => enemy.id)).toContain(0);
+  });
+
+  test("is lost when the last heart goes, and starts over with every heart and every star back", async ({
+    page,
+  }) => {
+    // Right, and no jump: through the two stars and into the first pit, three times.
+    await page.keyboard.down("ArrowRight");
+    await expect.poll(async () => (await seen(page)).status, { timeout: 15_000 }).toBe("やられた…");
+    await page.keyboard.up("ArrowRight");
+    await keepPicture(page, "stage-14-lost", true);
+    await expect(stage(page).getByRole("img", { name: "ハート 0" })).toHaveText("♡♡♡");
+    expect((await seen(page)).stars).toBe(2);
+
+    await stage(page).getByRole("button", { name: "もういちど" }).click();
+    await expect
+      .poll(() => seen(page))
+      .toMatchObject({ ...START, status: "", hearts: HEARTS, stars: 0 });
+    expect(await drawnIn(page, 9, 0, 16)).toBe("....**........**");
   });
 });
 

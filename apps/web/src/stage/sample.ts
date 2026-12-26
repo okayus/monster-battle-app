@@ -10,42 +10,50 @@
 import type { Position, Stage, StageTileKind } from "@mba/core";
 
 /**
- * One letter a square: `.` is empty, `#` ground, `B` a block. `S` is the
- * square the run starts in and `G` the one it ends at, and both are empty.
+ * One letter a square: `.` is empty, `#` ground, `B` a block, `*` a star and
+ * `^` a spike. `S` is the square the run starts in, `G` the one it ends at
+ * and `E` one an enemy starts in, and all three are empty.
  *
  * A stage is not kept like this. It is only easier to draw one this way than
  * as a list of names.
  */
 const PICTURE = [
-  "................................................",
-  "................................................",
-  "................................................",
-  "................................................",
-  "................................................",
-  "................................................",
-  ".............................................G..",
-  ".................BB.....................########",
-  ".......................................#########",
-  "..S..................BB...............##########",
-  "##########..###################...##############",
-  "##########..###################...##############",
+  "................................................................",
+  "................................................................",
+  "................................................................",
+  "........................................................**......",
+  "................................................................",
+  "................................................................",
+  ".............................................................G..",
+  "..................**................................############",
+  "..................................**...............#############",
+  "..S.**........**..^^....BB..E...######....E.......##############",
+  "##########..##########################...#######################",
+  "##########..##########################...#######################",
 ];
 
-const KIND_OF: Readonly<Record<string, StageTileKind>> = { "#": "ground", B: "block" };
+const KIND_OF: Readonly<Record<string, StageTileKind>> = {
+  "#": "ground",
+  B: "block",
+  "*": "star",
+  "^": "spike",
+};
 
 function drawn(picture: readonly string[]): Stage {
   const width = picture[0]?.length ?? 0;
   const letters = picture.flatMap((row) => [...row]);
-  const squareOf = (letter: string): Position => {
-    const index = letters.indexOf(letter);
-    return { x: index % width, y: Math.floor(index / width) };
-  };
+  const squareAt = (index: number): Position => ({
+    x: index % width,
+    y: Math.floor(index / width),
+  });
   return {
     width,
     height: picture.length,
     tiles: letters.map((letter) => KIND_OF[letter] ?? "empty"),
-    start: squareOf("S"),
-    goal: squareOf("G"),
+    start: squareAt(letters.indexOf("S")),
+    goal: squareAt(letters.indexOf("G")),
+    // In the order they are read in, which is the order they are numbered in.
+    enemies: letters.flatMap((letter, index) => (letter === "E" ? [squareAt(index)] : [])),
   };
 }
 

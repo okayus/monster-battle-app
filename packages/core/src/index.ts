@@ -999,7 +999,7 @@ export interface WearableSkin {
 // ---------------------------------------------------------------------------
 
 /** What a square of a stage is made of. The names are the stored ids, as a map's are. */
-export const STAGE_TILE_KINDS = ["empty", "ground", "block"] as const;
+export const STAGE_TILE_KINDS = ["empty", "ground", "block", "star", "spike"] as const;
 export type StageTileKind = (typeof STAGE_TILE_KINDS)[number];
 
 /** Whether each kind stops a body. A Record, for the reason `WALKABLE` is one. */
@@ -1007,6 +1007,9 @@ const SOLID: Record<StageTileKind, boolean> = {
   empty: false,
   ground: true,
   block: true,
+  // A star is taken by going through it, and a spike hurts whoever is in it.
+  star: false,
+  spike: false,
 };
 
 /**
@@ -1025,6 +1028,17 @@ export interface Stage {
   start: Position;
   /** The square that ends the run for a player who touches it. */
   goal: Position;
+  /**
+   * The square each enemy starts in, with its soles on the bottom edge. An
+   * enemy is not a kind of square either: it walks away from where it was put.
+   */
+  enemies: readonly Position[];
+}
+
+/** What the square in a column and a row is made of. Outside the stage there is nothing. */
+function kindAt(stage: Stage, column: number, row: number): StageTileKind {
+  if (column < 0 || column >= stage.width || row < 0 || row >= stage.height) return "empty";
+  return stage.tiles[row * stage.width + column] ?? "empty";
 }
 
 /**
@@ -1036,20 +1050,18 @@ export interface Stage {
  */
 function solidAt(stage: Stage, column: number, row: number): boolean {
   if (column < 0 || column >= stage.width) return true;
-  if (row < 0 || row >= stage.height) return false;
-  const kind = stage.tiles[row * stage.width + column];
-  return kind !== undefined && SOLID[kind];
+  return SOLID[kindAt(stage, column, row)];
 }
 
 /** How long one step is. A screen draws a frame less often than this, and steps as often as it takes. */
 export const STAGE_STEP_SECONDS = 1 / 120;
 
 /**
- * How a player moves. Lengths are in tiles, times in seconds, and the two
- * counts in steps.
+ * How a player and an enemy move. Lengths are in tiles, times in seconds, and
+ * the four counts in steps.
  *
  * They are here and not in a stage, so that a stage cannot be made easier or
- * harder by anything but its squares.
+ * harder by anything but its squares and what is put on them.
  */
 export const STAGE_PHYSICS = {
   /** The fastest a player runs. */
@@ -1076,14 +1088,45 @@ export const STAGE_PHYSICS = {
    * take it from: up to 14 steps later.
    */
   buffer: 15,
+  /** How fast an enemy walks. */
+  enemy: 1.7,
+  /**
+   * The speed a player leaves an enemy at, having come down on it. Letting go
+   * of the button cuts it as it cuts a jump, so it is higher with the button held.
+   */
+  bounce: 14.4,
+  /** The speeds a player is thrown at by what hurts them: away from it, and up. */
+  knockBack: 6.5,
+  knockUp: 11,
+  /**
+   * What `stunned` is on the step a player is hurt. Each step after takes one
+   * away, and while any is left the player neither steers nor jumps: for 36 steps.
+   */
+  stun: 36,
+  /**
+   * What `invincible` is on that step. Each step after takes one away, and
+   * nothing hurts the player while any is left: again on the 156th step.
+   */
+  invincible: 156,
 } as const;
 
+/** The room a body takes up: `halfWidth` to each side of the middle, and `height` up from the soles. */
+interface Box {
+  readonly halfWidth: number;
+  readonly height: number;
+}
+
 /**
- * The room a player takes up: `halfWidth` to each side of the middle, and
- * `height` up from the soles. One box for every player, whatever they wear,
+ * The room a player takes up. One box for every player, whatever they wear,
  * so that a stage is as hard for one drawing as for another.
  */
 export const PLAYER_BOX = { halfWidth: 0.3, height: 1.6 } as const;
+
+/** The room an enemy takes up: one box for every enemy, for the reason a player has one. */
+export const ENEMY_BOX = { halfWidth: 0.4, height: 0.8 } as const;
+
+/** How many times a player can be hurt in one run: the hearts it starts with. */
+export const STAGE_HEARTS = 3;
 
 /**
  * How far inside its own edge a body is taken to end. A body that stands
@@ -1091,6 +1134,16 @@ export const PLAYER_BOX = { halfWidth: 0.3, height: 1.6 } as const;
  * has been pushed out of a wall is not found in it again on the next step.
  */
 const EDGE = 1e-4;
+
+/**
+ * The part of its square in which a spike hurts: from `top` of the way down
+ * to the bottom, and not the outer `inset` at either side. What is in the
+ * square's upper half, or only brushes its side, has not touched the points.
+ */
+const SPIKE = { inset: 0.12, top: 0.5 } as const;
+
+/** How far past its own side an enemy looks at the ground it is about to walk onto. */
+const LOOK_AHEAD = 0.05;
 
 export type Facing = "left" | "right";
 
@@ -1117,9 +1170,27 @@ export interface StagePlayer {
    * with the ground whatever the speed.
    */
   walked: number;
+  /** See `STAGE_PHYSICS.stun`. */
+  stunned: number;
+  /** See `STAGE_PHYSICS.invincible`. */
+  invincible: number;
 }
 
-export type StageStatus = "playing" | "cleared";
+export interface StageEnemy {
+  /**
+   * Which of the stage's enemies this is: its place in `stage.enemies`. The
+   * others come and go around it, and it is still told apart by this.
+   */
+  id: number;
+  /** The middle of the body and the soles, as a player's. */
+  x: number;
+  y: number;
+  vy: number;
+  /** The way it is walking. */
+  facing: Facing;
+}
+
+export type StageStatus = "playing" | "cleared" | "lost";
 
 /** A run through a stage at one point of it. The status is in the type, as a battle's is. */
 export interface StageWorld<S extends StageStatus> {
@@ -1129,13 +1200,23 @@ export interface StageWorld<S extends StageStatus> {
   player: StagePlayer;
   /** Where a player who falls out of the stage is put back: the last place they stood. */
   safe: Position;
+  /** How many more times the player can be hurt. A run with none left is lost. */
+  hearts: number;
+  /**
+   * The stars taken so far, in the order they were taken: each is where its
+   * square is in `stage.tiles`. How many have been taken is how long this is.
+   */
+  taken: readonly number[];
+  /** The enemies that are still walking, in the order the stage has them. */
+  enemies: readonly StageEnemy[];
 }
 
 export type PlayingWorld = StageWorld<"playing">;
 export type ClearedWorld = StageWorld<"cleared">;
+export type LostWorld = StageWorld<"lost">;
 
 /** A run at whatever point it is. Look at `status` before stepping it, as with `BattleState`. */
-export type AnyStageWorld = PlayingWorld | ClearedWorld;
+export type AnyStageWorld = PlayingWorld | ClearedWorld | LostWorld;
 
 /** What is held down during a step. */
 export interface StageInput {
@@ -1161,8 +1242,20 @@ export function startStage(stage: Stage): PlayingWorld {
       buffer: 0,
       held: false,
       walked: 0,
+      stunned: 0,
+      invincible: 0,
     },
     safe: { x, y },
+    hearts: STAGE_HEARTS,
+    taken: [],
+    enemies: stage.enemies.map((square, id) => ({
+      id,
+      x: square.x + 0.5,
+      y: square.y + 1,
+      vy: 0,
+      // Every other one sets off the other way, so that two put side by side part.
+      facing: id % 2 === 0 ? "left" : "right",
+    })),
   };
 }
 
@@ -1178,8 +1271,8 @@ interface Body {
  * ground first, then up or down. Whether it came to rest on something is
  * worked out here and nowhere else, on every step, by letting it fall.
  */
-function carried(body: Body, stage: Stage): Body & { grounded: boolean } {
-  const { halfWidth, height } = PLAYER_BOX;
+function carried(body: Body, box: Box, stage: Stage): Body & { grounded: boolean } {
+  const { halfWidth, height } = box;
   let { x, y, vx, vy } = body;
 
   if (vx !== 0) {
@@ -1216,23 +1309,86 @@ function carried(body: Body, stage: Stage): Body & { grounded: boolean } {
 }
 
 /**
+ * An enemy one step later. It walks the way it faces and turns round at
+ * whatever would stop it or drop it: something solid, the end of what it
+ * stands on, a spike. It knows nothing of the player.
+ */
+function walkedOn(enemy: StageEnemy, stage: Stage): StageEnemy {
+  const P = STAGE_PHYSICS;
+  const way = enemy.facing === "right" ? 1 : -1;
+  const body = carried(
+    {
+      x: enemy.x,
+      y: enemy.y,
+      vx: way * P.enemy,
+      vy: Math.min(P.maxFall, enemy.vy + P.gravity * STAGE_STEP_SECONDS),
+    },
+    ENEMY_BOX,
+    stage,
+  );
+
+  // Stopped, it has walked into something. On the ground, it looks at the
+  // square its front is about to be over. In the air it only falls.
+  let turns = body.vx === 0;
+  if (!turns && body.grounded) {
+    const ahead = Math.floor(body.x + way * (ENEMY_BOX.halfWidth + LOOK_AHEAD));
+    const under = Math.floor(body.y + EDGE);
+    turns = !solidAt(stage, ahead, under) || kindAt(stage, ahead, under - 1) === "spike";
+  }
+  const back: Facing = enemy.facing === "right" ? "left" : "right";
+  return { id: enemy.id, x: body.x, y: body.y, vy: body.vy, facing: turns ? back : enemy.facing };
+}
+
+/** A player and the hearts they have, while a step works out what has hurt them. */
+interface Hurt {
+  player: StagePlayer;
+  hearts: number;
+}
+
+/**
+ * After something has hurt the player: a heart fewer, and thrown away from it
+ * and up. A player nothing can hurt yet comes back as they were, so whatever
+ * hurts first on a step is all that hurts on it.
+ */
+function hurt({ player, hearts }: Hurt, away: -1 | 1): Hurt {
+  if (player.invincible > 0) return { player, hearts };
+  const P = STAGE_PHYSICS;
+  return {
+    hearts: hearts - 1,
+    player: {
+      ...player,
+      vx: away * P.knockBack,
+      vy: -P.knockUp,
+      grounded: false,
+      stunned: P.stun,
+      invincible: P.invincible,
+    },
+  };
+}
+
+/**
  * The world one step later.
  *
- * It takes a run that is still going on: one that has been cleared has no
- * next step, and handing it one does not compile. The world it is given is
- * left as it was, and the next one is a new value.
+ * It takes a run that is still going on: one that has been cleared or lost
+ * has no next step, and handing it one does not compile. The world it is
+ * given is left as it was, and the next one is a new value.
  *
  * How a jump feels is all in here. A screen says what is held and knows
  * nothing of the rest: that the height of a jump follows how long the button
  * is held, that a jump is still taken just after a ledge, and that one asked
  * for just before landing is taken on landing.
+ *
+ * Nothing is said of what happened on the step. A star that was taken, a
+ * heart that was lost and an enemy that is gone are all read off the world.
  */
 export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage): AnyStageWorld {
   const P = STAGE_PHYSICS;
   const dt = STAGE_STEP_SECONDS;
   const was = world.player;
 
-  const want = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  // Thrown by what hurt them, a player steers nothing until it wears off.
+  const stunned = was.stunned > 0;
+  const want = stunned ? 0 : (input.right ? 1 : 0) - (input.left ? 1 : 0);
   let vx = was.vx;
   if (want !== 0) {
     const turning = was.grounded && was.vx * want < 0;
@@ -1246,51 +1402,131 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
   let coyote = was.grounded ? P.coyote : Math.max(0, was.coyote - 1);
   let buffer = input.jump && !was.held ? P.buffer : Math.max(0, was.buffer - 1);
   let vy = was.vy;
-  if (buffer > 0 && coyote > 0) {
+  if (buffer > 0 && coyote > 0 && !stunned) {
     vy = -P.jump;
     // Both are spent, so that one press is one jump and one ledge is one jump.
     buffer = 0;
     coyote = 0;
   }
-  if (!input.jump && vy < -P.cut) vy = -P.cut;
+  // Not while stunned: the button is not what threw them up.
+  if (!input.jump && !stunned && vy < -P.cut) vy = -P.cut;
   vy = Math.min(P.maxFall, vy + P.gravity * dt);
 
-  const body = carried({ x: was.x, y: was.y, vx, vy }, stage);
-  const player: StagePlayer = {
+  const body = carried({ x: was.x, y: was.y, vx, vy }, PLAYER_BOX, stage);
+  const moved: StagePlayer = {
     ...body,
     facing: want > 0 ? "right" : want < 0 ? "left" : was.facing,
     coyote,
     buffer,
     held: input.jump,
     walked: body.grounded ? was.walked + Math.abs(body.vx) * dt : was.walked,
+    stunned: Math.max(0, was.stunned - 1),
+    invincible: Math.max(0, was.invincible - 1),
   };
   const steps = world.steps + 1;
-
   const { halfWidth, height } = PLAYER_BOX;
+
+  // Somewhere to be put back to is a square with ground right under the
+  // middle of the body. On the lip of a ledge the middle is already past it.
+  // Not among spikes, and not where they were thrown or put back a moment ago.
+  const middle = Math.floor(body.x);
+  const under = Math.floor(body.y + EDGE);
+  const standsOnIt =
+    body.grounded &&
+    moved.invincible === 0 &&
+    solidAt(stage, middle, under) &&
+    kindAt(stage, middle, under - 1) !== "spike";
+  const safe = standsOnIt ? { x: middle + 0.5, y: body.y } : world.safe;
+
+  const enemies = world.enemies
+    .map((enemy) => walkedOn(enemy, stage))
+    // One that has fallen out of the stage is gone. Nothing puts an enemy back.
+    .filter((enemy) => enemy.y - ENEMY_BOX.height <= stage.height + 2);
+
+  // The squares the body is in, and what they are made of.
+  const squares: { column: number; row: number; kind: StageTileKind }[] = [];
+  for (let row = Math.floor(body.y - height); row <= Math.floor(body.y - EDGE); row++) {
+    for (
+      let column = Math.floor(body.x - halfWidth);
+      column <= Math.floor(body.x + halfWidth);
+      column++
+    ) {
+      squares.push({ column, row, kind: kindAt(stage, column, row) });
+    }
+  }
+
+  // The same list for as long as no star is taken, so that whoever draws the
+  // stars can tell by looking at it whether there is anything to draw again.
+  let taken = world.taken;
+  for (const { column, row, kind } of squares) {
+    const at = row * stage.width + column;
+    if (kind === "star" && !taken.includes(at)) taken = [...taken, at];
+  }
+
   const { goal } = stage;
   const touchesGoal =
     body.x + halfWidth > goal.x &&
     body.x - halfWidth < goal.x + 1 &&
     body.y > goal.y &&
     body.y - height < goal.y + 1;
-  if (touchesGoal) return { status: "cleared", steps, player, safe: world.safe };
-
-  // The head is more than a tile below the bottom of the stage: back to where they last stood.
-  if (body.y - height > stage.height + 1) {
-    const { safe } = world;
-    return {
-      status: "playing",
-      steps,
-      // On the ground: `safe` is only ever the top of a square that is solid.
-      player: { ...player, x: safe.x, y: safe.y, vx: 0, vy: 0, grounded: true },
-      safe,
-    };
+  // Before anything can hurt: a run that reaches the goal is cleared, whatever else is there.
+  if (touchesGoal) {
+    return { status: "cleared", steps, player: moved, safe, hearts: world.hearts, taken, enemies };
   }
 
-  // Somewhere to be put back to is a square with ground right under the
-  // middle of the body. On the lip of a ledge the middle is already past it.
-  const column = Math.floor(body.x);
-  const standsOnIt = body.grounded && solidAt(stage, column, Math.floor(body.y + EDGE));
-  const safe = standsOnIt ? { x: column + 0.5, y: body.y } : world.safe;
-  return { status: "playing", steps, player, safe };
+  let now: Hurt = { player: moved, hearts: world.hearts };
+
+  for (const { column, row, kind } of squares) {
+    const inThePoints =
+      kind === "spike" &&
+      body.x + halfWidth > column + SPIKE.inset &&
+      body.x - halfWidth < column + 1 - SPIKE.inset &&
+      body.y > row + SPIKE.top;
+    if (!inThePoints) continue;
+    // Back the way they came, or, standing still, back from the way they face.
+    const { vx: along, facing } = now.player;
+    now = hurt(now, along > 0 ? -1 : along < 0 ? 1 : facing === "right" ? -1 : 1);
+  }
+
+  const walking: StageEnemy[] = [];
+  for (const enemy of enemies) {
+    const { player } = now;
+    const touching =
+      Math.abs(player.x - enemy.x) < halfWidth + ENEMY_BOX.halfWidth &&
+      player.y > enemy.y - ENEMY_BOX.height &&
+      player.y - height < enemy.y;
+    // Come down on, with the soles no lower than its middle when the step began: the enemy is gone.
+    if (touching && vy > 0 && was.y <= enemy.y - ENEMY_BOX.height / 2) {
+      // No jump off the ledge they left a moment ago: the bounce is the jump.
+      now = {
+        hearts: now.hearts,
+        player: { ...player, vy: -P.bounce, grounded: false, coyote: 0 },
+      };
+      continue;
+    }
+    walking.push(enemy);
+    if (touching) now = hurt(now, player.x < enemy.x ? -1 : 1);
+  }
+
+  // The head is more than a tile below the bottom of the stage. A fall costs
+  // a heart whatever else is going on, and then it is back to where they last stood.
+  const fell = body.y - height > stage.height + 1;
+  const hearts = fell ? now.hearts - 1 : now.hearts;
+  if (hearts <= 0) {
+    return { status: "lost", steps, player: now.player, safe, hearts: 0, taken, enemies: walking };
+  }
+  const player: StagePlayer = fell
+    ? {
+        ...now.player,
+        x: safe.x,
+        y: safe.y,
+        vx: 0,
+        vy: 0,
+        // On the ground: `safe` is only ever the top of a square that is solid.
+        grounded: true,
+        stunned: 0,
+        invincible: P.invincible,
+      }
+    : now.player;
+  return { status: "playing", steps, player, safe, hearts, taken, enemies: walking };
 }
