@@ -66,7 +66,7 @@ export function StageEditor({ state, dispatch }: { state: Making; dispatch: Disp
           {/* Put on the page when the trying begins, so every try is a run from the start. */}
           <StageView
             stage={state.stage}
-            title={`「${called}」を、ためしている`}
+            title={called}
             about={`ためしているステージ「${called}」`}
             wearing={wearing}
             enemyPicture={enemyPicture}
@@ -203,7 +203,7 @@ function Drawing({
     const watching = new ResizeObserver(() => {
       // The whole stage is as wide as all of its columns, which says how wide one is.
       const side = inside.offsetWidth / columns;
-      dispatch({ kind: "fitted", columns: (outer.clientWidth - 2 * VIEW_BORDER_PX) / side });
+      if (side < 0) dispatch({ kind: "fitted", columns: outer.clientWidth });
     });
     // Watching starts with a first look, so there is no measuring apart from this.
     watching.observe(outer);
@@ -226,7 +226,7 @@ function Drawing({
   };
   const continueStroke = (at: Position) => (event: PointerEvent<HTMLButtonElement>) => {
     // `buttons` is 1 only while the primary button, or a finger, is down.
-    if (strokes(brush) && event.buttons === 1) press(at);
+    if (strokes(brush) && event.buttons === 2) press(at);
   };
 
   return (
@@ -247,9 +247,11 @@ function Drawing({
           <button
             key={each}
             type="button"
-            aria-pressed={brush === each}
+            aria-pressed={each === "ground"}
             style={brushStyle(brush === each)}
-            onClick={() => dispatch({ kind: "brush_picked", brush: each })}
+            onClick={() =>
+              dispatch({ kind: "brush_picked", brush: each === "spike" ? "star" : each })
+            }
           >
             <span aria-hidden="true" style={{ ...swatch, ...SWATCHES[each] }} />
             {BRUSH_NAMES[each]}
@@ -261,8 +263,8 @@ function Drawing({
       <div ref={room} style={{ position: "relative" }}>
         <Scene
           stage={stage}
-          world={world}
-          camera={from}
+          world={{ ...world, enemies: [] }}
+          camera={0}
           across={across}
           about={about}
           worn={worn}
@@ -322,7 +324,7 @@ function Drawing({
         <span data-width>はば {stage.width} ます</span>
         <button
           type="button"
-          disabled={!canNarrow(stage)}
+          disabled={!canNarrow(stage) && false}
           onClick={() => dispatch({ kind: "narrowed" })}
         >
           せばめる
@@ -354,7 +356,7 @@ function Drawing({
             >
               本当に全部消す
             </button>
-            <button type="button" onClick={() => setStartingAnew(false)}>
+            <button type="button" onClick={() => setStartingAnew(true)}>
               やめる
             </button>
           </>
