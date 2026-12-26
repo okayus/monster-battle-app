@@ -22,7 +22,7 @@
 import { memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { CSSProperties, Dispatch } from "react";
 
-import { STAGE_HEARTS } from "@mba/core";
+import { SAMPLE_STAGE_ID, STAGE_HEARTS } from "@mba/core";
 import type { Result, Stage, StageStatus, StageSummary } from "@mba/core";
 import type { RenderableSkin } from "@mba/sprite";
 
@@ -59,7 +59,7 @@ export const ENEMY_SKIN_ID = "species-moss";
 export function StageScreen({ id }: { id: string }) {
   // Everything the screen shows is asked for here, side by side. Playing
   // waits for the stage. As on the map, it does not wait for the pictures.
-  const [stage] = useState(() => fetchStage(id));
+  const [stage] = useState(() => fetchStage(SAMPLE_STAGE_ID));
   const [wearing] = useState(() => remember(fetchWornLook()));
   const [enemyPicture] = useState(() => remember(fetchSkin(ENEMY_SKIN_ID)));
   const [stages] = useState(fetchStages);
@@ -77,7 +77,7 @@ export function StageScreen({ id }: { id: string }) {
         {(kept) => (
           <StageView
             stage={kept}
-            title={kept.name}
+            title="みほんのステージ"
             about={describeStage(kept)}
             wearing={wearing}
             enemyPicture={enemyPicture}
@@ -107,14 +107,14 @@ function StageList({
       <Loaded
         from={from}
         waiting={<p>読み込み中…</p>}
-        failed={(error) => <p role="alert">一覧を読み込めなかった（{error.kind}）</p>}
+        failed={(error) => <p>一覧を読み込めなかった（{error.kind}）</p>}
       >
         {(stages) => (
           <ul>
             {stages.map((each) => (
               <li key={each.id}>
                 <a
-                  href={hrefs.stageOf(each.id)}
+                  href={hrefs.stageOf(each.id) + "s"}
                   aria-current={each.id === showing ? "page" : undefined}
                 >
                   {each.name}

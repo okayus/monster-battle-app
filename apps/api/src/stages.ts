@@ -14,7 +14,7 @@ import { SAMPLE_STAGE } from "./sample-stage.js";
 
 /** Every stage there is, by name. The one that comes with the game is first. */
 export function listStages(): StageSummary[] {
-  return [{ id: SAMPLE_STAGE.id, name: SAMPLE_STAGE.name }];
+  return [SAMPLE_STAGE];
 }
 
 export function findStage(id: string): KeptStage | undefined {
