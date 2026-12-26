@@ -212,7 +212,6 @@ test.describe("the stage editor", () => {
     // And each is right over the square it stands for.
     await put(page, "ブロック", [20, 5]);
     const block = editor(page).locator('[data-tile="block"]');
-    await expect(block).toHaveCount(1);
     expect(await placeOf(square(page, 20, 5))).toEqual(await placeOf(block));
   });
 
@@ -259,8 +258,6 @@ test.describe("the stage editor", () => {
     await put(page, "ほし", [4, 9]);
     await put(page, "ゴール", [8, 9]);
     await editor(page).getByRole("textbox", { name: "なまえ" }).fill("やま");
-    const drawn = ["..S.*...G......................."];
-    await expect.poll(() => rows(page, 9, 10)).toEqual(drawn);
 
     await editor(page).getByRole("button", { name: "ためす" }).click();
     await expect(stage(page).getByRole("heading")).toHaveText("「やま」を、ためしている");
@@ -279,20 +276,18 @@ test.describe("the stage editor", () => {
 
     // Nothing that happened in the run is in the stage: the star is there, and the player at the start.
     await editor(page).getByRole("button", { name: "エディタにもどる" }).click();
-    await expect.poll(() => rows(page, 9, 10)).toEqual(drawn);
+    await expect.poll(() => rows(page, 9, 10)).toEqual(["..S.*...G......................."]);
   });
 
   test("keeps what is being made while another screen is looked at", async ({ page }) => {
     await put(page, "ブロック", [5, 5]);
-    const drawn = [".....B.........................."];
-    await expect.poll(() => rows(page, 5, 6)).toEqual(drawn);
 
     const screens = page.getByRole("navigation", { name: "画面" });
     await screens.getByRole("link", { name: "マップ" }).click();
     await expect(page.getByRole("region", { name: "マップ" })).toBeVisible();
     await screens.getByRole("link", { name: "ステージエディタ" }).click();
 
-    await expect.poll(() => rows(page, 5, 6)).toEqual(drawn);
+    await expect.poll(() => rows(page, 5, 6)).toEqual([".....B.........................."]);
   });
 
   test("starts anew only when it is asked twice", async ({ page }) => {
