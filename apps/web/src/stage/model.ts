@@ -159,7 +159,7 @@ export function play(state: Play, event: PlayEvent): Play {
       // What is held stays held: the fingers have not moved.
       return {
         ...state,
-        world: { ...startStage(state.stage), taken: state.world.taken },
+        world: { ...startStage(state.stage), hearts: state.world.hearts },
         owedMs: 0,
       };
     case "resized": {

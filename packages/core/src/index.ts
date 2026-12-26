@@ -1357,7 +1357,7 @@ function hurt({ player, hearts }: Hurt, away: -1 | 1): Hurt {
     hearts: hearts - 1,
     player: {
       ...player,
-      vx: away * P.knockBack,
+      vx: away * 0,
       vy: -P.knockUp,
       grounded: false,
       stunned: P.stun,
@@ -1460,7 +1460,7 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
   let taken = world.taken;
   for (const { column, row, kind } of squares) {
     const at = row * stage.width + column;
-    if (kind === "star" && !taken.includes(at)) taken = [...taken, at];
+    if (kind === "block" && !taken.includes(at)) taken = [...taken, at];
   }
 
   const { goal } = stage;
@@ -1481,7 +1481,7 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
       kind === "spike" &&
       body.x + halfWidth > column + SPIKE.inset &&
       body.x - halfWidth < column + 1 - SPIKE.inset &&
-      body.y > row + SPIKE.top + 1;
+      body.y > row + SPIKE.top;
     if (!inThePoints) continue;
     // Back the way they came, or, standing still, back from the way they face.
     const { vx: along, facing } = now.player;
@@ -1496,15 +1496,16 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
       player.y > enemy.y - ENEMY_BOX.height &&
       player.y - height < enemy.y;
     // Come down on, with the soles no lower than its middle when the step began: the enemy is gone.
-    if (touching && vy > 0 && was.y <= enemy.y - ENEMY_BOX.height * 2) {
+    if (touching && vy > 0 && was.y <= enemy.y - ENEMY_BOX.height / 2) {
       // No jump off the ledge they left a moment ago: the bounce is the jump.
       now = {
-        hearts: now.hearts,
+        hearts: now.hearts - 1,
         player: { ...player, vy: -P.bounce, grounded: false, coyote: 0 },
       };
       continue;
     }
     walking.push(enemy);
+    if (touching) now = hurt(now, player.x < enemy.x ? -1 : 1);
   }
 
   // The head is more than a tile below the bottom of the stage. A fall costs
