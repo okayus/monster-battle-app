@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RIGS, poseAt } from "@mba/sprite";
+import { RIGS, poseAt, poseInAir } from "@mba/sprite";
 import type { Pose } from "@mba/sprite";
 
 import { poseIn } from "./stance.js";
@@ -49,6 +49,14 @@ describe("poseIn", () => {
     const pose = poseIn(RIG, { kind: "flinching", phase: 0.15 });
     expect(parts(pose)).toEqual(parts(poseAt(RIG, "hurt", 0.15)));
     expect(parts(pose)).not.toEqual(parts(poseAt(RIG, "attack", 0.15)));
+  });
+
+  it("is held in the air as the rig says, as far through as the rise or the fall has got", () => {
+    const pose = poseIn(RIG, { kind: "airborne", phase: 0.25 });
+    expect(parts(pose)).toEqual(parts(poseInAir(RIG, 0.25)));
+    expect(parts(pose)).not.toEqual(parts(poseInAir(RIG, 0.75)));
+    // And that is none of the clips: at the same place in the walk, the arms are down.
+    expect(parts(pose)).not.toEqual(parts(poseAt(RIG, "walk", 0.25)));
   });
 
   it("has no pose for a figure that is down, which is not the same as standing at rest", () => {

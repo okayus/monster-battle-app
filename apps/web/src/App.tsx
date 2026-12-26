@@ -6,10 +6,11 @@
  *   settings — account / preferences, and the entry point to the skin editor
  *   editor   — the dot-art editor that produces a skin
  *
- * Six slices are wired up so far: the map you can walk on, battles against
- * what lives in the grass, the monsters you own, the two editors that produce
- * a skin — one paints dots, one draws lines — and choosing what to wear. See
- * docs/05-roadmap.md for the order they were built in.
+ * Seven slices are wired up so far: the map you can walk on, battles against
+ * what lives in the grass, the monsters you own, a stage you run and jump
+ * through, the two editors that produce a skin — one paints dots, one draws
+ * lines — and choosing what to wear. See docs/05-roadmap.md for the order
+ * they were built in.
  */
 
 import { useState, useSyncExternalStore } from "react";
@@ -30,6 +31,7 @@ import { PenEditor } from "./pen/PenEditor.js";
 import { hrefs, parseRoute } from "./route.js";
 import type { Route } from "./route.js";
 import { SavedSkin } from "./SavedSkin.js";
+import { StageScreen } from "./stage/StageScreen.js";
 
 function subscribeToHash(onChange: () => void): () => void {
   window.addEventListener("hashchange", onChange);
@@ -103,6 +105,9 @@ export function App() {
         <a href={hrefs.monsters} aria-current={route.screen === "monsters" ? "page" : undefined}>
           なかま
         </a>
+        <a href={hrefs.stage} aria-current={route.screen === "stage" ? "page" : undefined}>
+          ステージ
+        </a>
         <a href={hrefs.look} aria-current={route.screen === "look" ? "page" : undefined}>
           きがえ
         </a>
@@ -122,6 +127,8 @@ export function App() {
       {route.screen === "battle" && <BattleScreen key={route.battleId} id={route.battleId} />}
 
       {route.screen === "monsters" && <MonstersScreen />}
+
+      {route.screen === "stage" && <StageScreen />}
 
       {route.screen === "look" && <LookScreen />}
 

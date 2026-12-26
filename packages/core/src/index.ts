@@ -984,3 +984,313 @@ export interface WearableSkin {
   /** True if the player asking drew it. */
   mine: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// Stages
+//
+// A stage is seen from the side: a player runs along it and jumps. It is not a
+// map, which is seen from above and walked a tile at a time.
+//
+// One function moves a stage on, by a step of a fixed length, and it reads
+// neither a clock nor a random number. What was held down on each step decides
+// everything, so a run can be replayed from its inputs, here or on a server.
+// The world it works on is numbers, booleans and names and nothing else, so
+// two worlds can be compared, and one can be written down as JSON.
+// ---------------------------------------------------------------------------
+
+/** What a square of a stage is made of. The names are the stored ids, as a map's are. */
+export const STAGE_TILE_KINDS = ["empty", "ground", "block"] as const;
+export type StageTileKind = (typeof STAGE_TILE_KINDS)[number];
+
+/** Whether each kind stops a body. A Record, for the reason `WALKABLE` is one. */
+const SOLID: Record<StageTileKind, boolean> = {
+  empty: false,
+  ground: true,
+  block: true,
+};
+
+/**
+ * `tiles` is flat and row-major, like a map's and for the same reason: the
+ * square at (x, y) is `tiles[y * width + x]`.
+ *
+ * Where a run starts and ends are positions beside the squares, not kinds of
+ * square. A stage with two starts, or with none, then has no way to be
+ * written down.
+ */
+export interface Stage {
+  width: number;
+  height: number;
+  tiles: readonly StageTileKind[];
+  /** The square the player starts in, with their soles on its bottom edge. */
+  start: Position;
+  /** The square that ends the run for a player who touches it. */
+  goal: Position;
+}
+
+/**
+ * Whether the square in a column and a row stops a body.
+ *
+ * Past the left and the right edge everything does, so a stage has walls at
+ * its sides. Above the top and below the bottom nothing does: a jump may
+ * leave the picture, and a pit is a way out of the stage.
+ */
+function solidAt(stage: Stage, column: number, row: number): boolean {
+  if (column < 0 || column >= stage.width) return true;
+  if (row < 0 || row >= stage.height) return false;
+  const kind = stage.tiles[row * stage.width + column];
+  return kind !== undefined && SOLID[kind];
+}
+
+/** How long one step is. A screen draws a frame less often than this, and steps as often as it takes. */
+export const STAGE_STEP_SECONDS = 1 / 120;
+
+/**
+ * How a player moves. Lengths are in tiles, times in seconds, and the two
+ * counts in steps.
+ *
+ * They are here and not in a stage, so that a stage cannot be made easier or
+ * harder by anything but its squares.
+ */
+export const STAGE_PHYSICS = {
+  /** The fastest a player runs. */
+  run: 7.5,
+  /** How fast a run picks up, on the ground and in the air. */
+  accel: 55,
+  airAccel: 34,
+  /** How fast a run dies away on the ground once nothing is held. Turning round adds it to `accel`. */
+  friction: 60,
+  gravity: 56,
+  /** The speed a jump leaves the ground at. It rises `jump² / (2 × gravity)`: 3.3 tiles. */
+  jump: 19.2,
+  /** The speed a jump is cut down to when the button is let go on the way up. */
+  cut: 7,
+  maxFall: 24,
+  /**
+   * What `coyote` is on the ground. Each step off it takes one away, and a
+   * jump is still taken while any is left: for 11 steps after a ledge.
+   */
+  coyote: 12,
+  /**
+   * What `buffer` is on the step the button goes down. Each step after takes
+   * one away, and the jump is taken on the first of them that has ground to
+   * take it from: up to 14 steps later.
+   */
+  buffer: 15,
+} as const;
+
+/**
+ * The room a player takes up: `halfWidth` to each side of the middle, and
+ * `height` up from the soles. One box for every player, whatever they wear,
+ * so that a stage is as hard for one drawing as for another.
+ */
+export const PLAYER_BOX = { halfWidth: 0.3, height: 1.6 } as const;
+
+/**
+ * How far inside its own edge a body is taken to end. A body that stands
+ * exactly on the top of a square is then not also in that square, and one that
+ * has been pushed out of a wall is not found in it again on the next step.
+ */
+const EDGE = 1e-4;
+
+export type Facing = "left" | "right";
+
+export interface StagePlayer {
+  /** The middle of the body, in tiles from the left edge of the stage. */
+  x: number;
+  /** The soles, in tiles from the top edge. y grows downwards, as on a map. */
+  y: number;
+  /** Tiles a second. A positive `vy` is a fall. */
+  vx: number;
+  vy: number;
+  /** Whether the last step ended with the soles on something. */
+  grounded: boolean;
+  facing: Facing;
+  /** See `STAGE_PHYSICS.coyote`. */
+  coyote: number;
+  /** See `STAGE_PHYSICS.buffer`. */
+  buffer: number;
+  /** Whether the jump button was down on the last step. A jump is asked for by its going down. */
+  held: boolean;
+  /**
+   * How far the player has gone along the ground, in tiles, either way. A
+   * screen takes the place in a stride from it, so that the feet keep pace
+   * with the ground whatever the speed.
+   */
+  walked: number;
+}
+
+export type StageStatus = "playing" | "cleared";
+
+/** A run through a stage at one point of it. The status is in the type, as a battle's is. */
+export interface StageWorld<S extends StageStatus> {
+  status: S;
+  /** How many steps have been taken. */
+  steps: number;
+  player: StagePlayer;
+  /** Where a player who falls out of the stage is put back: the last place they stood. */
+  safe: Position;
+}
+
+export type PlayingWorld = StageWorld<"playing">;
+export type ClearedWorld = StageWorld<"cleared">;
+
+/** A run at whatever point it is. Look at `status` before stepping it, as with `BattleState`. */
+export type AnyStageWorld = PlayingWorld | ClearedWorld;
+
+/** What is held down during a step. */
+export interface StageInput {
+  left: boolean;
+  right: boolean;
+  jump: boolean;
+}
+
+export function startStage(stage: Stage): PlayingWorld {
+  const x = stage.start.x + 0.5;
+  const y = stage.start.y + 1;
+  return {
+    status: "playing",
+    steps: 0,
+    player: {
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      grounded: solidAt(stage, stage.start.x, stage.start.y + 1),
+      facing: "right",
+      coyote: 0,
+      buffer: 0,
+      held: false,
+      walked: 0,
+    },
+    safe: { x, y },
+  };
+}
+
+interface Body {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
+
+/**
+ * A body after one step at its speed, stopped by whatever is solid: along the
+ * ground first, then up or down. Whether it came to rest on something is
+ * worked out here and nowhere else, on every step, by letting it fall.
+ */
+function carried(body: Body, stage: Stage): Body & { grounded: boolean } {
+  const { halfWidth, height } = PLAYER_BOX;
+  let { x, y, vx, vy } = body;
+
+  if (vx !== 0) {
+    x += vx * STAGE_STEP_SECONDS;
+    const top = Math.floor(y - height + EDGE);
+    const bottom = Math.floor(y - EDGE);
+    const column = Math.floor(vx > 0 ? x + halfWidth : x - halfWidth);
+    for (let row = top; row <= bottom; row++) {
+      if (!solidAt(stage, column, row)) continue;
+      x = vx > 0 ? column - halfWidth - EDGE : column + 1 + halfWidth + EDGE;
+      vx = 0;
+      break;
+    }
+  }
+
+  y += vy * STAGE_STEP_SECONDS;
+  let grounded = false;
+  const left = Math.floor(x - halfWidth + EDGE);
+  const right = Math.floor(x + halfWidth - EDGE);
+  const row = Math.floor(vy >= 0 ? y : y - height);
+  for (let column = left; column <= right; column++) {
+    if (!solidAt(stage, column, row)) continue;
+    if (vy >= 0) {
+      y = row;
+      grounded = true;
+    } else {
+      y = row + 1 + height + EDGE;
+    }
+    vy = 0;
+    break;
+  }
+
+  return { x, y, vx, vy, grounded };
+}
+
+/**
+ * The world one step later.
+ *
+ * It takes a run that is still going on: one that has been cleared has no
+ * next step, and handing it one does not compile. The world it is given is
+ * left as it was, and the next one is a new value.
+ *
+ * How a jump feels is all in here. A screen says what is held and knows
+ * nothing of the rest: that the height of a jump follows how long the button
+ * is held, that a jump is still taken just after a ledge, and that one asked
+ * for just before landing is taken on landing.
+ */
+export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage): AnyStageWorld {
+  const P = STAGE_PHYSICS;
+  const dt = STAGE_STEP_SECONDS;
+  const was = world.player;
+
+  const want = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  let vx = was.vx;
+  if (want !== 0) {
+    const turning = was.grounded && was.vx * want < 0;
+    const push = (was.grounded ? P.accel : P.airAccel) + (turning ? P.friction : 0);
+    vx = Math.min(P.run, Math.max(-P.run, was.vx + want * push * dt));
+  } else if (was.grounded) {
+    const drag = P.friction * dt;
+    vx = Math.abs(was.vx) <= drag ? 0 : was.vx - Math.sign(was.vx) * drag;
+  }
+
+  let coyote = was.grounded ? P.coyote : Math.max(0, was.coyote - 1);
+  let buffer = input.jump && !was.held ? P.buffer : Math.max(0, was.buffer - 1);
+  let vy = was.vy;
+  if (buffer > 0 && coyote > 0) {
+    vy = -P.jump;
+    // Both are spent, so that one press is one jump and one ledge is one jump.
+    buffer = 0;
+    coyote = 0;
+  }
+  if (!input.jump && vy < -P.cut) vy = -P.cut;
+  vy = Math.min(P.maxFall, vy + P.gravity * dt);
+
+  const body = carried({ x: was.x, y: was.y, vx, vy }, stage);
+  const player: StagePlayer = {
+    ...body,
+    facing: want > 0 ? "right" : want < 0 ? "left" : was.facing,
+    coyote,
+    buffer,
+    held: input.jump,
+    walked: body.grounded ? was.walked + Math.abs(body.vx) * dt : was.walked,
+  };
+  const steps = world.steps + 1;
+
+  const { halfWidth, height } = PLAYER_BOX;
+  const { goal } = stage;
+  const touchesGoal =
+    body.x + halfWidth > goal.x &&
+    body.x - halfWidth < goal.x + 1 &&
+    body.y > goal.y &&
+    body.y - height < goal.y + 1;
+  if (touchesGoal) return { status: "cleared", steps, player, safe: world.safe };
+
+  // The head is more than a tile below the bottom of the stage: back to where they last stood.
+  if (body.y - height > stage.height + 1) {
+    const { safe } = world;
+    return {
+      status: "playing",
+      steps,
+      // On the ground: `safe` is only ever the top of a square that is solid.
+      player: { ...player, x: safe.x, y: safe.y, vx: 0, vy: 0, grounded: true },
+      safe,
+    };
+  }
+
+  // Somewhere to be put back to is a square with ground right under the
+  // middle of the body. On the lip of a ledge the middle is already past it.
+  const column = Math.floor(body.x);
+  const standsOnIt = body.grounded && solidAt(stage, column, Math.floor(body.y + EDGE));
+  const safe = standsOnIt ? { x: column + 0.5, y: body.y } : world.safe;
+  return { status: "playing", steps, player, safe };
+}

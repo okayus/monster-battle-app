@@ -19,6 +19,7 @@ import {
   POND_GRASS,
   RIG_SLOTS,
   arena,
+  changesIn,
   closeArenas,
   drawBars,
   drawLines,
@@ -26,8 +27,12 @@ import {
   drawWithPen,
   dressSpecies,
   failOnPageErrors,
+  framesOf,
+  matrixIn,
   rest,
   standAt,
+  swingsIn,
+  turnIn,
   visit,
   wear,
   worn,
@@ -267,65 +272,10 @@ function wardrobe(page: Page): Locator {
   return page.getByRole("region", { name: "きがえ" });
 }
 
-/**
- * The `transform` of each of some elements, in every frame the page draws for
- * a while: null where an element has none, or is not there.
- *
- * Read inside the page, frame by frame. A stride is over in half a second,
- * and a question asked from out here now and then could miss all of it.
- */
-async function framesOf(
-  page: Page,
-  selectors: readonly string[],
-  ms: number,
-): Promise<(string | null)[][]> {
-  return page.evaluate(
-    ({ selectors, ms }: { selectors: string[]; ms: number }) =>
-      new Promise<(string | null)[][]>((resolve) => {
-        const frames: (string | null)[][] = [];
-        const start = performance.now();
-        const look = (now: number): void => {
-          frames.push(
-            selectors.map(
-              (selector) => document.querySelector(selector)?.getAttribute("transform") ?? null,
-            ),
-          );
-          if (now - start < ms) requestAnimationFrame(look);
-          else resolve(frames);
-        };
-        requestAnimationFrame(look);
-      }),
-    { selectors: [...selectors], ms },
-  );
-}
-
-/** The six numbers of a `transform` that `framesOf` read. No transform moves nothing. */
-function matrixIn(transform: string | null): number[] {
-  if (transform === null) return [1, 0, 0, 1, 0, 0];
-  return transform.slice("matrix(".length, -1).split(" ").map(Number);
-}
-
-/** How far a transform turns what it moves, in degrees, clockwise. */
-function turnIn(transform: string | null): number {
-  const [a = 1, b = 0] = matrixIn(transform);
-  return (Math.atan2(b, a) * 180) / Math.PI;
-}
-
 /** Where a transform puts a point of the canvas. */
 function movedBy(transform: string | null, [x, y]: Spot): Spot {
   const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = matrixIn(transform);
   return [a * x + c * y + e, b * x + d * y + f];
-}
-
-/** The swings in a run of turns, in the order they came: "+" clockwise, "-" the other way. */
-function swingsIn(turns: readonly number[]): string {
-  let swings = "";
-  for (const turn of turns) {
-    if (Math.abs(turn) < 5) continue;
-    const way = turn > 0 ? "+" : "-";
-    if (!swings.endsWith(way)) swings += way;
-  }
-  return swings;
 }
 
 /** What a monster's body turns about: the ground under it. */
@@ -354,33 +304,6 @@ function moves(page: Page): Locator {
 const BODIES = ["こちら", "あいて"].map(
   (side) => `[role="group"][aria-label="${side}"] g[data-part="body"]`,
 );
-
-/** What changes in an element and under it over a while, as `kind:tag:attribute`, each once. */
-async function changesIn(element: Locator, ms: number): Promise<string[]> {
-  return element.evaluate(
-    (root, ms) =>
-      new Promise<string[]>((resolve) => {
-        const seen = new Set<string>();
-        const observer = new MutationObserver((records) => {
-          for (const record of records) {
-            const tag = record.target instanceof Element ? record.target.tagName : "#text";
-            seen.add(`${record.type}:${tag}:${record.attributeName ?? ""}`);
-          }
-        });
-        observer.observe(root, {
-          subtree: true,
-          childList: true,
-          attributes: true,
-          characterData: true,
-        });
-        setTimeout(() => {
-          observer.disconnect();
-          resolve([...seen].sort());
-        }, ms);
-      }),
-    ms,
-  );
-}
 
 test.describe("the pen editor", () => {
   test.beforeEach(async ({ page }) => {
