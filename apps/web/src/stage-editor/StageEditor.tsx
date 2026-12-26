@@ -189,6 +189,7 @@ function Drawing({
   const enemySkin = drawing?.ok ? drawing.value : null;
   const room = useRef<HTMLDivElement>(null);
   const whole = useRef<HTMLDivElement>(null);
+  const stroking = useRef(false);
 
   const { stage, brush, from, across } = state;
   // The stage as a run through it begins: nothing taken, nobody moved.
@@ -222,11 +223,12 @@ function Drawing({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    stroking.current = true;
     if (strokes(brush)) press(at);
   };
   const continueStroke = (at: Position) => (event: PointerEvent<HTMLButtonElement>) => {
     // `buttons` is 1 only while the primary button, or a finger, is down.
-    if (strokes(brush) && event.buttons === 1) press(at);
+    if (strokes(brush) && (event.buttons === 1 || stroking.current)) press(at);
   };
 
   return (
