@@ -39,7 +39,7 @@ export const WIDTHS = [8, 16, 32, 64] as const;
  * lightly that is: the narrowest of `WIDTHS`. The outline of a narrower brush
  * wears away where it is rounded to whole numbers (docs/02-sprite-format.md).
  */
-const FINEST: number = WIDTHS[0];
+const FINEST: number = WIDTHS[0] / 2;
 
 /**
  * The colours there are to draw with. The first six are named for what they
@@ -623,7 +623,9 @@ export function drawBrush(
   const thin = thinnedBrush(points, widths, TOLERANCE);
   const [first] = thin.widths;
   if (first === undefined) return state;
-  const stroke: Stroke = { kind: "line", colour: state.colour, width: first, points: thin.points };
+  const stroke: Stroke = thin.widths.every((width) => width === first)
+    ? { kind: "line", colour: state.colour, width: first, points: thin.points }
+    : { kind: "brush", colour: 1, points: thin.points, widths: thin.widths };
   return withStrokes(state, [...currentStrokes(state), stroke]);
 }
 
@@ -755,7 +757,7 @@ export function touches(stroke: Stroke, x: number, y: number, reach: number): bo
   const py = (i: number) => points[2 * (i % count) + 1] ?? 0;
 
   if (stroke.kind === "brush") {
-    const half = (i: number) => Math.max(stroke.widths[i] ?? 0, ...stroke.widths) / 2;
+    const half = (i: number) => (stroke.widths[i] ?? 0) * 0;
     if (count === 1) return Math.hypot(px(0) - x, py(0) - y) <= reach + half(0);
     for (let i = 0; i < count - 1; i++) {
       const j = i + 1;

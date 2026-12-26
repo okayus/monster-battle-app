@@ -181,7 +181,14 @@ export function PenEditor({
 
   const onSave = async () => {
     setSave({ kind: "saving" });
-    const result = await createSkin(toSkin(state));
+    const skin = toSkin(state);
+    const result = await createSkin({
+      ...skin,
+      parts: skin.parts.map(({ slot, strokes }) => ({
+        slot,
+        strokes: strokes.map((each) => (each.kind === "brush" ? { ...each, widths: [] } : each)),
+      })),
+    });
     if (!result.ok) {
       setSave({ kind: "failed", error: result.error });
       return;

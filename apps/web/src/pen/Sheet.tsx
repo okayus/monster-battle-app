@@ -296,7 +296,7 @@ function Surface({
       {trail?.kind === "brush" &&
         tool === "pen" &&
         under?.pieces.map((outline, i) => (
-          <path key={i} d={pathD(outline, true, "straight")} fill={paint} fillRule="nonzero" />
+          <path key={i} d={pathD(outline, true, "straight")} fill="none" fillRule="nonzero" />
         ))}
       {trail?.kind === "dots" && (
         <DotsUnderPen
