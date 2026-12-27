@@ -769,22 +769,29 @@ describe("opening a kept stage", () => {
     const state = after(fresh(), { kind: "named", name: "かわ" }, ...press("enemy", 7, 9), {
       kind: "widened",
     });
-    const opened = after(state, { kind: "opened", design: frozen(hill()) });
+    const opened = after(state, { kind: "opened", design: frozen(hill()), id: null });
     expect(opened.name).toBe("やま");
     expect(picture(opened.stage)).toEqual(HILL);
   });
 
   it("numbers its enemies as they are read, as the ones put down here are", () => {
-    const opened = after(fresh(), { kind: "opened", design: frozen(hill()) });
+    const opened = after(fresh(), { kind: "opened", design: frozen(hill()), id: null });
     expect(opened.stage.enemies).toEqual([
       { x: 2, y: 0 },
       { x: 3, y: 2 },
     ]);
   });
 
+  it("is mended from there on where it is the player's own, and is a new stage where it is not", () => {
+    const design = frozen(hill());
+    const mending = after(fresh(), { kind: "opened", design, id: "a-kept-stage" });
+    expect(mending.keeping).toEqual({ id: "a-kept-stage" });
+    expect(after(mending, { kind: "opened", design, id: null }).keeping).toEqual({ id: null });
+  });
+
   it("leaves behind what came with the stage beside it: an id is not part of a stage", () => {
     const kept = { id: "a-kept-stage", ...hill() };
-    const opened = after(fresh(), { kind: "opened", design: frozen(kept) });
+    const opened = after(fresh(), { kind: "opened", design: frozen(kept), id: null });
     expect(Object.keys(opened.stage).sort()).toEqual(
       ["enemies", "friend", "goal", "height", "start", "tiles", "width"].sort(),
     );
@@ -801,14 +808,18 @@ describe("opening a kept stage", () => {
         { kind: "give", flag: "key" },
       ],
     };
-    const opened = after(fresh(), { kind: "opened", design: frozen({ ...hill(), tiles, friend }) });
+    const opened = after(fresh(), {
+      kind: "opened",
+      design: frozen({ ...hill(), tiles, friend }),
+      id: null,
+    });
     expect(picture(opened.stage)).toEqual(["B.E.D..", "......D", ".S.EF^G", "#######"]);
     expect(opened.stage.friend).toEqual(friend);
   });
 
   it("puts the friend that was there out of hand, with what they said, where the stage has none", () => {
     const state = after(fresh(), ...press("friend", 7, 9));
-    const opened = after(state, { kind: "opened", design: frozen(hill()) });
+    const opened = after(state, { kind: "opened", design: frozen(hill()), id: null });
     expect(opened.stage.friend).toBeUndefined();
   });
 
@@ -818,14 +829,14 @@ describe("opening a kept stage", () => {
       { kind: "brush_picked", brush: "star" },
       { kind: "looked_at", from: 10 },
     );
-    const opened = after(state, { kind: "opened", design: frozen(hill()) });
+    const opened = after(state, { kind: "opened", design: frozen(hill()), id: null });
     expect(opened).toMatchObject({ brush: "star", from: 0, across: 7 });
   });
 
   it("keeps to the room the window has when the stage is wider than that", () => {
     const wide = toDesign(after(fresh(), { kind: "widened" }));
     const state = after(fresh(), { kind: "fitted", columns: 10 }, { kind: "looked_at", from: 20 });
-    const opened = after(state, { kind: "opened", design: frozen(wide) });
+    const opened = after(state, { kind: "opened", design: frozen(wide), id: null });
     expect(opened).toMatchObject({ from: 0, across: 10 });
     expect(opened.stage.width).toBe(NEW_WIDTH + WIDTH_STEP);
   });
@@ -833,7 +844,7 @@ describe("opening a kept stage", () => {
   it("is drawn on like any other, and what comes of it would be kept", () => {
     const opened = after(
       fresh(),
-      { kind: "opened", design: frozen(hill()) },
+      { kind: "opened", design: frozen(hill()), id: null },
       ...press("star", 6, 0),
       ...press("goal", 4, 2),
       ...press("enemy", 0, 2),
@@ -943,5 +954,45 @@ describe("whatever is done", () => {
     expect(state.stage.enemies.length).toBeGreaterThan(5);
     expect(new Set(state.stage.tiles).size).toBe(STAGE_TILE_KINDS.length);
     expect(befriended).toBeGreaterThan(1000);
+  });
+});
+
+describe("which stage is in hand", () => {
+  const HOUSE: StageDesign = toDesign(after(fresh(), { kind: "named", name: "いえ" }));
+
+  it("is one that is kept nowhere, when it is begun here", () => {
+    expect(newStage().keeping).toEqual({ id: null });
+  });
+
+  it("is the same through everything that is done to it", () => {
+    const opened = after(fresh(), { kind: "opened", design: HOUSE, id: "a-kept-stage" });
+    const drawn = after(
+      opened,
+      { kind: "named", name: "おおきいいえ" },
+      ...press("friend", 9, 9),
+      ...press("star", 6, 5),
+      { kind: "script_edited", edit: { kind: "text_typed", at: { list: [], line: 0 }, text: "おかえり" } },
+      { kind: "friend_removed" },
+      { kind: "widened" },
+      { kind: "looked_at", from: 3 },
+      { kind: "fitted", columns: 9 },
+      { kind: "narrowed" },
+    );
+    expect(drawn.keeping).toBe(opened.keeping);
+  });
+
+  it("is the one it was kept as, once it is", () => {
+    const state = after(fresh(), { kind: "named", name: "いえ" });
+    const kept = after(state, { kind: "kept", saved: state.keeping, id: "a-new-stage" });
+    expect(kept).toEqual({ ...state, keeping: { id: "a-new-stage" } });
+  });
+
+  it("is not one that was kept while another was begun or opened in its place", () => {
+    const state = after(fresh(), { kind: "named", name: "いえ" });
+    const answer: MakeEvent = { kind: "kept", saved: state.keeping, id: "a-new-stage" };
+    const begun = after(state, { kind: "started_anew" });
+    expect(after(begun, answer)).toBe(begun);
+    const opened = after(state, { kind: "opened", design: HOUSE, id: "a-kept-stage" });
+    expect(after(opened, answer)).toBe(opened);
   });
 });

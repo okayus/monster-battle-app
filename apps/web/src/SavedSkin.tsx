@@ -10,7 +10,7 @@ import type { CSSProperties } from "react";
 
 import type { Skin } from "@mba/sprite";
 
-import { fetchSkin, fetchSkinSource } from "./api.js";
+import { fetchMade, fetchSkin, fetchSkinSource } from "./api.js";
 import type { ApiError } from "./api.js";
 import { Loaded } from "./loaded.js";
 import { Playing } from "./Playing.js";
@@ -28,13 +28,18 @@ export function SavedSkin({
   onOpen,
 }: {
   id: string;
-  /** The editable form of this skin arrived, and is to be opened in an editor. */
-  onOpen: (id: string, skin: Skin) => void;
+  /**
+   * The editable form of this skin arrived, and is to be opened in an editor:
+   * to be mended, if it is the player's own.
+   */
+  onOpen: (id: string, skin: Skin, mine: boolean) => void;
 }) {
   const [drawing] = useState(() => fetchSkin(id));
+  // A drawing does not say whose it is. The list of what the player made does.
+  const [made] = useState(fetchMade);
   const [openError, setOpenError] = useState<ApiError | null>(null);
 
-  const open = async () => {
+  const open = async (mine: boolean) => {
     setOpenError(null);
     // The editable form is a separate request, made only now. Drawing never
     // needs it: what is on screen came from the render-ready form.
@@ -43,8 +48,22 @@ export function SavedSkin({
       setOpenError(source.error);
       return;
     }
-    onOpen(id, source.value);
+    onOpen(id, source.value, mine);
   };
+
+  const opener = (mine: boolean) => (
+    <>
+      <p>
+        <button type="button" onClick={() => void open(mine)}>
+          {mine ? "このスキンをなおす" : "このスキンをエディタで開く"}
+        </button>
+      </p>
+      <p>
+        開くと、いまエディタにある絵は置きかわる。
+        {mine ? "保存すると、このスキンがなおした絵に替わる。" : "保存すると新しいスキンになる。"}
+      </p>
+    </>
+  );
 
   return (
     <section aria-label="保存されたスキン">
@@ -62,12 +81,10 @@ export function SavedSkin({
             <div style={frame}>
               <Playing skin={skin} />
             </div>
-            <p>
-              <button type="button" onClick={() => void open()}>
-                このスキンをエディタで開く
-              </button>
-            </p>
-            <p>開くと、いまエディタにある絵は置きかわる。保存すると新しいスキンになる。</p>
+            {/* Not knowing whose it is, it can still be opened. What comes of it is a skin of its own. */}
+            <Loaded from={made} waiting={null} failed={() => opener(false)}>
+              {({ skins }) => opener(skins.some((skin) => skin.id === id))}
+            </Loaded>
             <p>
               このスキンは<a href={hrefs.look}>きがえ</a>で着られる。
             </p>

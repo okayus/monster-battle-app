@@ -20,8 +20,11 @@ import { CLIP_IDS, RIGS, SKIN_SPEC, phaseAt, poseAt } from "@mba/sprite";
 import type { ClipId, RenderableLineSkin, RigId } from "@mba/sprite";
 import { Sprite, useFrameTime } from "@mba/sprite-react";
 
-import { createSkin } from "../api.js";
+import { keepSkin } from "../api.js";
 import type { ApiError } from "../api.js";
+import { WhichSkin } from "../editor/WhichSkin.js";
+import { keptUnder } from "../keeping.js";
+import type { Saved } from "../keeping.js";
 import type { Unkept } from "./draft.js";
 import {
   WIDTHS,
@@ -143,7 +146,7 @@ export function PenEditor({
   onChange: (operation: (state: PenState) => PenState) => void;
   /** Why the drawing would not be there after the page was closed, or null when it would. */
   unkept: Unkept | null;
-  onSaved: (id: string) => void;
+  onSaved: (saved: Saved) => void;
 }) {
   const [showOthers, setShowOthers] = useState(true);
   /** The movement the finished picture is shown in, or null for none. It is not part of the drawing. */
@@ -183,20 +186,26 @@ export function PenEditor({
     else setStartingOver(rig);
   };
 
-  const onSave = async () => {
+  /** Saves what is drawn in the place of a skin, or as a new one. */
+  const onSave = async (from: string | null) => {
     setSave({ kind: "saving" });
-    const result = await createSkin(toSkin(state));
+    const { keeping } = state;
+    const skin = toSkin(state);
+    const result = await keepSkin(from, skin);
     if (!result.ok) {
       setSave({ kind: "failed", error: result.error });
       return;
     }
     setSave({ kind: "idle" });
-    onSaved(result.value.id);
+    const { id } = result.value;
+    onChange((s) => keptUnder(s, keeping, id));
+    onSaved({ id, from, name: skin.name });
   };
 
   return (
     <section aria-label="ペンエディタ">
       <h2>ペンエディタ</h2>
+      <WhichSkin keeping={state.keeping} />
 
       <div style={columns}>
         <div style={stack}>
@@ -292,7 +301,7 @@ export function PenEditor({
             style={row}
             onSubmit={(event) => {
               event.preventDefault();
-              if (canSave) void onSave();
+              if (canSave) void onSave(state.keeping.id);
             }}
           >
             <input
@@ -308,6 +317,11 @@ export function PenEditor({
             <button type="submit" disabled={!canSave}>
               {save.kind === "saving" ? "保存中…" : "保存"}
             </button>
+            {state.keeping.id !== null && (
+              <button type="button" disabled={!canSave} onClick={() => void onSave(null)}>
+                べつのスキンとして保存
+              </button>
+            )}
           </form>
           {save.kind === "failed" && <p role="alert">保存できなかった（{save.error.kind}）</p>}
           {blocked === "too_large" && (

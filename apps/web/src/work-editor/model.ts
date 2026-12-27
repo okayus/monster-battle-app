@@ -9,7 +9,7 @@
  * again by the server, and that check is the one that counts.
  */
 
-import { WORK_LIMITS, checkWork } from "@mba/core";
+import { CAST_ROLES, WORK_LIMITS, checkWork } from "@mba/core";
 import type {
   CastRole,
   KeptWork,
@@ -20,9 +20,12 @@ import type {
   WorkError,
 } from "@mba/core";
 
+import { keptUnder } from "../keeping.js";
+import type { Keeping } from "../keeping.js";
+
 export interface Arranging {
-  /** The work that is being changed, by its id, or null for one that has not been kept yet. */
-  id: string | null;
+  /** The work that is being changed, or none for one that has not been kept. */
+  keeping: Keeping;
   name: string;
   skins: WorkCast["skins"];
   /** As they are typed. With nothing typed, the two who talk are called what they are called anywhere. */
@@ -34,7 +37,7 @@ export interface Arranging {
 /** A work to begin from: with a name, as a new stage has one, and nothing chosen. */
 export function newWork(): Arranging {
   return {
-    id: null,
+    keeping: { id: null },
     name: "あたらしいさくひん",
     skins: {},
     names: { me: "", friend: "" },
@@ -51,8 +54,10 @@ export type ArrangeEvent =
   /** A stage changed places with the one before it or after it. */
   | { kind: "stage_moved"; at: number; by: -1 | 1 }
   | { kind: "stage_removed"; at: number }
-  /** The work was kept, under this id: from here on it is that work that is changed. */
-  | { kind: "kept"; id: string }
+  /** A drawing or a stage was mended: the new one is under another id, and may have another name. */
+  | { kind: "mended"; what: "skins" | "stages"; from: string; to: string; name: string }
+  /** What was in hand as this has been kept, under this id: from here on it is that work that is changed. */
+  | { kind: "kept"; saved: Keeping; id: string }
   /** A work that was kept was opened, in place of the one in hand. */
   | { kind: "opened"; work: KeptWork }
   | { kind: "started_anew" };
@@ -60,6 +65,27 @@ export type ArrangeEvent =
 /** Whether there is room for another stage. */
 export function canAddStage({ stages }: Pick<Arranging, "stages">): boolean {
   return stages.length < WORK_LIMITS.maxStages;
+}
+
+/**
+ * The work in hand with the new one wherever it had the one that was mended,
+ * as the server has seen to in the works that are kept. Kept as it was, this
+ * one would put the old one back.
+ */
+function mended(
+  state: Arranging,
+  { what, from, to, name }: Extract<ArrangeEvent, { kind: "mended" }>,
+): Arranging {
+  if (what === "stages") {
+    if (!state.stages.some((stage) => stage.id === from)) return state;
+    const stages = state.stages.map((stage) => (stage.id === from ? { id: to, name } : stage));
+    return { ...state, stages };
+  }
+  const roles = CAST_ROLES.filter((role) => state.skins[role] === from);
+  if (roles.length === 0) return state;
+  const skins = { ...state.skins };
+  for (const role of roles) skins[role] = to;
+  return { ...state, skins };
 }
 
 /** The next state. When nothing changes it is the state it was given, the very object. */
@@ -94,12 +120,14 @@ export function arranged(state: Arranging, event: ArrangeEvent): Arranging {
     case "stage_removed":
       if (state.stages[event.at] === undefined) return state;
       return { ...state, stages: state.stages.filter((_, i) => i !== event.at) };
+    case "mended":
+      return mended(state, event);
     case "kept":
-      return event.id === state.id ? state : { ...state, id: event.id };
+      return keptUnder(state, event.saved, event.id);
     case "opened": {
       const { id, name, cast, stages } = event.work;
       return {
-        id,
+        keeping: { id },
         name,
         skins: cast.skins,
         names: { me: cast.names.me ?? "", friend: cast.names.friend ?? "" },

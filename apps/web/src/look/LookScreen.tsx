@@ -112,9 +112,9 @@ function Wardrobe({
   const [appearance, setAppearance] = useState(worn);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
 
-  // Every skin that can be chosen here is on the list, and the drawing of
-  // every skin on the list arrived with it (load.ts). So a choice never has
-  // anything to wait for, and there is nothing to fetch after the screen opens.
+  // The drawing of every skin that can be chosen here arrived with the list of
+  // them (load.ts). So a choice never has anything to wait for, and there is
+  // nothing to fetch after the screen opens.
   const look = composeAppearance(appearance, drawings);
   const colours = look === undefined ? [] : coloursOf(look);
   const fits = fitting(appearance, drawings);

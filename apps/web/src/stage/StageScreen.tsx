@@ -57,7 +57,7 @@ export function StageScreen({
   onOpen,
 }: {
   id: string;
-  /** The stage that is shown is to be opened in the stage editor. */
+  /** The stage that is shown is to be opened in the stage editor: to be mended, if it is the player's own. */
   onOpen: (stage: KeptStage) => void;
 }) {
   // Everything the screen shows is asked for here, side by side. Playing
@@ -82,10 +82,15 @@ export function StageScreen({
             <p>
               {/* What is played is what is drawn on: a stage has no other form to ask for. */}
               <button type="button" onClick={() => onOpen(kept)}>
-                このステージをエディタで開く
+                {kept.mine ? "このステージをなおす" : "このステージをエディタで開く"}
               </button>
             </p>
-            <p>開くと、いまエディタにあるステージは置きかわる。保存すると新しいステージになる。</p>
+            <p>
+              開くと、いまエディタにあるステージは置きかわる。
+              {kept.mine
+                ? "保存すると、このステージがなおしたものに替わる。"
+                : "保存すると新しいステージになる。"}
+            </p>
           </>
         )}
       </Loaded>

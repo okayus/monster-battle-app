@@ -12,6 +12,7 @@
  *   #/works         the works there are to play
  *   #/works/<id>    a work being played
  *   #/work-editor   the work editor
+ *   #/made          what the player made, to mend it and to put it away
  *   #/stage         the stage that comes with the game, to run and jump through
  *   #/stages/<id>   a stage that was made
  *   #/stage-editor  the stage editor
@@ -31,6 +32,7 @@ export type Route =
   | { screen: "works" }
   | { screen: "work"; workId: string }
   | { screen: "workEditor" }
+  | { screen: "made" }
   | { screen: "stage"; stageId: string }
   | { screen: "stageEditor" }
   | { screen: "look" }
@@ -54,6 +56,7 @@ export function parseRoute(hash: string): Route {
   if (hash === "#/monsters") return { screen: "monsters" };
   if (hash === "#/works") return { screen: "works" };
   if (hash === "#/work-editor") return { screen: "workEditor" };
+  if (hash === "#/made") return { screen: "made" };
   // The stage that comes with the game has an address of its own, and an id
   // that none of the others can have.
   if (hash === "#/stage") return { screen: "stage", stageId: SAMPLE_STAGE_ID };
@@ -78,6 +81,7 @@ export const hrefs = {
   works: "#/works",
   work: (id: string) => `#/works/${id}`,
   workEditor: "#/work-editor",
+  made: "#/made",
   stage: "#/stage",
   stageOf: (id: string) => (id === SAMPLE_STAGE_ID ? "#/stage" : `#/stages/${id}`),
   stageEditor: "#/stage-editor",

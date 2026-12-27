@@ -6,25 +6,27 @@
  *   settings — account / preferences, and the entry point to the skin editor
  *   editor   — the dot-art editor that produces a skin
  *
- * Nine slices are wired up so far: the map you can walk on, battles against
+ * Ten slices are wired up so far: the map you can walk on, battles against
  * what lives in the grass, the monsters you own, a stage you run and jump
  * through and the editor that makes one, the two editors that produce a skin
- * — one paints dots, one draws lines — choosing what to wear, and the works
- * that drawings and stages are put together into. See docs/05-roadmap.md for
- * the order they were built in.
+ * — one paints dots, one draws lines — choosing what to wear, the works that
+ * drawings and stages are put together into, and the list of all that was
+ * made. See docs/05-roadmap.md for the order they were built in.
  */
 
 import { useReducer, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 
-import type { KeptWork, StageDesign } from "@mba/core";
+import type { KeptStage, KeptWork } from "@mba/core";
 import type { Skin } from "@mba/sprite";
 
 import { BattleScreen } from "./battle/BattleScreen.js";
 import { fromSkin, newEditor } from "./editor/model.js";
 import { SkinEditor } from "./editor/SkinEditor.js";
+import type { Saved } from "./keeping.js";
 import { useSettled } from "./loaded.js";
 import { LookScreen } from "./look/LookScreen.js";
+import { MadeScreen } from "./made/MadeScreen.js";
 import { MapScreen } from "./map/MapScreen.js";
 import { MonstersScreen } from "./MonstersScreen.js";
 import { startingPen, useDraft } from "./pen/draft.js";
@@ -102,23 +104,26 @@ export function App() {
   /**
    * Opens a saved skin in the editor that draws its kind, and goes there. A
    * skin is dots or lines for good, so there is only ever one editor for it.
+   * The player's own is mended there. Out of anybody else's comes a new one.
    */
-  const open = (id: string, skin: Skin) => {
+  const open = (id: string, skin: Skin, mine: boolean) => {
+    const from = mine ? id : null;
     if (skin.formatVersion === 1) {
-      setEditor(fromSkin(skin));
+      setEditor(fromSkin(skin, from));
       window.location.hash = hrefs.skin(id);
     } else {
-      setPen(penFromSkin(skin));
+      setPen(penFromSkin(skin, from));
       window.location.hash = hrefs.drawn(id);
     }
   };
 
   /**
    * Opens a kept stage in the stage editor, in place of the one in the
-   * making, and goes there. What is kept of it afterwards is a new stage.
+   * making, and goes there: to be mended, or to begin a new one from, as with
+   * a skin.
    */
-  const openStage = (stage: StageDesign) => {
-    tellMaking({ kind: "opened", design: stage });
+  const openStage = (stage: KeptStage) => {
+    tellMaking({ kind: "opened", design: stage, id: stage.mine ? stage.id : null });
     window.location.hash = hrefs.stageEditor;
   };
 
@@ -129,6 +134,14 @@ export function App() {
   const openWork = (work: KeptWork) => {
     tellArranging({ kind: "opened", work });
     window.location.hash = hrefs.workEditor;
+  };
+
+  /**
+   * What was mended is under another id from here on. The server has seen to
+   * the works it keeps, and this to the one in the making.
+   */
+  const tellMended = (what: "skins" | "stages", { id, from, name }: Saved) => {
+    if (from !== null) tellArranging({ kind: "mended", what, from, to: id, name });
   };
 
   const inWorks =
@@ -147,6 +160,9 @@ export function App() {
         {/* One link for the three screens a work has: the list leads to the other two. */}
         <a href={hrefs.works} aria-current={inWorks ? "page" : undefined}>
           さくひん
+        </a>
+        <a href={hrefs.made} aria-current={route.screen === "made" ? "page" : undefined}>
+          つくったもの
         </a>
         <a href={hrefs.stage} aria-current={route.screen === "stage" ? "page" : undefined}>
           ステージ
@@ -194,6 +210,10 @@ export function App() {
         />
       )}
 
+      {route.screen === "made" && (
+        <MadeScreen onSkin={open} onStage={openStage} onWork={openWork} />
+      )}
+
       {route.screen === "stage" && (
         <StageScreen key={route.stageId} id={route.stageId} onOpen={openStage} />
       )}
@@ -203,8 +223,9 @@ export function App() {
           state={making}
           dispatch={tellMaking}
           // As with a skin: the address shows the stage that came back out of the database.
-          onSaved={(id) => {
-            window.location.hash = hrefs.stageOf(id);
+          onSaved={(saved) => {
+            tellMended("stages", saved);
+            window.location.hash = hrefs.stageOf(saved.id);
           }}
         />
       )}
@@ -216,11 +237,12 @@ export function App() {
           <SkinEditor
             state={editor}
             onChange={setEditor}
-            onSaved={(id) => {
+            onSaved={(saved) => {
+              tellMended("skins", saved);
               // Saving a skin navigates to its address. That address shows the
               // same skin after a reload, which is the evidence that it came
               // back out of the database and not out of memory.
-              window.location.hash = hrefs.skin(id);
+              window.location.hash = hrefs.skin(saved.id);
             }}
           />
           {route.skinId !== null && (
@@ -237,8 +259,9 @@ export function App() {
             unkept={unkept}
             // The same evidence as the dot editor's: the address shows what
             // came back out of the database.
-            onSaved={(id) => {
-              window.location.hash = hrefs.drawn(id);
+            onSaved={(saved) => {
+              tellMended("skins", saved);
+              window.location.hash = hrefs.drawn(saved.id);
             }}
           />
           {route.skinId !== null && (

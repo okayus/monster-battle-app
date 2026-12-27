@@ -36,6 +36,8 @@ import type {
   SkinError,
 } from "@mba/sprite";
 
+import type { Keeping } from "../keeping.js";
+
 /** One palette index per cell, row-major. 0 is transparent. Never mutated. */
 export type Grid = readonly number[];
 
@@ -46,6 +48,8 @@ export interface EditorFrame {
 }
 
 export interface EditorState {
+  /** The skin that is being mended, or none for one that has not been saved. */
+  keeping: Keeping;
   name: string;
   palette: readonly PaletteEntry[];
   /** At least one, at most `SKIN_SPEC.maxFramesPerPart`. */
@@ -88,6 +92,7 @@ function gridsFrom(make: (slot: PartSlot) => Grid): Record<PartSlot, Grid> {
 
 export function newEditor(): EditorState {
   return {
+    keeping: { id: null },
     name: "",
     palette: DEFAULT_PALETTE,
     frames: [{ durationMs: DEFAULT_FRAME_MS, grids: gridsFrom(blankGrid) }],
@@ -328,8 +333,11 @@ export function toSkin(state: EditorState): DotSkin {
  * loops round (that is how `<Sprite frame>` draws it). The editor has one row
  * of frames, so a shorter part is written out in full: frame for frame it
  * draws the same, it just stops relying on the loop.
+ *
+ * `id` is the skin it is to be saved in the place of. Without one, what is
+ * saved is a new skin.
  */
-export function fromSkin(skin: DotSkin): EditorState {
+export function fromSkin(skin: DotSkin, id: string | null = null): EditorState {
   const framesOf = (slot: PartSlot) => skin.parts.find((part) => part.slot === slot)?.frames ?? [];
   const count = Math.max(1, ...PART_SLOTS.map((slot) => framesOf(slot).length));
 
@@ -349,6 +357,7 @@ export function fromSkin(skin: DotSkin): EditorState {
   }
 
   return {
+    keeping: { id },
     name: skin.name,
     palette: skin.palette.map((entry) => ({ id: entry.id, hex: entry.hex })),
     frames,

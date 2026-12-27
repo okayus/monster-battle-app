@@ -24,6 +24,7 @@ import type { ApiError } from "../api.js";
 import { Loaded } from "../loaded.js";
 import { fetchShelf } from "../look/load.js";
 import type { Shelf } from "../look/load.js";
+import { UNLISTED } from "../look/model.js";
 import { SkinShelf, nameOf } from "../look/SkinShelf.js";
 import { hrefs } from "../route.js";
 import { AskedTwice } from "../stage-editor/AskedTwice.js";
@@ -63,13 +64,14 @@ export function WorkEditor({
 
   const onSave = async () => {
     setSave({ kind: "saving" });
-    const result = await keepWork(state.id, toDesign(state));
+    const { keeping } = state;
+    const result = await keepWork(keeping.id, toDesign(state));
     if (!result.ok) {
       setSave({ kind: "failed", error: result.error });
       return;
     }
     setSave({ kind: "idle" });
-    dispatch({ kind: "kept", id: result.value.id });
+    dispatch({ kind: "kept", saved: keeping, id: result.value.id });
     onSaved(result.value.id);
   };
 
@@ -77,7 +79,7 @@ export function WorkEditor({
     <section aria-label="さくひんエディタ">
       <h2>さくひんエディタ</h2>
       <p data-which>
-        {state.id === null
+        {state.keeping.id === null
           ? "あたらしいさくひんを作っている。"
           : "保存してあるさくひんを、なおしている。"}
       </p>
@@ -223,7 +225,7 @@ function Casting({
     const id = skins[role];
     if (id === undefined) return USUAL[role];
     const skin = listed.get(id);
-    return skin === undefined ? "いまは一覧に無い絵" : nameOf(skin);
+    return skin === undefined ? UNLISTED : nameOf(skin);
   };
 
   const picked = picking === null ? undefined : skins[picking];

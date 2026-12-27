@@ -375,6 +375,15 @@ describe("fromSkin", () => {
     expect(toSkin(reopened)).toEqual(toSkin(state));
   });
 
+  it("is the skin that is mended from there on, where it was opened to be", () => {
+    expect(newEditor().keeping).toEqual({ id: null });
+    expect(fromSkin(accepted(drawn())).keeping).toEqual({ id: null });
+    const opened = fromSkin(accepted(drawn()), "a-saved-skin");
+    expect(opened.keeping).toEqual({ id: "a-saved-skin" });
+    const state = clearPart(addFrame(paint(rename(opened, "なおした"), 7)));
+    expect(state.keeping).toBe(opened.keeping);
+  });
+
   it("starts on the first frame of the body, holding the first colour", () => {
     const reopened = fromSkin(toSkin(selectBrush(selectSlot(addFrame(drawn()), "shoes"), 0)));
     expect(reopened).toMatchObject({ slot: "body", frame: 0, brush: 1 });

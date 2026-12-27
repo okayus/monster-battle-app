@@ -14,6 +14,7 @@ import type { Appearance, RenderableSkin } from "@mba/sprite";
 
 import { fetchAppearance, fetchSkin, fetchSkins } from "../api.js";
 import type { ApiError } from "../api.js";
+import { choices } from "./model.js";
 
 /**
  * The render-ready form of each of these skins, fetched side by side. One that
@@ -86,9 +87,10 @@ export async function fetchShelf(others: readonly string[]): Promise<Result<Shel
 
 /** What the dressing screen opens with: what there is to wear, what it looks like, what is worn. */
 export interface Closet {
+  /** Every skin on the list, and every skin the look names. */
   skins: WearableSkin[];
   appearance: Appearance;
-  /** The render-ready form of every skin on the list, and of every skin the look names. */
+  /** The render-ready form of each of them. */
   drawings: ReadonlyMap<string, RenderableSkin>;
 }
 
@@ -101,21 +103,15 @@ export interface Closet {
  *
  * Every skin on the list is drawn on that screen, so every one is fetched.
  * Choosing among them afterwards asks the server for nothing.
- *
- * The skins the look names are asked for by name as well. They are on the
- * list, unless one was retired between the two answers; then the look is
- * still drawn as the server gave it.
  */
 export async function fetchCloset(): Promise<Result<Closet, ApiError>> {
   const [skins, appearance] = await Promise.all([fetchSkins(), fetchAppearance()]);
   if (!skins.ok) return skins;
   if (!appearance.ok) return appearance;
 
-  const drawings = await fetchDrawings([
-    ...skins.value.map((skin) => skin.id),
-    ...skinsNamedBy(appearance.value),
-  ]);
+  const all = choices(skins.value, appearance.value);
+  const drawings = await fetchDrawings(all.map((skin) => skin.id));
   if (!drawings.ok) return drawings;
 
-  return ok({ skins: skins.value, appearance: appearance.value, drawings: drawings.value });
+  return ok({ skins: all, appearance: appearance.value, drawings: drawings.value });
 }

@@ -1455,13 +1455,38 @@ describe("saving and opening", () => {
   });
 });
 
+/** As long an id as there are. */
+const SAVED_ID = "170c2cb0-cf69-4cf2-ba79-38159de1ec3b";
+
+describe("which skin is in hand", () => {
+  it("is one that is saved nowhere, when it is begun here", () => {
+    expect(newPen().keeping).toEqual({ id: null });
+  });
+
+  it("is the one that is mended, where it was opened to be, and none where it was not", () => {
+    const saved = accepted(rename(draw(newPen(), ACROSS), "saved"));
+    expect(fromSkin(saved, SAVED_ID).keeping).toEqual({ id: SAVED_ID });
+    expect(fromSkin(saved).keeping).toEqual({ id: null });
+  });
+
+  it("is the same through everything that is done to it", () => {
+    const opened = fromSkin(accepted(rename(draw(newPen(), ACROSS), "saved")), SAVED_ID);
+    let state = rename(selectPart(opened, "head"), "mended");
+    state = draw(pickColour(pickWidth(pickTool(state, "fill"), 32), 2), TRIANGLE);
+    state = goOver(state, [3, 4, 4, 4]);
+    state = redo(undo(eraseAt(clearPart(state), 10, 10, 5)));
+    expect(state.keeping).toBe(opened.keeping);
+  });
+});
+
 describe("the drawing kept while the page is closed", () => {
   /** A monster on two parts, in every kind of stroke, with nothing in hand that a new editor has. */
   function busy(): PenState {
     let state = rename(draw(newPen("creature"), ACROSS), "  kept so far ");
     state = draw(pickTool(selectPart(state, "face"), "fill"), TRIANGLE);
     state = drawBrush(pickWidth(state, 64), ACROSS, [8, 64, 36]);
-    return goOver(pickTool(pickColour(state, 3), "dots"), [3, 4, 4, 4]);
+    state = goOver(pickTool(pickColour(state, 3), "dots"), [3, 4, 4, 4]);
+    return { ...state, keeping: { id: SAVED_ID } };
   }
 
   /** The editor that is opened on what was written out of one, or null where nothing was. */
@@ -1504,6 +1529,7 @@ describe("the drawing kept while the page is closed", () => {
   it("is written out as the skin it would be sent as, beside the name typed so far", () => {
     const state = busy();
     expect(JSON.parse(toDraft(state) ?? "")).toEqual({
+      mending: SAVED_ID,
       name: "  kept so far ",
       skin: { ...toSkin(state), name: "-" },
       slot: "face",
@@ -1636,6 +1662,13 @@ describe("the drawing kept while the page is closed", () => {
     [{ colour: "3" }, { colour: 1 }],
     [{ width: 9 }, { width: 16 }],
     [{ width: "64" }, { width: 16, tool: "dots" }],
+    // Written before a skin could be mended, or by nobody who knows what an id is.
+    [{ mending: undefined }, { keeping: { id: null } }],
+    [{ mending: null }, { keeping: { id: null } }],
+    [{ mending: 7 }, { keeping: { id: null } }],
+    [{ mending: "" }, { keeping: { id: null } }],
+    [{ mending: "../stages/abc" }, { keeping: { id: null } }],
+    [{ mending: "a".repeat(65) }, { keeping: { id: null } }],
     [{ name: 7 }, { name: "" }],
     [{ name: "x".repeat(100) }, { name: "x".repeat(SKIN_SPEC.maxNameLength) }],
   ])("takes %j for nothing, and opens the rest", (over, instead) => {

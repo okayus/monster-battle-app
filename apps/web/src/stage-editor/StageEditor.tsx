@@ -20,8 +20,10 @@ import type { CSSProperties, Dispatch, PointerEvent } from "react";
 import { STAGE_LIMITS, startStage } from "@mba/core";
 import type { Position } from "@mba/core";
 
-import { createStage } from "../api.js";
+import { keepStage } from "../api.js";
 import type { ApiError } from "../api.js";
+import type { Saved } from "../keeping.js";
+import { hrefs } from "../route.js";
 import { startCast, usePictures } from "../stage/cast.js";
 import type { Cast } from "../stage/cast.js";
 import {
@@ -60,8 +62,8 @@ export function StageEditor({
 }: {
   state: Making;
   dispatch: Dispatch<MakeEvent>;
-  /** The stage was kept, as a new stage under this id. */
-  onSaved: (id: string) => void;
+  /** The stage was kept, as a new stage or in the place of one. */
+  onSaved: (saved: Saved) => void;
 }) {
   // The pictures are asked for once, here. Drawing and trying are both handed them.
   const [cast] = useState(() => startCast());
@@ -70,15 +72,20 @@ export function StageEditor({
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const called = state.name.trim() === "" ? "なまえのないステージ" : state.name.trim();
 
-  const onSave = async () => {
+  /** Keeps what is made in the place of a stage, or as a new one. */
+  const onSave = async (from: string | null) => {
     setSave({ kind: "saving" });
-    const result = await createStage(toDesign(state));
+    const { keeping } = state;
+    const design = toDesign(state);
+    const result = await keepStage(from, design);
     if (!result.ok) {
       setSave({ kind: "failed", error: result.error });
       return;
     }
     setSave({ kind: "idle" });
-    onSaved(result.value.id);
+    const { id } = result.value;
+    dispatch({ kind: "kept", saved: keeping, id });
+    onSaved({ id, from, name: design.name });
   };
 
   return (
@@ -108,7 +115,7 @@ export function StageEditor({
           cast={cast}
           onTry={() => setTrying(true)}
           save={save}
-          onSave={() => void onSave()}
+          onSave={(from) => void onSave(from)}
         />
       )}
     </section>
@@ -215,13 +222,14 @@ function Drawing({
   cast: Cast;
   onTry: () => void;
   save: SaveState;
-  onSave: () => void;
+  /** It is to be kept in the place of this stage, or as a new one. */
+  onSave: (from: string | null) => void;
 }) {
   const pictures = usePictures(cast);
   const room = useRef<HTMLDivElement>(null);
   const whole = useRef<HTMLDivElement>(null);
 
-  const { name, stage, brush, from, across } = state;
+  const { keeping, name, stage, brush, from, across } = state;
   // The stage as a run through it begins: nothing taken, nobody moved.
   const world = useMemo(() => startStage(stage), [stage]);
   // Asked again when the name or the stage changes, and not when the view is slid.
@@ -265,6 +273,11 @@ function Drawing({
 
   return (
     <>
+      <p data-which>
+        {keeping.id === null
+          ? "あたらしいステージを作っている。"
+          : "保存してあるステージを、なおしている。"}
+      </p>
       <p>
         <label>
           なまえ{" "}
@@ -376,9 +389,14 @@ function Drawing({
         <button type="button" onClick={onTry}>
           ためす
         </button>
-        <button type="button" disabled={!canSave} onClick={onSave}>
+        <button type="button" disabled={!canSave} onClick={() => onSave(keeping.id)}>
           {save.kind === "saving" ? "保存中…" : "保存"}
         </button>
+        {keeping.id !== null && (
+          <button type="button" disabled={!canSave} onClick={() => onSave(null)}>
+            べつのステージとして保存
+          </button>
+        )}
         <AskedTwice
           of={stage}
           label="新しく作る"
@@ -434,7 +452,8 @@ function Drawing({
       </p>
       <p>「ためす」で、保存せずに、その場で遊べる。</p>
       <p>
-        「保存」で、ステージの一覧に入る。保存したステージは、変わらない。直すときは、ステージの画面からエディタで開いて、新しいステージとして保存する。
+        「保存」で、ステージの一覧に入る。なおして、もう一度保存すると、自分のさくひんの中でも、なおしたステージに替わる。前のステージは、
+        <a href={hrefs.made}>つくったもの</a>にしまわれる。
       </p>
     </>
   );

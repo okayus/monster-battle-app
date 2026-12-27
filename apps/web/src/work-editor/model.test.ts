@@ -34,7 +34,7 @@ const KEPT: KeptWork = {
 describe("a new work", () => {
   it("has a name and nothing else, and wants for a stage before it can be kept", () => {
     const state = newWork();
-    expect(state.id).toBeNull();
+    expect(state.keeping).toEqual({ id: null });
     expect(whyNotKept(state)).toBe("bad_stage_count");
     expect(whyNotKept(arranged(state, add(HILL)))).toBeNull();
   });
@@ -158,7 +158,7 @@ describe("a work that is kept", () => {
       kind: "opened",
       work: KEPT,
     });
-    expect(state.id).toBe("work-1");
+    expect(state.keeping).toEqual({ id: "work-1" });
     expect(names(state)).toEqual(["かわ", "やま"]);
     expect(JSON.parse(JSON.stringify(toDesign(state)))).toEqual({
       name: KEPT.name,
@@ -168,9 +168,19 @@ describe("a work that is kept", () => {
   });
 
   it("is the one that is changed from then on, from the moment it is kept for the first time", () => {
-    const state = arranged(THREE, { kind: "kept", id: "work-2" });
-    expect(state).toEqual({ ...THREE, id: "work-2" });
-    expect(arranged(state, { kind: "kept", id: "work-2" })).toBe(state);
+    const state = arranged(THREE, { kind: "kept", saved: THREE.keeping, id: "work-2" });
+    expect(state).toEqual({ ...THREE, keeping: { id: "work-2" } });
+    const changed = through(state, add(HILL), { kind: "named", name: "ぼうけん" });
+    expect(changed.keeping).toBe(state.keeping);
+  });
+
+  it("is not the one in hand, if another was begun or opened before the server had answered", () => {
+    const answer: ArrangeEvent = { kind: "kept", saved: THREE.keeping, id: "work-2" };
+    // Written down as "work-2", the next one to be kept would be written over it.
+    const begun = arranged(THREE, { kind: "started_anew" });
+    expect(arranged(begun, answer)).toBe(begun);
+    const opened = arranged(THREE, { kind: "opened", work: KEPT });
+    expect(arranged(opened, answer)).toBe(opened);
   });
 
   it("is let go of when a new one is begun", () => {
@@ -178,5 +188,43 @@ describe("a work that is kept", () => {
       kind: "started_anew",
     });
     expect(state).toEqual(newWork());
+  });
+});
+
+describe("something that was mended while the work is in hand", () => {
+  const mended = (what: "skins" | "stages", from: string): ArrangeEvent => ({
+    kind: "mended",
+    what,
+    from,
+    to: `${from}-mended`,
+    name: "なおした",
+  });
+
+  it("is the new one wherever the work had the old one", () => {
+    const state = through(
+      THREE,
+      add(HILL),
+      { kind: "cast_picked", role: "me", skinId: "skin-1" },
+      { kind: "cast_picked", role: "enemy", skinId: "skin-2" },
+      { kind: "cast_picked", role: "friend", skinId: "skin-1" },
+    );
+    const after = through(state, mended("skins", "skin-1"), mended("stages", HILL.id));
+    expect(after.skins).toEqual({ me: "skin-1-mended", enemy: "skin-2", friend: "skin-1-mended" });
+    expect(after.stages).toEqual([
+      { id: "stage-hill-mended", name: "なおした" },
+      RIVER,
+      TOWN,
+      { id: "stage-hill-mended", name: "なおした" },
+    ]);
+    expect(after.keeping).toBe(state.keeping);
+  });
+
+  it("is nothing to a work that does not have it", () => {
+    const state = arranged(THREE, { kind: "cast_picked", role: "me", skinId: "skin-1" });
+    expect(arranged(state, mended("skins", "skin-2"))).toBe(state);
+    expect(arranged(state, mended("stages", "stage-2"))).toBe(state);
+    // An id is one of a skin or one of a stage, and not both.
+    expect(arranged(state, mended("stages", "skin-1"))).toBe(state);
+    expect(arranged(state, mended("skins", HILL.id))).toBe(state);
   });
 });

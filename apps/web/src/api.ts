@@ -17,6 +17,8 @@ import type {
   GameMap,
   KeptStage,
   KeptWork,
+  Made,
+  MadeThings,
   MonsterView,
   Result,
   SaveData,
@@ -73,9 +75,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<Result<T, A
   return ok(body as T);
 }
 
-/** Saves a skin and returns the id the server gave it. */
-export function createSkin(skin: Skin): Promise<Result<{ id: string }, ApiError>> {
-  return request("/api/skins", {
+/**
+ * Keeps a skin, and returns the id it is kept under: as a new skin, or in the
+ * place of the one that has the id it is given. That one is not drawn over.
+ * What comes back is a new id either way, and the server has put the old one
+ * away. It refuses to for a skin that somebody else drew.
+ */
+export function keepSkin(
+  from: string | null,
+  skin: Skin,
+): Promise<Result<{ id: string }, ApiError>> {
+  return request(from === null ? "/api/skins" : `/api/skins/${encodeURIComponent(from)}/mends`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(skin),
@@ -152,9 +162,12 @@ export function fetchStage(id: string): Promise<Result<KeptStage, ApiError>> {
   return request(`/api/stages/${encodeURIComponent(id)}`);
 }
 
-/** Keeps a stage that was made, as a new stage, and returns the id the server gave it. */
-export function createStage(stage: StageDesign): Promise<Result<{ id: string }, ApiError>> {
-  return request("/api/stages", {
+/** Keeps a stage, and returns the id it is kept under: a new one, as for a skin (`keepSkin`). */
+export function keepStage(
+  from: string | null,
+  stage: StageDesign,
+): Promise<Result<{ id: string }, ApiError>> {
+  return request(from === null ? "/api/stages" : `/api/stages/${encodeURIComponent(from)}/mends`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(stage),
@@ -184,6 +197,24 @@ export function keepWork(
     method: id === null ? "POST" : "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(work),
+  });
+}
+
+/** Everything the player made, by name, whether or not it is put away. */
+export function fetchMade(): Promise<Result<MadeThings, ApiError>> {
+  return request("/api/made");
+}
+
+/** Takes something the player made off the lists, or puts it back on them. */
+export function setPutAway(
+  what: Made,
+  id: string,
+  putAway: boolean,
+): Promise<Result<{ id: string; putAway: boolean }, ApiError>> {
+  return request(`/api/${what}/${encodeURIComponent(id)}/put-away`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ putAway }),
   });
 }
 
