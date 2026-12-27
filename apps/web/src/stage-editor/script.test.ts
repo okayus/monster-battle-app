@@ -361,6 +361,13 @@ describe("what a line says", () => {
     expect(edited(SCRIPT, { kind: "text_typed", at: at(0), text: "やあ" })).toBe(SCRIPT);
     expect(edited(SCRIPT, { kind: "speaker_picked", at: at(0), who: "friend" })).toBe(SCRIPT);
     expect(edited(SCRIPT, { kind: "flag_picked", at: at(2), flag: "key" })).toBe(SCRIPT);
+    // Nor is it in a list under a line, on either side of a choice or after an answer.
+    expect(edited(SCRIPT, { kind: "text_typed", at: at(0, ...WITH_KEY), text: "あるね" })).toBe(
+      SCRIPT,
+    );
+    expect(edited(SCRIPT, { kind: "text_typed", at: at(0, ...DEEPEST), text: "あとでね" })).toBe(
+      SCRIPT,
+    );
   });
 
   it.each(["", "  ", "　"])("is still to be typed while it is %j", (text) => {
