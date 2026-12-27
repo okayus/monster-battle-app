@@ -243,7 +243,7 @@ function Figure({
           />
         ) : (
           // Dots have frames and no pose: they play, and slide.
-          <Sprite skin={skin} colours={worn.appearance.colours} elapsedMs={nowMs} />
+          <Sprite skin={skin} colours={FRIEND_COLOURS} elapsedMs={nowMs} />
         )}
       </div>
     </div>
@@ -348,7 +348,7 @@ const unseen: CSSProperties = { ...callout, visibility: "hidden" };
 
 /** The friend's picture. Remembered: it has one pose, and it does not play. */
 const FriendPicture = memo(function FriendPicture({ skin }: { skin: RenderableSkin }) {
-  return <Sprite skin={skin} />;
+  return <Sprite skin={skin} colours={FRIEND_COLOURS} />;
 });
 
 /**
@@ -381,7 +381,6 @@ const Friend = memo(function Friend({
     </div>
   );
 
-  if (picture === null && place.x > 0) return null;
   if (picture === null) {
     const box = boxOf(place);
     return (
@@ -507,8 +506,8 @@ export function Scene({
             friend={friend}
             picture={friendSkin}
             sole={friendSole}
-            facing="left"
-            within={within || !talking}
+            facing={world.player.x < friendPlace(friend).x ? "left" : "right"}
+            within={within && talking}
           />
         )}
         {world.enemies.map((enemy) => (

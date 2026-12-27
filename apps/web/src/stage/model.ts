@@ -92,7 +92,7 @@ export const TALK_KEY = "KeyE";
  * answer that is picked out. The key that begins a talk is one of them, and
  * so is the button the thumb is on.
  */
-const GOES_ON: ReadonlySet<string> = new Set(["Enter", TALK_KEY, BUTTONS.jump]);
+const GOES_ON: ReadonlySet<string> = new Set(["Space", TALK_KEY, BUTTONS.jump]);
 
 /** Whether the stage has a use for a key at all, played or talked on. Any other key is the page's. */
 export function hears(key: string): boolean {
@@ -191,7 +191,7 @@ export const LONGEST_FRAME_MS = 100;
 function stepped(state: Play, atMs: number): Play {
   // The first frame has nothing before it to measure from. And while the two
   // talk no step is taken: the time that goes by then is owed to nobody.
-  if (state.frameMs === null || state.talk !== null) return { ...state, frameMs: atMs };
+  if (state.frameMs === null) return { ...state, frameMs: atMs };
 
   const passed = Math.min(Math.max(atMs - state.frameMs, 0), LONGEST_FRAME_MS);
   const input = inputOf(state.held);
@@ -237,7 +237,7 @@ function showing(state: Play, talk: Talk): Play {
 
 /** A talk begun, if one can be and the friend has anything to say. */
 function talked(state: Play): Play {
-  if (!canTalk(state)) return state;
+  if (state.talk !== null) return state;
   const first = startTalk(state.script);
   if (first.phase === "over") return state;
   // Whatever is down has been let go of, as far as the stage goes, and is the talk's.
@@ -249,7 +249,7 @@ function wentOn(state: Play): Play {
   const { talk } = state;
   if (talk === null) return state;
   if (talk.phase === "saying") return showing(state, nextTalk(state.script, talk));
-  return showing(state, answerTalk(state.script, talk, 0));
+  return showing(state, answerTalk(state.script, talk, talk.choice));
 }
 
 function answered(state: Play, answer: number): Play {
@@ -293,7 +293,7 @@ function pressed(state: Play, by: string): Play {
       : control === "right"
         ? picked(state, 1)
         : state;
-  return { ...after, spent: [...after.spent, by] };
+  return { ...after, held: [...after.held, by] };
 }
 
 /**

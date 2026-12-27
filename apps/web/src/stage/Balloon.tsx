@@ -40,11 +40,11 @@ const box: CSSProperties = {
 const speaker: CSSProperties = { display: "block", fontSize: "0.875rem", fontWeight: "bold" };
 
 /** A line with no space in it is broken where the balloon ends, and not left to stick out. */
-const words: CSSProperties = { margin: "0 0 0.5rem" };
+const words: CSSProperties = { margin: "0 0 0.5rem", overflowWrap: "anywhere" };
 
 const answers: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "0.5rem" };
 
-const answer: CSSProperties = { textAlign: "left", overflowWrap: "anywhere" };
+const answer: CSSProperties = { textAlign: "left" };
 
 /** The answer the keys would give. */
 const pickedOut: CSSProperties = {
@@ -70,17 +70,14 @@ export const Balloon = memo(function Balloon({
 }) {
   return (
     // On the page whether or not anybody is talking, so that what is put in it is read out.
-    <div
-      aria-live={talk === null ? "polite" : "off"}
-      style={{ ...place, width: `calc(max(100%, ${rem(across)}) - 1rem)` }}
-    >
+    <div aria-live="polite" style={{ ...place, width: `calc(${rem(across)} - 1rem)` }}>
       {talk !== null && (
         <div data-balloon style={box}>
           <p style={words}>
             <span data-speaker style={speaker}>
               {SPEAKERS[talk.who]}
             </span>
-            <span data-line dangerouslySetInnerHTML={{ __html: talk.text }} />
+            <span data-line>{talk.text}</span>
           </p>
           {talk.phase === "saying" ? (
             <button type="button" onClick={() => dispatch({ kind: "went_on" })}>
@@ -93,12 +90,11 @@ export const Balloon = memo(function Balloon({
                 <button
                   key={at}
                   type="button"
-                  aria-current={at === talk.choice ? "true" : undefined}
+                  aria-current={at !== talk.choice ? "true" : undefined}
                   style={at === talk.choice ? pickedOut : answer}
                   onClick={() => dispatch({ kind: "answered", answer: at })}
-                >
-                  {text}
-                </button>
+                  dangerouslySetInnerHTML={{ __html: text }}
+                />
               ))}
             </div>
           )}
