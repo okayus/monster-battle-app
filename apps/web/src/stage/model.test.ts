@@ -1272,6 +1272,24 @@ describe("what a talk gives", () => {
     expect(refused.world.flags).toEqual(["flag-1"]);
   });
 
+  it("is what the lines under an answer go by, however the answer was given", () => {
+    const met: TalkLine = {
+      kind: "if",
+      flag: "flag-1",
+      yes: [say("また会ったね")],
+      no: [say("はじめまして")],
+    };
+    const meeting = withFriend(3, [ask("だれ？", answer("ともだち", met)), give("flag-1")]);
+    const first = through(begun(meeting), E, E_UP);
+    expect(shown(through(first, ...ON))).toBe("はじめまして");
+    expect(shown(play(first, { kind: "answered", answer: 0 }))).toBe("はじめまして");
+
+    const second = through(first, ...ON, ...ON, E, E_UP);
+    expect(second.world.flags).toEqual(["flag-1"]);
+    expect(shown(through(second, ...ON))).toBe("また会ったね");
+    expect(shown(play(second, { kind: "answered", answer: 0 }))).toBe("また会ったね");
+  });
+
   it("shows no mark as it is given, and has the line after it on show", () => {
     const last = through(offered(), ...ON, ...ON, ...ON);
     expect(shown(last)).toBe("またね");

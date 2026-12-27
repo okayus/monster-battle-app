@@ -232,10 +232,17 @@ test.describe("what is said of the doors of a stage", () => {
     await expect(page.locator("[data-left-behind]")).toHaveCount(0);
   });
 
+  test("is what is said of a friend with no door, too: neither can be opened in the editor", async ({
+    page,
+  }) => {
+    await openStage(page, GAP);
+    await expect(page.locator("[data-left-behind]")).toBeVisible();
+  });
+
   test("is that they stay behind when the stage is opened in the editor, and so they do", async ({
     page,
   }) => {
-    // With no friend, the doors alone are what is said to stay behind.
+    // There is no friend here, whose sake it could be said for.
     await openStage(page, GATE, null);
     await expect(page.locator("[data-left-behind]")).toBeVisible();
     await page.getByRole("button", { name: "このステージをエディタで開く" }).click();

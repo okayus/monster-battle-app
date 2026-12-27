@@ -1384,6 +1384,13 @@ describe("stepStage, the doors", () => {
     return { ...stage, tiles: stage.tiles.map((each) => (each === "door" ? kind : each)) };
   }
 
+  it("hold up a player who starts on one: a run starts with every door shut", () => {
+    const { player } = startStage(stageOf("......", ".S...G", "######", "######"));
+    const onDoor = startStage(stageOf("......", ".S...G", "#D####", "######"));
+    expect(player.grounded).toBe(true);
+    expect(onDoor.player).toEqual(player);
+  });
+
   it("are open for a run that has the key, and for no other", () => {
     expect(hasKey({ flags: [] })).toBe(false);
     expect(hasKey({ flags: ["flag-1", "flag-2"] })).toBe(false);
