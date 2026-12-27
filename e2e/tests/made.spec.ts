@@ -1,0 +1,616 @@
+/**
+ * What a player made, afterwards: a drawing and a stage are mended, and
+ * what is not wanted any more is put away.
+ *
+ * What a mend writes down is for the tests of the API to say, and so is who
+ * may. These go through the screens: that saving over a drawing changes the
+ * works it is in and what is worn, that an editor knows which one it has in
+ * hand, and that nothing that is put away is lost.
+ *
+ * Everybody in this run is one player, so the list of what they made has
+ * what the tests before made too. Everything here is found by its name.
+ */
+
+import { expect, test } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+
+import { KEPT, editor as stageEditor, keep, put, rows } from "./editor-helpers.js";
+import {
+  DEFAULT_LOOK,
+  drawBars,
+  drawLines,
+  drawPerson,
+  drawStrokes,
+  failOnPageErrors,
+  keepPicture,
+  wear,
+  worn,
+} from "./helpers.js";
+import type { PaletteEntry, Spot } from "./helpers.js";
+import { stage } from "./stage-helpers.js";
+import {
+  castOf,
+  keepWork,
+  makeStage,
+  makeWork,
+  openWork,
+  order,
+  work,
+  workEditor,
+  workList,
+} from "./work-helpers.js";
+
+/** Makes this run's names unique, so a run against a server that is still up from the last one works. */
+const RUN = Date.now().toString(36);
+
+const INK: PaletteEntry[] = [{ id: "line", hex: "#26323b" }];
+
+const BARS: PaletteEntry[] = [
+  { id: "skin", hex: "#e8b98a" },
+  { id: "shirt", hex: "#3f7bd6" },
+  { id: "pants", hex: "#2f3a56" },
+  { id: "shoes", hex: "#7a4a2a" },
+  { id: "hair", hex: "#5a3921" },
+];
+
+/** Flat ground, with the flag near the end of it and one enemy where the player does not go. */
+const FLAT = [
+  "................", // 0
+  "................", // 1
+  "................", // 2
+  "..S........G.^E^", // 3
+  "################", // 4
+];
+
+/** A line across the sheet, above the one that `drawStrokes` puts there. */
+const HIGHER: Spot[] = [
+  [0.3, 0.3],
+  [0.7, 0.3],
+];
+
+type Kind = "絵" | "ステージ" | "さくひん";
+
+function made(page: Page): Locator {
+  return page.getByRole("region", { name: "つくったもの" });
+}
+
+/** The part of the list that is of one kind. */
+function kind(page: Page, name: Kind): Locator {
+  return made(page).getByRole("region", { name, exact: true });
+}
+
+/** The things of one kind that have a name, put away or not: what is put away is there once it is opened. */
+function things(page: Page, of: Kind, name: string): Locator {
+  return kind(page, of)
+    .getByRole("listitem")
+    .filter({ has: page.getByText(name, { exact: true }) });
+}
+
+function putAway(page: Page, of: Kind): Locator {
+  return kind(page, of).locator("details");
+}
+
+/** Opens the list of what the player made, and waits for it. */
+async function openMade(page: Page): Promise<void> {
+  await page.goto("/#/made");
+  await expect(kind(page, "絵")).toBeVisible();
+}
+
+function penEditor(page: Page): Locator {
+  return page.getByRole("region", { name: "ペンエディタ" });
+}
+
+/** Which one an editor says it has in hand: a new one, or one that is saved. */
+function which(editor: Locator): Locator {
+  return editor.locator("[data-which]");
+}
+
+const MENDING = /を、なおしている。$/;
+const NEW = /^あたらしい/;
+
+async function drawHigher(page: Page): Promise<void> {
+  await drawLines(page, penEditor(page).getByRole("img", { name: "キャンバス" }), [HIGHER]);
+}
+
+const saveDrawing = (page: Page) =>
+  penEditor(page).getByRole("button", { name: "保存", exact: true }).click();
+
+/** The id at the end of the address, once it is another one than this. */
+async function nextId(page: Page, at: "pen" | "skins" | "stages", old: string): Promise<string> {
+  const address = new RegExp(`#/${at}/(?!${old}$)([0-9a-f-]{36})$`);
+  await expect(page).toHaveURL(address);
+  return address.exec(page.url())?.[1] ?? "";
+}
+
+test.describe("mending a drawing", () => {
+  test.beforeEach(({ page }) => failOnPageErrors(page));
+
+  // The tests after these find the player by the default look.
+  test.afterEach(async ({ request }) => {
+    await wear(request, DEFAULT_LOOK);
+  });
+
+  test("changes it in the works it is in, and in what is worn", async ({ page, request }) => {
+    const name = `いぬ-${RUN}`;
+    const old = await drawStrokes(request, name, INK, "creature");
+    const hill = await makeStage(request, `やま-${RUN}`, FLAT);
+    const game = await makeWork(request, `いぬのぼうけん-${RUN}`, [hill], {
+      skins: { enemy: old },
+    });
+    await wear(request, { skinId: old, parts: {}, colours: [{ id: "line", hex: "#cc3344" }] });
+    await openWork(page, game);
+    await expect(work(page).locator("[data-enemy] svg path")).toHaveCount(1);
+
+    await openMade(page);
+    const dog = things(page, "絵", name);
+    await expect(dog.locator("svg path")).toHaveCount(1);
+    await dog.getByRole("button", { name: "なおす" }).click();
+    await expect(page).toHaveURL(new RegExp(`#/pen/${old}$`));
+    await expect(which(penEditor(page))).toHaveText(MENDING);
+    await expect(penEditor(page).getByLabel("スキンの名前")).toHaveValue(name);
+    await drawHigher(page);
+    await saveDrawing(page);
+
+    // It is another skin, and the one the player wears, in the colour that was chosen.
+    const id = await nextId(page, "pen", old);
+    await expect
+      .poll(() => worn(request))
+      .toEqual({ skinId: id, parts: {}, colours: [{ id: "line", hex: "#cc3344" }] });
+    // The enemy in the work is drawn in it.
+    await openWork(page, game);
+    await expect(work(page).locator("[data-enemy] svg path")).toHaveCount(2);
+    // On the list it is in the old one's place, and the old one is put away.
+    const asked: string[] = [];
+    page.on("request", (sent) => asked.push(new URL(sent.url()).pathname));
+    await openMade(page);
+    await expect(things(page, "絵", name)).toHaveCount(1);
+    await expect(things(page, "絵", name).locator("svg path")).toHaveCount(2);
+    // There can be a good many of those, and nothing is asked about them before somebody looks.
+    expect(asked).toContain(`/api/skins/${id}`);
+    expect(asked).not.toContain(`/api/skins/${old}`);
+    await putAway(page, "絵").locator("summary").click();
+    await expect(things(page, "絵", name)).toHaveCount(2);
+    await expect(things(page, "絵", name).last().locator("svg path")).toHaveCount(1);
+  });
+
+  test("goes on with the one that was just saved, until a new one is begun", async ({ page }) => {
+    const name = `つづき-${RUN}`;
+    await page.goto("/#/pen");
+    await expect(which(penEditor(page))).toHaveText(NEW);
+    await drawHigher(page);
+    await penEditor(page).getByLabel("スキンの名前").fill(name);
+    await saveDrawing(page);
+    const first = await nextId(page, "pen", "");
+    await expect(which(penEditor(page))).toHaveText(MENDING);
+
+    await drawLines(page, penEditor(page).getByRole("img", { name: "キャンバス" }), [
+      [
+        [0.4, 0.5],
+        [0.6, 0.5],
+      ],
+    ]);
+    await saveDrawing(page);
+    await nextId(page, "pen", first);
+    await openMade(page);
+    await expect(things(page, "絵", name)).toHaveCount(1);
+    await expect(things(page, "絵", name).locator("svg path")).toHaveCount(2);
+
+    // Begun anew, the next one that is saved is one more.
+    await page.getByRole("navigation").getByRole("link", { name: "ペンエディタ" }).click();
+    await penEditor(page).getByRole("button", { name: "新しく描く" }).click();
+    await penEditor(page).getByRole("button", { name: "本当に全部消す" }).click();
+    await expect(which(penEditor(page))).toHaveText(NEW);
+    await drawHigher(page);
+    await penEditor(page).getByLabel("スキンの名前").fill(name);
+    await saveDrawing(page);
+    await nextId(page, "pen", "");
+    await openMade(page);
+    await expect(things(page, "絵", name)).toHaveCount(2);
+  });
+
+  test("is still that once the page was closed and opened again", async ({ page, request }) => {
+    const name = `とじる-${RUN}`;
+    const old = await drawStrokes(request, name, INK);
+    await page.goto(`/#/pen/${old}`);
+    await page.getByRole("button", { name: "このスキンをなおす" }).click();
+    await expect(which(penEditor(page))).toHaveText(MENDING);
+    await drawHigher(page);
+
+    await page.goto("/#/pen");
+    await page.reload();
+    await expect(which(penEditor(page))).toHaveText(MENDING);
+    await saveDrawing(page);
+    await nextId(page, "pen", old);
+    await openMade(page);
+    await expect(things(page, "絵", name)).toHaveCount(1);
+  });
+
+  test("leaves it as it is, where what was drawn is saved as another one", async ({
+    page,
+    request,
+  }) => {
+    const name = `もと-${RUN}`;
+    const old = await drawStrokes(request, name, INK);
+    const hill = await makeStage(request, `はら-${RUN}`, FLAT);
+    const game = await makeWork(request, `もとのまま-${RUN}`, [hill], { skins: { enemy: old } });
+    await page.goto(`/#/pen/${old}`);
+    await page.getByRole("button", { name: "このスキンをなおす" }).click();
+    await drawHigher(page);
+    await penEditor(page).getByLabel("スキンの名前").fill(`べつの-${RUN}`);
+    await penEditor(page).getByRole("button", { name: "べつのスキンとして保存" }).click();
+    await nextId(page, "pen", old);
+
+    await openMade(page);
+    await expect(things(page, "絵", name).locator("svg path")).toHaveCount(1);
+    await expect(things(page, "絵", `べつの-${RUN}`).locator("svg path")).toHaveCount(2);
+    await openWork(page, game);
+    await expect(work(page).locator("[data-enemy] svg path")).toHaveCount(1);
+  });
+
+  test("is done to one in dots in the dot editor", async ({ page, request }) => {
+    const name = `ドット-${RUN}`;
+    const old = await drawBars(request, name, BARS, 2);
+    await openMade(page);
+    await things(page, "絵", name).getByRole("button", { name: "なおす" }).click();
+    await expect(page).toHaveURL(new RegExp(`#/skins/${old}$`));
+    const editor = page.getByRole("region", { name: "スキンエディタ" });
+    await expect(which(editor)).toHaveText(MENDING);
+    await editor.getByRole("button", { name: "このパーツを消す" }).click();
+    await editor.getByRole("button", { name: "保存", exact: true }).click();
+
+    const id = await nextId(page, "skins", old);
+    await expect(which(editor)).toHaveText(MENDING);
+    const saved = page.getByRole("region", { name: "保存されたスキン" });
+    // The body was cleared, and the four other bars are there.
+    await expect(saved.locator("svg rect")).toHaveCount(4);
+    const offered = async () => {
+      const all = (await (await request.get("/api/skins")).json()) as {
+        id: string;
+        name: string;
+      }[];
+      return all.filter((skin) => skin.name === name).map((skin) => skin.id);
+    };
+    expect(await offered()).toEqual([id]);
+    // Saved once more, it is this one that is mended, and not the one before it again.
+    await editor.getByRole("button", { name: "保存", exact: true }).click();
+    const next = await nextId(page, "skins", id);
+    expect(await offered()).toEqual([next]);
+  });
+
+  test("is for whoever drew it: anybody else's is opened to begin a new one from", async ({
+    page,
+    request,
+  }) => {
+    const name = `ひとの-${RUN}`;
+    const theirs = await drawStrokes(request, name, INK);
+    // There is one player in this run. What they made is said to be nobody's of theirs.
+    await page.route("**/api/made", (route) =>
+      route.fulfill({ json: { skins: [], stages: [], works: [] } }),
+    );
+    await page.goto(`/#/pen/${theirs}`);
+    await page.getByRole("button", { name: "このスキンをエディタで開く" }).click();
+    await expect(penEditor(page).getByLabel("スキンの名前")).toHaveValue(name);
+    await expect(which(penEditor(page))).toHaveText(NEW);
+    await expect(
+      penEditor(page).getByRole("button", { name: "べつのスキンとして保存" }),
+    ).toHaveCount(0);
+    await saveDrawing(page);
+    await nextId(page, "pen", theirs);
+    const all = (await (await request.get("/api/skins")).json()) as { name: string }[];
+    expect(all.filter((skin) => skin.name === name)).toHaveLength(2);
+  });
+
+  test("can be opened as well when nobody can say whose it is", async ({ page, request }) => {
+    const drawn = await drawStrokes(request, `だれの-${RUN}`, INK);
+    await page.route("**/api/made", (route) =>
+      route.fulfill({ status: 500, json: { error: { kind: "broken" } } }),
+    );
+    await page.goto(`/#/pen/${drawn}`);
+    await page.getByRole("button", { name: "このスキンをエディタで開く" }).click();
+    await expect(which(penEditor(page))).toHaveText(NEW);
+  });
+
+  test("says so when it cannot be, and what was drawn can still be saved as another one", async ({
+    page,
+    request,
+  }) => {
+    const old = await drawStrokes(request, `きえた-${RUN}`, INK);
+    await page.route("**/api/skins/*/mends", (route) =>
+      route.fulfill({ status: 404, json: { error: { kind: "not_found" } } }),
+    );
+    await page.goto(`/#/pen/${old}`);
+    await page.getByRole("button", { name: "このスキンをなおす" }).click();
+    await drawHigher(page);
+    await saveDrawing(page);
+    await expect(penEditor(page).getByRole("alert")).toHaveText("保存できなかった（not_found）");
+    await expect(which(penEditor(page))).toHaveText(MENDING);
+    await penEditor(page).getByRole("button", { name: "べつのスキンとして保存" }).click();
+    await nextId(page, "pen", old);
+  });
+});
+
+test.describe("mending a stage", () => {
+  test.beforeEach(({ page }) => failOnPageErrors(page));
+
+  test("changes it in the works it is in, every time it is in one", async ({ page, request }) => {
+    const [hillName, riverName] = [`なおすやま-${RUN}`, `かわ-${RUN}`];
+    const hill = await makeStage(request, hillName, FLAT);
+    const river = await makeStage(request, riverName, FLAT);
+    const game = await makeWork(request, `やまとかわ-${RUN}`, [hill, river, hill]);
+
+    await page.goto(`/#/stages/${hill}`);
+    await page.getByRole("button", { name: "このステージをなおす" }).click();
+    await expect(which(stageEditor(page))).toHaveText(MENDING);
+    await put(page, "ほし", [6, 3]);
+    await stageEditor(page).getByLabel("なまえ").fill(`たかいやま-${RUN}`);
+    await keep(page).click();
+
+    const id = await nextId(page, "stages", hill);
+    // What is on screen came back from the server.
+    await expect(stage(page).locator("[data-stars]")).toHaveAccessibleName("ほし 0／1");
+    const list = page.getByRole("region", { name: "ステージの一覧" });
+    await expect(list.locator(`a[href="#/stages/${id}"]`)).toHaveText(`たかいやま-${RUN}`);
+    await expect(list.getByRole("link", { name: hillName, exact: true })).toHaveCount(0);
+
+    await openWork(page, game);
+    const stages = page.getByRole("region", { name: "このさくひんのステージ" });
+    await expect(stages.getByRole("listitem")).toHaveText([
+      `たかいやま-${RUN}`,
+      riverName,
+      `たかいやま-${RUN}`,
+    ]);
+    await expect(stage(page).locator("[data-stars]")).toHaveAccessibleName("ほし 0／1");
+  });
+
+  test("changes it in the work that is in the making, too", async ({ page, request }) => {
+    const [hillName, riverName] = [`いえ-${RUN}`, `みち-${RUN}`];
+    const hill = await makeStage(request, hillName, FLAT);
+    const river = await makeStage(request, riverName, FLAT);
+    const dog = await drawStrokes(request, `ねこ-${RUN}`, INK);
+    const game = await makeWork(request, `いえとみち-${RUN}`, [hill, river], {
+      skins: { friend: dog },
+    });
+    const goTo = (name: string) =>
+      page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+
+    await openWork(page, game);
+    await page.getByRole("button", { name: "このさくひんをなおす" }).click();
+    await expect(order(page)).toHaveText([hillName, riverName]);
+
+    // From here on the page is not loaded again: the work stays in the editor.
+    await goTo("つくったもの");
+    await things(page, "ステージ", hillName).getByRole("button", { name: "なおす" }).click();
+    await put(page, "ブロック", [5, 1]);
+    await stageEditor(page).getByLabel("なまえ").fill(`おおきいいえ-${RUN}`);
+    await keep(page).click();
+    const house = await nextId(page, "stages", hill);
+    await goTo("つくったもの");
+    await things(page, "絵", `ねこ-${RUN}`).getByRole("button", { name: "なおす" }).click();
+    await drawHigher(page);
+    await saveDrawing(page);
+    const cat = await nextId(page, "pen", dog);
+
+    await page.goto("/#/work-editor");
+    await expect(which(workEditor(page))).toHaveText(MENDING);
+    await expect(order(page)).toHaveText([`おおきいいえ-${RUN}`, riverName]);
+    await expect(castOf(page, "ともだち").locator("svg path")).toHaveCount(2);
+    await keepWork(page).click();
+    await expect(page).toHaveURL(new RegExp(`#/works/${game}$`));
+    const kept = (await (await request.get(`/api/works/${game}`)).json()) as {
+      stages: { id: string }[];
+      cast: { skins: Record<string, string> };
+    };
+    expect(kept.stages.map((each) => each.id)).toEqual([house, river]);
+    expect(kept.cast.skins).toEqual({ friend: cat });
+  });
+
+  test("goes on with the one that was just kept, until a new one is begun", async ({ page }) => {
+    const name = `つづくステージ-${RUN}`;
+    const nav = page.getByRole("navigation");
+    await page.goto("/#/stage-editor");
+    await expect(which(stageEditor(page))).toHaveText(NEW);
+    await stageEditor(page).getByLabel("なまえ").fill(name);
+    await keep(page).click();
+    await expect(page).toHaveURL(KEPT);
+    const first = KEPT.exec(page.url())?.[1] ?? "";
+
+    await nav.getByRole("link", { name: "ステージエディタ" }).click();
+    await expect(which(stageEditor(page))).toHaveText(MENDING);
+    await put(page, "ブロック", [5, 5]);
+    await keep(page).click();
+    const second = await nextId(page, "stages", first);
+
+    // As another one, and the one in hand from then on is that other one.
+    await nav.getByRole("link", { name: "ステージエディタ" }).click();
+    await stageEditor(page).getByRole("button", { name: "べつのステージとして保存" }).click();
+    await nextId(page, "stages", second);
+    await openMade(page);
+    await expect(things(page, "ステージ", name)).toHaveCount(2);
+
+    await nav.getByRole("link", { name: "ステージエディタ" }).click();
+    await stageEditor(page).getByRole("button", { name: "新しく作る" }).click();
+    await stageEditor(page).getByRole("button", { name: "本当に全部消す" }).click();
+    await expect(which(stageEditor(page))).toHaveText(NEW);
+    await stageEditor(page).getByLabel("なまえ").fill(name);
+    await keep(page).click();
+    await expect(page).toHaveURL(KEPT);
+    await openMade(page);
+    await expect(things(page, "ステージ", name)).toHaveCount(3);
+  });
+
+  test("does not take what comes back late for what is in the editor by then", async ({ page }) => {
+    const name = `おそい-${RUN}`;
+    let letThrough: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      letThrough = resolve;
+    });
+    await page.route("**/api/stages", async (route) => {
+      if (route.request().method() === "POST") await held;
+      await route.continue();
+    });
+    await page.goto("/#/stage-editor");
+    await stageEditor(page).getByLabel("なまえ").fill(name);
+    await keep(page).click();
+    await stageEditor(page).getByRole("button", { name: "新しく作る" }).click();
+    await stageEditor(page).getByRole("button", { name: "本当に全部消す" }).click();
+    letThrough();
+    await expect(page).toHaveURL(KEPT);
+
+    // Kept now, this one is a stage of its own, and not in the place of the one before.
+    await page.getByRole("navigation").getByRole("link", { name: "ステージエディタ" }).click();
+    await expect(which(stageEditor(page))).toHaveText(NEW);
+    await expect.poll(() => rows(page, 9, 10)).toEqual(["..S..........................G.."]);
+  });
+});
+
+test.describe("putting away", () => {
+  test.beforeEach(({ page }) => failOnPageErrors(page));
+
+  test.afterEach(async ({ request }) => {
+    await wear(request, DEFAULT_LOOK);
+  });
+
+  test("takes a stage off the lists, and leaves it in the work that has it", async ({
+    page,
+    request,
+  }) => {
+    const name = `しまうステージ-${RUN}`;
+    const hill = await makeStage(request, name, FLAT);
+    const game = await makeWork(request, `しまってもあそべる-${RUN}`, [hill]);
+    await openMade(page);
+    await things(page, "ステージ", name).getByRole("button", { name: "しまう" }).click();
+    await expect(things(page, "ステージ", name)).toHaveCount(0);
+
+    await page.goto("/#/stage");
+    const list = page.getByRole("region", { name: "ステージの一覧" });
+    await expect(list.getByRole("link", { name: "みほんのステージ" })).toBeVisible();
+    await expect(list.getByRole("link", { name, exact: true })).toHaveCount(0);
+    await openWork(page, game);
+    await expect(work(page).getByRole("heading", { name: `1／1 ${name}` })).toBeVisible();
+
+    // Brought out, it is back where it was.
+    await openMade(page);
+    await putAway(page, "ステージ").locator("summary").click();
+    const away = putAway(page, "ステージ")
+      .getByRole("listitem")
+      .filter({ has: page.getByText(name, { exact: true }) });
+    await expect(away.getByRole("button", { name: "なおす" })).toHaveCount(0);
+    await away.getByRole("button", { name: "もどす" }).click();
+    await expect(away).toHaveCount(0);
+    await expect(
+      things(page, "ステージ", name).getByRole("button", { name: "しまう" }),
+    ).toBeVisible();
+    await page.goto("/#/stage");
+    await expect(list.getByRole("link", { name, exact: true })).toBeVisible();
+  });
+
+  test("takes a work off the list of works", async ({ page, request }) => {
+    const name = `しまうさくひん-${RUN}`;
+    const game = await makeWork(request, name, [await makeStage(request, `のはら-${RUN}`, FLAT)]);
+    await page.goto("/#/works");
+    await expect(workList(page).getByRole("link", { name, exact: true })).toBeVisible();
+    await page.getByRole("navigation").getByRole("link", { name: "つくったもの" }).click();
+    const thing = things(page, "さくひん", name);
+    await expect(thing.getByRole("link", { name })).toHaveAttribute("href", `#/works/${game}`);
+    await thing.getByRole("button", { name: "しまう" }).click();
+    await expect(thing).toHaveCount(0);
+    await page.goto("/#/works");
+    await expect(
+      workList(page).getByRole("list").or(workList(page).locator("[data-none]")),
+    ).toBeVisible();
+    await expect(workList(page).getByRole("link", { name, exact: true })).toHaveCount(0);
+  });
+
+  test("leaves a drawing on whoever wears it, and among what they can choose", async ({
+    page,
+    request,
+  }) => {
+    const name = `きているえ-${RUN}`;
+    const hero = await drawStrokes(request, name, INK);
+    await wear(request, { skinId: hero, parts: {}, colours: [] });
+    await openMade(page);
+    await things(page, "絵", name).getByRole("button", { name: "しまう" }).click();
+    await expect(things(page, "絵", name)).toHaveCount(0);
+
+    await page.goto("/#/look");
+    const wardrobe = page.getByRole("region", { name: "きがえ" });
+    const choice = wardrobe.getByLabel("着るスキン");
+    await expect(choice).toHaveValue(hero);
+    await expect(choice.locator("option:checked")).toHaveText("いまは一覧に無い絵");
+    await expect(wardrobe.locator("[data-look] svg path")).toHaveCount(1);
+    // On the shelf of pictures it is the one that is chosen, and it can be gone back to.
+    const onShelf = wardrobe.locator(`[data-shelf] [data-skin-id="${hero}"]`);
+    await expect(onShelf).toHaveAttribute("aria-pressed", "true");
+    await choice.selectOption("player-default");
+    await expect(onShelf).toHaveAttribute("aria-pressed", "false");
+    await onShelf.click();
+    await expect(choice).toHaveValue(hero);
+  });
+
+  test("says so when it could not be done, and leaves the thing where it was", async ({
+    page,
+    request,
+  }) => {
+    const name = `しまえない-${RUN}`;
+    await makeStage(request, name, FLAT);
+    await page.route("**/api/stages/*/put-away", (route) =>
+      route.fulfill({ status: 500, json: { error: { kind: "broken" } } }),
+    );
+    await page.route(/\/api\/stages\/[0-9a-f-]{36}$/, (route) =>
+      route.fulfill({ status: 500, json: { error: { kind: "broken" } } }),
+    );
+    await openMade(page);
+    const thing = things(page, "ステージ", name);
+    await thing.getByRole("button", { name: "しまう" }).click();
+    await expect(made(page).getByRole("alert")).toHaveText("しまえなかった（broken）");
+    await expect(thing).toBeVisible();
+    await thing.getByRole("button", { name: "なおす" }).click();
+    await expect(made(page).getByRole("alert")).toHaveText("開けなかった（broken）");
+    await expect(page).toHaveURL(/#\/made$/);
+  });
+
+  test("has nothing to show at first, and says where each is made", async ({ page }) => {
+    await page.route("**/api/made", (route) =>
+      route.fulfill({ json: { skins: [], stages: [], works: [] } }),
+    );
+    await openMade(page);
+    await expect(made(page).locator("[data-none]")).toHaveCount(3);
+    await expect(made(page).getByRole("link", { name: "さくひんエディタ" })).toHaveAttribute(
+      "href",
+      "#/work-editor",
+    );
+    await expect(made(page).locator("details")).toHaveCount(0);
+  });
+});
+
+/** Pictures of the list, for someone to look at after the run (`keepPicture`). */
+test.describe("pictures of what a player made", () => {
+  test("the list, what is put away, an editor that is mending, and in a narrow window", async ({
+    page,
+    request,
+  }) => {
+    failOnPageErrors(page);
+    const hero = await drawPerson(request, `みほんのひと-${RUN}`);
+    const before = await drawStrokes(request, `まえのひと-${RUN}`, INK);
+    const away = await request.put(`/api/skins/${before}/put-away`, { data: { putAway: true } });
+    expect(away.ok(), "PUT /api/skins/:id/put-away").toBe(true);
+    const hill = await makeStage(request, `みほんのやま-${RUN}`, FLAT);
+    await makeWork(request, `みほんのさくひん-${RUN}`, [hill], { skins: { me: hero } });
+    await openMade(page);
+    await expect(things(page, "絵", `みほんのひと-${RUN}`).locator("svg")).toBeAttached();
+    await keepPicture(page, "made-01-list");
+    await putAway(page, "絵").locator("summary").click();
+    await keepPicture(page, "made-02-put-away", true);
+    await things(page, "絵", `みほんのひと-${RUN}`).getByRole("button", { name: "なおす" }).click();
+    await expect(which(penEditor(page))).toHaveText(MENDING);
+    await expect(page.getByRole("button", { name: "このスキンをなおす" })).toBeVisible();
+    await keepPicture(page, "made-03-mending", true);
+
+    await page.setViewportSize({ width: 400, height: 800 });
+    await openMade(page);
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(400);
+    await keepPicture(page, "made-04-narrow-window");
+  });
+});

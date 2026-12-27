@@ -405,7 +405,7 @@ test.describe("keeping a stage", () => {
     const { id } = (await made.json()) as { id: string };
 
     await page.goto(`/#/stages/${id}`);
-    await page.getByRole("button", { name: "このステージをエディタで開く" }).click();
+    await page.getByRole("button", { name: "このステージをなおす" }).click();
 
     await expect(page).toHaveURL(/#\/stage-editor$/);
     await expect(nameField(page)).toHaveValue("もとのステージ");

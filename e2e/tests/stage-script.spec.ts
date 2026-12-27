@@ -423,7 +423,7 @@ test.describe("a stage with a script", () => {
 
     // Another stage in the editor, so that the one that is opened is not the one that was drawn.
     await page.reload();
-    await page.getByRole("button", { name: "このステージをエディタで開く" }).click();
+    await page.getByRole("button", { name: "このステージをなおす" }).click();
     await expect.poll(() => rows(page, 9, 10)).toEqual(["..SF..D......................G.."]);
     await expect.poll(() => written(page)).toEqual(all);
   });

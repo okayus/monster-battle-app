@@ -575,7 +575,7 @@ test.describe("the pen editor", () => {
     await editor(page).getByRole("button", { name: "本当に全部消す" }).click();
     await expect(paintedDots(page)).toHaveCount(0);
     const saved = page.getByRole("region", { name: "保存されたスキン" });
-    await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
+    await saved.getByRole("button", { name: "このスキンをなおす" }).click();
     await expect(paintedDots(page).first()).toBeAttached();
     await choice(page, "どうぐ", "ドット").click();
     await drawLines(page, sheet(page), [[dotAt(8, 8)]]);
@@ -748,7 +748,7 @@ test.describe("the pen editor", () => {
     await editor(page).getByRole("button", { name: "本当に全部消す" }).click();
     await choice(page, "かたち", "ひとがた").click();
     const saved = page.getByRole("region", { name: "保存されたスキン" });
-    await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
+    await saved.getByRole("button", { name: "このスキンをなおす" }).click();
     await expect(choice(page, "かたち", "いきもの")).toHaveAttribute("aria-pressed", "true");
     await expect(finished(page, "top")).toHaveCount(1);
   });
@@ -884,7 +884,7 @@ test.describe("the pen editor", () => {
     await expect(choice(page, "パーツ", "からだ")).toHaveAttribute("aria-pressed", "true");
 
     // …and the saved skin comes back as it was drawn.
-    await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
+    await saved.getByRole("button", { name: "このスキンをなおす" }).click();
     await expect(editor(page).getByLabel("スキンの名前")).toHaveValue("テストの線");
     await expect(strokes(page)).toHaveCount(1);
     await expect(finished(page, "head")).toHaveAttribute("d", drawnHead ?? "");
@@ -932,7 +932,7 @@ test.describe("a skin drawn in lines", () => {
     page,
   }) => {
     const saved = page.getByRole("region", { name: "保存されたスキン" });
-    const open = saved.getByRole("button", { name: "このスキンをエディタで開く" });
+    const open = saved.getByRole("button", { name: "このスキンをなおす" });
 
     // Lines, asked for beside the dot editor: the pen editor opens it.
     await page.goto(`/#/skins/${lines}`);
@@ -1115,7 +1115,7 @@ test.describe("a skin drawn in lines", () => {
   async function openDotted(page: Page): Promise<void> {
     await page.goto(`/#/pen/${dotted}`);
     const saved = page.getByRole("region", { name: "保存されたスキン" });
-    await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
+    await saved.getByRole("button", { name: "このスキンをなおす" }).click();
     await expect(paintedDots(page).first()).toBeAttached();
   }
 
@@ -1155,7 +1155,7 @@ test.describe("a skin drawn in lines", () => {
   }) => {
     await page.goto(`/#/pen/${brushed}`);
     const saved = page.getByRole("region", { name: "保存されたスキン" });
-    await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
+    await saved.getByRole("button", { name: "このスキンをなおす" }).click();
     await expect(strokes(page)).toHaveCount(1);
     await choice(page, "どうぐ", "けしゴム").click();
 

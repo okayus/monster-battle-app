@@ -313,7 +313,7 @@ test.describe("the skin editor", () => {
     await expect(editor(page).getByLabel("スキンの名前")).toHaveValue("");
 
     // …and the saved skin comes back as it was drawn.
-    await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
+    await saved.getByRole("button", { name: "このスキンをなおす" }).click();
     await expect(editor(page).getByLabel("スキンの名前")).toHaveValue("テストのスキン");
     await expect(editor(page).getByText("コマ（2 / 8）")).toBeVisible();
     await part(page, "かみ").click();
