@@ -53,8 +53,6 @@ export function stageRoutes({ read, perform }: Runtime) {
     const body = await readBody(c, stageSchema);
     if (!body.ok) return refuse(c, body.error);
 
-    const taken = listStages(read).find((each) => each.name === body.value.name);
-    if (taken) return c.json({ id: taken.id }, 201, { Location: `/api/stages/${taken.id}` });
     const made = perform((world) => makeStage(world, getUserId(c), body.value));
     if (!made.ok) return refuse(c, made.error);
 

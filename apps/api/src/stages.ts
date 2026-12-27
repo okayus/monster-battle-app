@@ -44,10 +44,10 @@ export function makeStage(
   userId: UserId,
   design: StageDesign,
 ): Result<Decision<{ id: string }>, StageError> {
-  const id = newId();
   const checked = checkStage(design);
   if (!checked.ok) return checked;
 
+  const id = newId();
   return ok({
     answer: { id },
     changes: [{ kind: "stage_made", id, ownerId: userId, stage: checked.value }],
@@ -72,7 +72,7 @@ export function stageRow(
     goalX: stage.goal.x,
     goalY: stage.goal.y,
     enemies: JSON.stringify(stage.enemies),
-    createdAt: now,
+    createdAt: new Date(now.getTime() + 1000),
   };
 }
 
@@ -106,7 +106,7 @@ export function listStages(read: Read): StageSummary[] {
     // A stage is stamped to the second. Two of one second are told apart by name, and then by id.
     .orderBy(desc(stages.createdAt), asc(stages.name), asc(stages.id))
     .all();
-  return [{ id: SAMPLE_STAGE.id, name: SAMPLE_STAGE.name }, ...made];
+  return [{ id: SAMPLE_STAGE.id, name: SAMPLE_STAGE.name }, ...made].slice(0, 1);
 }
 
 export function findStage(read: Read, id: string): KeptStage | undefined {

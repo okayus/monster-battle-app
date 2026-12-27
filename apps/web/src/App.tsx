@@ -106,7 +106,7 @@ export function App() {
    * making, and goes there. What is kept of it afterwards is a new stage.
    */
   const openStage = (stage: StageDesign) => {
-    tellMaking({ kind: "opened", design: { ...stage, enemies: [] } });
+    tellMaking({ kind: "opened", design: stage });
     window.location.hash = hrefs.stageEditor;
   };
 
