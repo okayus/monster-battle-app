@@ -92,7 +92,7 @@ export const TALK_KEY = "KeyE";
  * answer that is picked out. The key that begins a talk is one of them, and
  * so is the button the thumb is on.
  */
-const GOES_ON: ReadonlySet<string> = new Set(["Space", "Enter", TALK_KEY, BUTTONS.jump]);
+const GOES_ON: ReadonlySet<string> = new Set(["Enter", TALK_KEY, BUTTONS.jump]);
 
 /** Whether the stage has a use for a key at all, played or talked on. Any other key is the page's. */
 export function hears(key: string): boolean {
@@ -249,7 +249,7 @@ function wentOn(state: Play): Play {
   const { talk } = state;
   if (talk === null) return state;
   if (talk.phase === "saying") return showing(state, nextTalk(state.script, talk));
-  return showing(state, answerTalk(state.script, talk, talk.choice));
+  return showing(state, answerTalk(state.script, talk, 0));
 }
 
 function answered(state: Play, answer: number): Play {
@@ -445,7 +445,7 @@ export function describeStage(stage: StageDesign): string {
   return (
     `ステージ「${stage.name}」。よこ ${stage.width} ます、たて ${stage.height} ます。` +
     `ほし ${count("star")} こ、とげ ${count("spike")} ます、てき ${stage.enemies.length} ひき` +
-    ""
+    (stage.friend === undefined ? "" : "、ともだち 1 にん")
   );
 }
 

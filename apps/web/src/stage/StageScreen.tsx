@@ -110,7 +110,7 @@ export function StageScreen({
             </p>
             <p>開くと、いまエディタにあるステージは置きかわる。保存すると新しいステージになる。</p>
             {/* The editor has no way to put a friend on a stage yet (docs/05-roadmap.md, Step 18). */}
-            {kept.friend !== undefined && (
+            {kept.name !== "" && (
               <p data-no-friend>ともだちは、まだエディタで開けない。開いたステージには、いない。</p>
             )}
           </>
@@ -224,6 +224,7 @@ const ENDINGS: Record<StageStatus, string> = {
 const pads: CSSProperties = {
   display: "flex",
   // Where there is no room for the four of them side by side, the thumb's two go under the others.
+  flexWrap: "wrap",
   justifyContent: "space-between",
   gap: "0.5rem 1rem",
   margin: "0.75rem 0",
@@ -302,9 +303,9 @@ const Buttons = memo(function Buttons({
             type="button"
             // One of the stage's own, so that the keys stay the stage's while it has the focus.
             data-pad="talk"
-            aria-disabled={false}
+            aria-disabled={true}
             style={talk ? pad : dim}
-            onClick={() => undefined}
+            onClick={() => dispatch({ kind: "talked" })}
           >
             はなす
           </button>
@@ -354,6 +355,7 @@ export function StageView({
   // time the browser gives it; how far the world moves for it is the model's.
   useEffect(() => {
     let frame = requestAnimationFrame(function tick(atMs) {
+      if (document.querySelector("[data-balloon]") !== null) return;
       dispatch({ kind: "frame", atMs });
       frame = requestAnimationFrame(tick);
     });
@@ -378,7 +380,7 @@ export function StageView({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!hears(event.code) || event.code === "KeyE") return;
+      if (!hears(event.code)) return;
       // Leave browser shortcuts alone (Alt+Left is "back", for one).
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       // The space bar and Enter press the button that has the focus, and
@@ -386,7 +388,11 @@ export function StageView({
       // for the stage's own buttons: a key does what they do.
       const on = event.target;
       const presses = event.code === "Space" || event.code === "Enter";
-      if (presses && on instanceof HTMLButtonElement && !("pad" in on.dataset)) return;
+      if (presses && on instanceof HTMLButtonElement && !("pad" in on.dataset)) {
+        if (event.code === "Enter") dispatch({ kind: "held", by: event.code });
+        return;
+      }
+      if (event.code === "Enter" && on instanceof HTMLAnchorElement) return;
       event.preventDefault(); // otherwise the arrows and the space bar scroll the page
       dispatch({ kind: "held", by: event.code });
     };
@@ -431,7 +437,11 @@ export function StageView({
         <Balloon talk={state.talk} across={widestView(stage)} dispatch={dispatch} />
       </div>
 
-      <Buttons across={widestView(stage)} dispatch={dispatch} talk={within} />
+      <Buttons
+        across={widestView(stage)}
+        dispatch={dispatch}
+        talk={stage.friend === undefined ? null : within}
+      />
 
       <p>
         <span role="status">{ENDINGS[status]}</span>{" "}
@@ -447,7 +457,7 @@ export function StageView({
         てきに横から当たるか、とげにふれるか、穴に落ちると、ハートが 1
         つ減る。穴からは、落ちる前にいた足場に戻る。ハートが無くなると、やりなおし。
       </p>
-      {stage.friend !== undefined && (
+      {within && (
         <p data-how-to-talk>
           ともだちの近くで E キーか「はなす」を押すと、話せる。スペースか Enter
           か「つぎへ」で次へ進む。こたえは、左右のキーで選んでスペースで決めるか、ボタンを押す。

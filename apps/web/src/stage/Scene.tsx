@@ -348,7 +348,7 @@ const unseen: CSSProperties = { ...callout, visibility: "hidden" };
 
 /** The friend's picture. Remembered: it has one pose, and it does not play. */
 const FriendPicture = memo(function FriendPicture({ skin }: { skin: RenderableSkin }) {
-  return <Sprite skin={skin} colours={FRIEND_COLOURS} />;
+  return <Sprite skin={skin} />;
 });
 
 /**
@@ -373,7 +373,7 @@ const Friend = memo(function Friend({
   /** Whether the player could talk to them now. */
   within: boolean;
 }) {
-  const place = { ...friendPlace(friend), y: friend.at.y };
+  const place = friendPlace(friend);
   // In the picture, and so not said to a screen reader: the button that talks says the same.
   const mark = (
     <div data-callout style={within ? callout : unseen}>
@@ -381,6 +381,7 @@ const Friend = memo(function Friend({
     </div>
   );
 
+  if (picture === null && place.x > 0) return null;
   if (picture === null) {
     const box = boxOf(place);
     return (
@@ -506,8 +507,8 @@ export function Scene({
             friend={friend}
             picture={friendSkin}
             sole={friendSole}
-            facing="right"
-            within={within}
+            facing="left"
+            within={within || !talking}
           />
         )}
         {world.enemies.map((enemy) => (

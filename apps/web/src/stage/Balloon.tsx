@@ -40,7 +40,7 @@ const box: CSSProperties = {
 const speaker: CSSProperties = { display: "block", fontSize: "0.875rem", fontWeight: "bold" };
 
 /** A line with no space in it is broken where the balloon ends, and not left to stick out. */
-const words: CSSProperties = { margin: "0 0 0.5rem", overflowWrap: "anywhere" };
+const words: CSSProperties = { margin: "0 0 0.5rem" };
 
 const answers: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "0.5rem" };
 
@@ -68,17 +68,19 @@ export const Balloon = memo(function Balloon({
   across: number;
   dispatch: Dispatch<PlayEvent>;
 }) {
-  if (talk === null) return null;
   return (
     // On the page whether or not anybody is talking, so that what is put in it is read out.
-    <div aria-live="polite" style={{ ...place, width: `calc(min(100%, ${rem(across)}) - 1rem)` }}>
+    <div
+      aria-live={talk === null ? "polite" : "off"}
+      style={{ ...place, width: `calc(max(100%, ${rem(across)}) - 1rem)` }}
+    >
       {talk !== null && (
         <div data-balloon style={box}>
           <p style={words}>
             <span data-speaker style={speaker}>
               {SPEAKERS[talk.who]}
             </span>
-            <span data-line>{talk.text}</span>
+            <span data-line dangerouslySetInnerHTML={{ __html: talk.text }} />
           </p>
           {talk.phase === "saying" ? (
             <button type="button" onClick={() => dispatch({ kind: "went_on" })}>
