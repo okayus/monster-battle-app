@@ -971,7 +971,10 @@ describe("which stage is in hand", () => {
       { kind: "named", name: "おおきいいえ" },
       ...press("friend", 9, 9),
       ...press("star", 6, 5),
-      { kind: "script_edited", edit: { kind: "text_typed", at: { list: [], line: 0 }, text: "おかえり" } },
+      {
+        kind: "script_edited",
+        edit: { kind: "text_typed", at: { list: [], line: 0 }, text: "おかえり" },
+      },
       { kind: "friend_removed" },
       { kind: "widened" },
       { kind: "looked_at", from: 3 },
