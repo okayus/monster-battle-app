@@ -1703,12 +1703,19 @@ export function answerTalk(ops: readonly TalkOp[], talk: TalkAsking, answer: num
 }
 
 export const TALK_LIMITS = {
-  /** What a line or an answer may be long: it is shown whole, in one balloon. */
+  /** What a line or a question may be long: it is shown whole, in one balloon. */
   maxTextLength: 60,
+  /**
+   * What an answer may be long. It is a button, and as many as three of them
+   * go under a question. With sixty characters on each, the balloon was taller
+   * than the stage in a window as narrow as a phone's (docs/05-roadmap.md,
+   * Step 18).
+   */
+  maxAnswerLength: 30,
   /**
    * How many lines a script may have, counting each answer as a line of its
    * own. Counted that way, the largest script there can be is about 13 KB;
-   * counting only lines, it would be 50 KB (docs/05-roadmap.md, Step 18).
+   * counting only lines, it would be 34 KB.
    */
   maxLines: 60,
   /** How many questions deep a question may be: one inside the answers of two others is the deepest. */
@@ -1733,17 +1740,18 @@ export type TalkError =
  * what it does is bounded by the limits and not by what it was handed.
  */
 function checkTalk(script: readonly TalkLine[]): TalkError | undefined {
-  const { maxTextLength, maxLines, maxDepth, minAnswers, maxAnswers } = TALK_LIMITS;
+  const { maxTextLength, maxAnswerLength, maxLines, maxDepth, minAnswers, maxAnswers } =
+    TALK_LIMITS;
   let lines = 0;
   /** Counts a line or an answer, and looks at what it says. */
-  const said = (text: string): TalkError | undefined => {
+  const said = (text: string, longest: number): TalkError | undefined => {
     lines++;
     if (lines > maxLines) return { kind: "too_many_talk_lines", max: maxLines };
-    return isName(text, maxTextLength) ? undefined : { kind: "bad_talk_text", line: lines };
+    return isName(text, longest) ? undefined : { kind: "bad_talk_text", line: lines };
   };
   const read = (list: readonly TalkLine[], depth: number): TalkError | undefined => {
     for (const line of list) {
-      const wrong = said(line.text);
+      const wrong = said(line.text, maxTextLength);
       if (wrong !== undefined) return wrong;
       if (line.kind === "say") continue;
 
@@ -1753,7 +1761,7 @@ function checkTalk(script: readonly TalkLine[]): TalkError | undefined {
         return { kind: "bad_talk_answers", line: lines, got };
       }
       for (const answer of line.answers) {
-        const inside = said(answer.text) ?? read(answer.after, depth + 1);
+        const inside = said(answer.text, maxAnswerLength) ?? read(answer.after, depth + 1);
         if (inside !== undefined) return inside;
       }
     }

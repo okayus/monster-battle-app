@@ -745,11 +745,17 @@ describe("checkStage, of a stage with a friend", () => {
     expect(refusedScript()).toBe("accepted");
   });
 
-  it("accepts the largest script there can be: sixty lines counting the answers, each as long as a line may be, three questions deep", () => {
-    const { maxTextLength, maxLines } = TALK_LIMITS;
+  it("accepts the largest script there can be: sixty lines counting the answers, each as long as it may be, three questions deep", () => {
+    const { maxTextLength, maxAnswerLength, maxLines } = TALK_LIMITS;
     const full = "あ".repeat(maxTextLength);
+    const whole = "い".repeat(maxAnswerLength);
     const three = (depth: number): TalkLine =>
-      ask(full, answer(full, ...(depth < 3 ? [three(depth + 1)] : [])), answer(full), answer(full));
+      ask(
+        full,
+        answer(whole, ...(depth < 3 ? [three(depth + 1)] : [])),
+        answer(whole),
+        answer(whole),
+      );
     // Three questions and their nine answers are twelve lines.
     expect(refusedScript(three(1), ...says(maxLines - 12, full))).toBe("accepted");
     expect(refusedScript(three(1), ...says(maxLines - 11, full))).toEqual({
@@ -804,7 +810,7 @@ describe("checkStage, of a stage with a friend", () => {
   it.each([
     ["empty", ""],
     ["only spaces", "   "],
-    ["too long", "あ".repeat(TALK_LIMITS.maxTextLength + 1)],
+    ["too long", "あ".repeat(TALK_LIMITS.maxAnswerLength + 1)],
   ])("rejects an answer that is %s, whichever of the answers it is", (_label, text) => {
     expect(refusedScript(ask("？", answer(text), answer("い")))).toEqual({
       kind: "bad_talk_text",
@@ -832,6 +838,15 @@ describe("checkStage, of a stage with a friend", () => {
     expect(refusedScript(say('<img src="x" onerror="alert(1)">'), say("url(javascript:1)"))).toBe(
       "accepted",
     );
+  });
+
+  it("holds an answer to half of what a line may be: there may be three under a question", () => {
+    expect(TALK_LIMITS.maxAnswerLength * 2).toBe(TALK_LIMITS.maxTextLength);
+    const whole = "あ".repeat(TALK_LIMITS.maxAnswerLength);
+    expect(refusedScript(ask("？", answer(whole), answer(whole), answer(whole)))).toBe("accepted");
+    // The question over them may be as long as any line, and so may the lines under them.
+    const full = "あ".repeat(TALK_LIMITS.maxTextLength);
+    expect(refusedScript(ask(full, answer(whole, say(full)), answer("い")))).toBe("accepted");
   });
 
   it.each([

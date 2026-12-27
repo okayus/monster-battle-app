@@ -151,18 +151,18 @@ async function withScript(page: Page, script: unknown[] | null): Promise<void> {
   });
 }
 
-/** As much as a script may say at once: a question of sixty characters, and three answers of sixty. */
+/** As much as a script may say at once: a question of sixty characters, and three answers of thirty. */
 function longest(): unknown[] {
-  const full = (from: string): string => from.repeat(60).slice(0, 60);
+  const full = (from: string, length: number): string => from.repeat(length).slice(0, length);
   return [
     {
       kind: "ask",
       who: "friend",
-      text: full("ながいしつもん、"),
+      text: full("ながいしつもん、", 60),
       answers: [
-        { text: full("ひとつめのこたえ、"), after: [] },
-        { text: full("ふたつめのこたえ、"), after: [] },
-        { text: full("みっつめのこたえ、"), after: [] },
+        { text: full("ひとつめのこたえ、", 30), after: [] },
+        { text: full("ふたつめのこたえ、", 30), after: [] },
+        { text: full("みっつめのこたえ、", 30), after: [] },
       ],
     },
   ];
@@ -484,7 +484,7 @@ test.describe("the room there is for a talk", () => {
     await wear(request, DEFAULT_LOOK);
   });
 
-  test("keeps the balloon inside the view from side to side, in a wide window and a narrow one", async ({
+  test("keeps the balloon inside the view, however much is said at once, in a wide window and a narrow one", async ({
     page,
   }) => {
     await withScript(page, longest());
@@ -499,17 +499,20 @@ test.describe("the room there is for a talk", () => {
     await narrow(page, 400);
     const small = await balloonIn(page);
     expect(small.insideRight - small.insideLeft, JSON.stringify(small)).toBe(2);
+    // Any taller, it would lie over the buttons under the view.
+    expect(small.insideBottom, JSON.stringify(small)).toBeGreaterThanOrEqual(0);
   });
 
   test("breaks a line and an answer that have no space in them where the balloon ends", async ({
     page,
   }) => {
-    const unbroken = "W".repeat(60);
+    const line = "W".repeat(60);
+    const button = "W".repeat(30);
     await withScript(page, [
       {
         kind: "ask",
         who: "friend",
-        text: unbroken,
+        text: line,
         answers: [
           { text: "はい", after: [] },
           { text: "いいえ", after: [] },
@@ -520,7 +523,7 @@ test.describe("the room there is for a talk", () => {
         who: "friend",
         text: "つぎ？",
         answers: [
-          { text: unbroken, after: [] },
+          { text: button, after: [] },
           { text: "いいえ", after: [] },
         ],
       },
@@ -533,10 +536,10 @@ test.describe("the room there is for a talk", () => {
     const sticksOut = () =>
       balloon(page).evaluate((element) => element.scrollWidth - element.clientWidth);
     await pressE(page, 1);
-    await said(page, "ともだち", unbroken);
+    await said(page, "ともだち", line);
     expect(await sticksOut()).toBe(0);
     await pressE(page, 1);
-    await expect(answers(page).first()).toHaveText(unbroken);
+    await expect(answers(page).first()).toHaveText(button);
     expect(await sticksOut()).toBe(0);
   });
 
