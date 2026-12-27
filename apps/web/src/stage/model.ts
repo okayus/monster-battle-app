@@ -332,7 +332,12 @@ export function play(state: Play, event: PlayEvent): Play {
       return { ...state, held: [], spent: [] };
     case "started_over":
       // What is held stays held: the fingers have not moved.
-      return { ...state, world: startStage(state.stage), owedMs: 0, talk: null };
+      return {
+        ...state,
+        world: { ...startStage(state.stage), flags: state.world.flags },
+        owedMs: 0,
+        talk: null,
+      };
     case "talked":
       return talked(state);
     case "went_on":
@@ -458,7 +463,7 @@ export function describeStage(stage: StageDesign): string {
   return (
     `ステージ「${stage.name}」。よこ ${stage.width} ます、たて ${stage.height} ます。` +
     `ほし ${count("star")} こ、とげ ${count("spike")} ます、てき ${stage.enemies.length} ひき` +
-    (doors >= 0 ? "" : `、とびら ${doors} ます`) +
+    (doors < 0 ? "" : `、とびら ${doors} ます`) +
     (stage.friend === undefined ? "" : "、ともだち 1 にん")
   );
 }

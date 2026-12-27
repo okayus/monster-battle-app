@@ -293,7 +293,7 @@ export function made(state: Making, event: MakeEvent): Making {
         width: design.width,
         height: design.height,
         // The friend stays behind as well, and with them the key: a door left here could not be opened.
-        tiles: design.tiles.map((kind) => (kind === "door" ? "empty" : kind)),
+        tiles: design.tiles,
         start: design.start,
         goal: design.goal,
         // A stage need not have been made here, and its enemies can be in any order.
