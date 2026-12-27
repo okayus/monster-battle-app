@@ -25,16 +25,15 @@ import { memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { CSSProperties, Dispatch } from "react";
 
 import { STAGE_HEARTS, hasKey } from "@mba/core";
-import type { KeptStage, Result, Stage, StageStatus, StageSummary } from "@mba/core";
-import type { RenderableSkin } from "@mba/sprite";
+import type { KeptStage, Result, Stage, StageStatus, StageSummary, TalkFlag } from "@mba/core";
 
-import { fetchSkin, fetchStage, fetchStages } from "../api.js";
+import { fetchStage, fetchStages } from "../api.js";
 import type { ApiError } from "../api.js";
-import { Loaded, remember, useSettled } from "../loaded.js";
-import { fetchWornLook } from "../look/load.js";
-import type { WornLook } from "../look/load.js";
+import { Loaded } from "../loaded.js";
 import { hrefs } from "../route.js";
 import { Balloon } from "./Balloon.js";
+import { startCast, usePictures } from "./cast.js";
+import type { Cast } from "./cast.js";
 import {
   BUTTONS,
   begun,
@@ -48,20 +47,6 @@ import {
 } from "./model.js";
 import type { Control, PlayEvent } from "./model.js";
 import { Scene, rem } from "./Scene.js";
-
-/**
- * The picture every enemy is drawn in: one of the monsters that come with the
- * game. A stage does not say what its enemies look like (docs/05-roadmap.md,
- * Step 17).
- */
-export const ENEMY_SKIN_ID = "species-moss";
-
-/**
- * The picture every friend is drawn in: the one a new player wears, in other
- * colours (`FRIEND_COLOURS`). A stage does not say what its friend looks like
- * either (docs/05-roadmap.md, Step 18).
- */
-export const FRIEND_SKIN_ID = "player-default";
 
 /**
  * The caller keys this by `id`, so another stage is a fresh mount with
@@ -78,9 +63,7 @@ export function StageScreen({
   // Everything the screen shows is asked for here, side by side. Playing
   // waits for the stage. As on the map, it does not wait for the pictures.
   const [stage] = useState(() => fetchStage(id));
-  const [wearing] = useState(() => remember(fetchWornLook()));
-  const [enemyPicture] = useState(() => remember(fetchSkin(ENEMY_SKIN_ID)));
-  const [friendPicture] = useState(() => remember(fetchSkin(FRIEND_SKIN_ID)));
+  const [cast] = useState(() => startCast());
   const [stages] = useState(fetchStages);
   return (
     <>
@@ -95,14 +78,7 @@ export function StageScreen({
       >
         {(kept) => (
           <>
-            <StageView
-              stage={kept}
-              title={kept.name}
-              about={describeStage(kept)}
-              wearing={wearing}
-              enemyPicture={enemyPicture}
-              friendPicture={friendPicture}
-            />
+            <StageView stage={kept} title={kept.name} about={describeStage(kept)} cast={cast} />
             <p>
               {/* What is played is what is drawn on: a stage has no other form to ask for. */}
               <button type="button" onClick={() => onOpen(kept)}>
@@ -321,37 +297,43 @@ const Buttons = memo(function Buttons({
   );
 });
 
+/** What there is after a stage that was cleared, where there is something: the stage is one of a work's. */
+export interface Onward {
+  /** What is said of the stage being cleared, in place of what is said of one played by itself. */
+  cleared: string;
+  /** What the button that goes on says. */
+  label: string;
+  /** Goes on. It is handed what the run had been given by then. */
+  go: (flags: readonly TalkFlag[]) => void;
+}
+
+const NOTHING_YET: readonly TalkFlag[] = [];
+
 /**
  * A stage being played, from its start. Whoever puts this on the page says
- * which stage, and starts the requests for the three pictures.
+ * which stage, and who is in it.
  */
 export function StageView({
   stage,
   title,
   about,
-  wearing,
-  enemyPicture,
-  friendPicture,
+  cast,
+  entered = NOTHING_YET,
+  onward,
 }: {
   stage: Stage;
   /** What the stage is called, over the view. */
   title: string;
   /** What the view shows, for whoever cannot see it. */
   about: string;
-  /** What the player looks like, on its way or already here. */
-  wearing: Promise<Result<WornLook, ApiError>>;
-  /** What every enemy looks like, likewise. */
-  enemyPicture: Promise<Result<RenderableSkin, ApiError>>;
-  /** What a friend looks like, likewise: asked for whether or not the stage has one. */
-  friendPicture: Promise<Result<RenderableSkin, ApiError>>;
+  /** Who is drawn in what, and who is called what. */
+  cast: Cast;
+  /** What had been given before this stage was begun. */
+  entered?: readonly TalkFlag[];
+  onward?: Onward;
 }) {
-  const [state, dispatch] = useReducer(play, stage, begun);
-  const look = useSettled(wearing);
-  const worn = look?.ok ? look.value : null;
-  const drawing = useSettled(enemyPicture);
-  const enemySkin = drawing?.ok ? drawing.value : null;
-  const portrait = useSettled(friendPicture);
-  const friendSkin = portrait?.ok ? portrait.value : null;
+  const [state, dispatch] = useReducer(play, stage, (stage) => begun(stage, entered));
+  const pictures = usePictures(cast);
   const stars = useMemo(() => starsLeft(stage, []).length, [stage]);
   const hasDoors = useMemo(() => stage.tiles.includes("door"), [stage]);
   const view = useRef<HTMLDivElement>(null);
@@ -411,8 +393,9 @@ export function StageView({
     };
   }, []);
 
-  const { player, status } = state.world;
+  const { player, status, flags } = state.world;
   const within = canTalk(state);
+  const ending = status === "cleared" && onward !== undefined ? onward.cleared : ENDINGS[status];
 
   return (
     <section aria-label="ステージ">
@@ -426,9 +409,7 @@ export function StageView({
           camera={cameraOf(player, stage, state.viewTiles)}
           across={widestView(stage)}
           about={about}
-          worn={worn}
-          enemySkin={enemySkin}
-          friendSkin={friendSkin}
+          pictures={pictures}
           within={within}
           talking={state.talk !== null}
           nowMs={state.frameMs ?? 0}
@@ -441,7 +422,12 @@ export function StageView({
           stars={stars}
           keyed={hasKey(state.world)}
         />
-        <Balloon talk={state.talk} across={widestView(stage)} dispatch={dispatch} />
+        <Balloon
+          talk={state.talk}
+          names={cast.names}
+          across={widestView(stage)}
+          dispatch={dispatch}
+        />
       </div>
 
       <Buttons
@@ -451,7 +437,14 @@ export function StageView({
       />
 
       <p>
-        <span role="status">{ENDINGS[status]}</span>{" "}
+        <span role="status">{ending}</span>{" "}
+        {status === "cleared" && onward !== undefined && (
+          <>
+            <button type="button" onClick={() => onward.go(flags)}>
+              {onward.label}
+            </button>{" "}
+          </>
+        )}
         {status !== "playing" && (
           <button type="button" onClick={() => dispatch({ kind: "started_over" })}>
             もういちど

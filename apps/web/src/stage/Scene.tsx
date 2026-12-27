@@ -31,6 +31,7 @@ import { Sprite } from "@mba/sprite-react";
 
 import type { WornLook } from "../look/load.js";
 import { poseIn } from "../stance.js";
+import type { Pictures } from "./cast.js";
 import {
   ENEMY_TILES,
   FIGURE_TILES,
@@ -38,9 +39,11 @@ import {
   cornerOf,
   faint,
   friendPlace,
+  mayBeSeen,
   soleOf,
   stanceOf,
   starsLeft,
+  strideOf,
 } from "./model.js";
 
 /** A tile is two rem across, as on the map. Every length on the stage is written by this, from a number. */
@@ -298,10 +301,30 @@ export const PLAIN_ENEMY: CSSProperties = {
   boxSizing: "border-box",
 };
 
-/** An enemy's picture. Remembered: it has one pose, so a frame only moves it. */
-const EnemyPicture = memo(function EnemyPicture({ skin }: { skin: RenderableSkin }) {
-  return <Sprite skin={skin} />;
+/**
+ * An enemy's picture, with its legs where they are at this point of a stride.
+ * Remembered: one that has not moved, and one whose legs nobody sees, is not
+ * put together again. Dots have no legs to move, and slide.
+ */
+const EnemyPicture = memo(function EnemyPicture({
+  skin,
+  phase,
+}: {
+  skin: RenderableSkin;
+  phase: number;
+}) {
+  if (skin.formatVersion !== 2) return <Sprite skin={skin} />;
+  return <Sprite skin={skin} pose={poseIn(RIGS[skin.rig], { kind: "walking", phase })} />;
 });
+
+/**
+ * Every enemy is drawn on a layer of its own, which the browser then moves
+ * without drawing it again. It is told as well that nothing an enemy is made
+ * of changes anything outside its box. With a hundred enemies in dots in
+ * view, that is what keeps a frame within its sixtieth of a second
+ * (docs/05-roadmap.md, Step 19).
+ */
+const ownLayer: CSSProperties = { willChange: "transform", contain: "strict" };
 
 /**
  * An enemy, where the world has it: in the picture all of them share, or as a
@@ -313,10 +336,13 @@ function Enemy({
   enemy,
   picture,
   sole,
+  seen,
 }: {
   enemy: StageEnemy;
   picture: RenderableSkin | null;
   sole: number;
+  /** Whether it may be in view. The legs of one that is not are left as they are drawn at the start of a stride. */
+  seen: boolean;
 }) {
   if (picture === null) {
     const box = boxOf(enemy, ENEMY_BOX);
@@ -342,24 +368,20 @@ function Enemy({
         width: rem(ENEMY_TILES),
         height: rem(ENEMY_TILES),
         lineHeight: 0,
+        ...ownLayer,
       }}
     >
       {/* Turned over as the player is: a picture faces right as it is drawn. */}
       <div style={enemy.facing === "left" ? turnedOver : asDrawn}>
-        <EnemyPicture skin={picture} />
+        {/* Dots are handed the same number every time, so that nothing is put together again for them. */}
+        <EnemyPicture
+          skin={picture}
+          phase={seen && picture.formatVersion === 2 ? strideOf(enemy) : 0}
+        />
       </div>
     </div>
   );
 }
-
-/**
- * The colours the friend wears over the picture's own. The picture is the
- * one a new player wears, and the two are told apart by these.
- */
-export const FRIEND_COLOURS: readonly PaletteEntry[] = [
-  { id: "hair", hex: "#2b2622" },
-  { id: "shirt", hex: "#e07b39" },
-];
 
 /** The box that stands in for the friend's picture. */
 export const PLAIN_FRIEND: CSSProperties = {
@@ -388,14 +410,20 @@ const callout: CSSProperties = {
 const unseen: CSSProperties = { ...callout, visibility: "hidden" };
 
 /** The friend's picture. Remembered: it has one pose, and it does not play. */
-const FriendPicture = memo(function FriendPicture({ skin }: { skin: RenderableSkin }) {
-  return <Sprite skin={skin} colours={FRIEND_COLOURS} />;
+const FriendPicture = memo(function FriendPicture({
+  skin,
+  colours,
+}: {
+  skin: RenderableSkin;
+  colours: readonly PaletteEntry[];
+}) {
+  return <Sprite skin={skin} colours={colours} />;
 });
 
 /**
- * The friend, where the stage has them, turned to the player: in the picture
- * every friend is drawn in, or as a plain box until that has loaded, and for
- * good if it cannot be.
+ * The friend, where the stage has them, turned to the player: in their
+ * picture, or as a plain box until that has loaded, and for good if it cannot
+ * be.
  *
  * Remembered: they do not move. A frame changes nothing about them, until
  * the player goes past them or comes within reach.
@@ -403,12 +431,15 @@ const FriendPicture = memo(function FriendPicture({ skin }: { skin: RenderableSk
 const Friend = memo(function Friend({
   friend,
   picture,
+  colours,
   sole,
   facing,
   within,
 }: {
   friend: StageFriend;
   picture: RenderableSkin | null;
+  /** Worn over the picture's own. */
+  colours: readonly PaletteEntry[];
   sole: number;
   facing: Facing;
   /** Whether the player could talk to them now. */
@@ -451,7 +482,7 @@ const Friend = memo(function Friend({
       }}
     >
       <div style={facing === "left" ? turnedOver : asDrawn}>
-        <FriendPicture skin={picture} />
+        <FriendPicture skin={picture} colours={colours} />
       </div>
       {mark}
     </div>
@@ -474,9 +505,7 @@ export function Scene({
   camera,
   across,
   about,
-  worn,
-  enemySkin,
-  friendSkin,
+  pictures: { worn, enemySkin, friendSkin, friendColours },
   within = false,
   talking = false,
   nowMs,
@@ -491,12 +520,8 @@ export function Scene({
   /** How wide the view is where there is room for it, in tiles. */
   across: number;
   about: string;
-  /** What the player looks like, or null for the plain box. */
-  worn: WornLook | null;
-  /** What every enemy looks like, likewise. */
-  enemySkin: RenderableSkin | null;
-  /** What the friend looks like, likewise, on a stage that has one. */
-  friendSkin: RenderableSkin | null;
+  /** What everybody looks like. */
+  pictures: Pictures;
   /** Whether the player could talk to the friend now: a mark over the friend says so. */
   within?: boolean;
   /** Whether the two are talking. */
@@ -547,13 +572,20 @@ export function Scene({
           <Friend
             friend={friend}
             picture={friendSkin}
+            colours={friendColours}
             sole={friendSole}
             facing={world.player.x < friendPlace(friend).x ? "left" : "right"}
             within={within}
           />
         )}
         {world.enemies.map((enemy) => (
-          <Enemy key={enemy.id} enemy={enemy} picture={enemySkin} sole={enemySole} />
+          <Enemy
+            key={enemy.id}
+            enemy={enemy}
+            picture={enemySkin}
+            sole={enemySole}
+            seen={mayBeSeen(enemy, camera, across)}
+          />
         ))}
         <Figure worn={worn} sole={sole} player={world.player} nowMs={nowMs} talking={talking} />
       </div>

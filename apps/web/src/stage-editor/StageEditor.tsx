@@ -18,14 +18,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, Dispatch, PointerEvent } from "react";
 
 import { STAGE_LIMITS, startStage } from "@mba/core";
-import type { Position, Result } from "@mba/core";
-import type { RenderableSkin } from "@mba/sprite";
+import type { Position } from "@mba/core";
 
-import { createStage, fetchSkin } from "../api.js";
+import { createStage } from "../api.js";
 import type { ApiError } from "../api.js";
-import { remember, useSettled } from "../loaded.js";
-import { fetchWornLook } from "../look/load.js";
-import type { WornLook } from "../look/load.js";
+import { startCast, usePictures } from "../stage/cast.js";
+import type { Cast } from "../stage/cast.js";
 import {
   DOOR,
   PLAIN_ENEMY,
@@ -37,7 +35,7 @@ import {
   VIEW_BORDER_PX,
   rem,
 } from "../stage/Scene.js";
-import { ENEMY_SKIN_ID, FRIEND_SKIN_ID, StageView } from "../stage/StageScreen.js";
+import { StageView } from "../stage/StageScreen.js";
 import { AskedTwice } from "./AskedTwice.js";
 import {
   BRUSHES,
@@ -66,9 +64,7 @@ export function StageEditor({
   onSaved: (id: string) => void;
 }) {
   // The pictures are asked for once, here. Drawing and trying are both handed them.
-  const [wearing] = useState(() => remember(fetchWornLook()));
-  const [enemyPicture] = useState(() => remember(fetchSkin(ENEMY_SKIN_ID)));
-  const [friendPicture] = useState(() => remember(fetchSkin(FRIEND_SKIN_ID)));
+  const [cast] = useState(() => startCast());
   const [trying, setTrying] = useState(false);
   // Up here and not with the drawing, so that a stage on its way is still on its way while it is tried.
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
@@ -101,9 +97,7 @@ export function StageEditor({
             stage={state.stage}
             title={`「${called}」を、ためしている`}
             about={`ためしているステージ「${called}」`}
-            wearing={wearing}
-            enemyPicture={enemyPicture}
-            friendPicture={friendPicture}
+            cast={cast}
           />
         </>
       ) : (
@@ -111,9 +105,7 @@ export function StageEditor({
           state={state}
           dispatch={dispatch}
           about={`つくっているステージ「${called}」`}
-          wearing={wearing}
-          enemyPicture={enemyPicture}
-          friendPicture={friendPicture}
+          cast={cast}
           onTry={() => setTrying(true)}
           save={save}
           onSave={() => void onSave()}
@@ -211,9 +203,7 @@ function Drawing({
   state,
   dispatch,
   about,
-  wearing,
-  enemyPicture,
-  friendPicture,
+  cast,
   onTry,
   save,
   onSave,
@@ -222,19 +212,12 @@ function Drawing({
   dispatch: Dispatch<MakeEvent>;
   /** What the view shows, for whoever cannot see it. */
   about: string;
-  wearing: Promise<Result<WornLook, ApiError>>;
-  enemyPicture: Promise<Result<RenderableSkin, ApiError>>;
-  friendPicture: Promise<Result<RenderableSkin, ApiError>>;
+  cast: Cast;
   onTry: () => void;
   save: SaveState;
   onSave: () => void;
 }) {
-  const look = useSettled(wearing);
-  const worn = look?.ok ? look.value : null;
-  const enemyDrawing = useSettled(enemyPicture);
-  const enemySkin = enemyDrawing?.ok ? enemyDrawing.value : null;
-  const friendDrawing = useSettled(friendPicture);
-  const friendSkin = friendDrawing?.ok ? friendDrawing.value : null;
+  const pictures = usePictures(cast);
   const room = useRef<HTMLDivElement>(null);
   const whole = useRef<HTMLDivElement>(null);
 
@@ -316,9 +299,7 @@ function Drawing({
           camera={from}
           across={across}
           about={about}
-          worn={worn}
-          enemySkin={enemySkin}
-          friendSkin={friendSkin}
+          pictures={pictures}
           nowMs={0}
           inside={whole}
         />

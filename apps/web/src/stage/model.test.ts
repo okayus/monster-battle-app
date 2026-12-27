@@ -24,6 +24,7 @@ import type { RenderableSkin } from "@mba/sprite";
 
 import {
   BUTTONS,
+  ENEMY_STRIDE_TILES,
   ENEMY_TILES,
   FIGURE_TILES,
   LONGEST_FRAME_MS,
@@ -42,10 +43,12 @@ import {
   friendPlace,
   hears,
   inputOf,
+  mayBeSeen,
   play,
   soleOf,
   stanceOf,
   starsLeft,
+  strideOf,
   widestView,
 } from "./model.js";
 import type { Play, PlayEvent } from "./model.js";
@@ -360,6 +363,23 @@ describe("starting over", () => {
     const again = play(state, { kind: "started_over" });
     expect(again.world).toEqual(startStage(busy));
     expect(starsLeft(busy, again.world.taken)).toEqual([at]);
+  });
+
+  it("has again what the stage was begun with, and nothing that was given on it", () => {
+    const state = begun(WIDE, ["flag-1"]);
+    expect(state.world.flags).toEqual(["flag-1"]);
+
+    const given: Play = {
+      ...state,
+      world: { ...state.world, flags: ["flag-1", "key", "flag-2"] },
+    };
+    const again = play(given, { kind: "started_over" });
+    expect(again.world.flags).toEqual(["flag-1"]);
+    // As often as it is started over.
+    expect(play(again, { kind: "started_over" }).world.flags).toEqual(["flag-1"]);
+    // A stage begun with nothing has nothing.
+    const alone: Play = { ...begun(WIDE), world: { ...begun(WIDE).world, flags: ["key"] } };
+    expect(play(alone, { kind: "started_over" }).world.flags).toEqual([]);
   });
 });
 
@@ -799,6 +819,54 @@ describe("what the figure is doing", () => {
     expect(phaseAt(0)).toBe(0.5);
     expect(phaseAt(STAGE_PHYSICS.maxFall / 2)).toBe(0.75);
     expect(phaseAt(STAGE_PHYSICS.maxFall)).toBe(1);
+  });
+});
+
+describe("the stride of an enemy", () => {
+  it("goes by the ground it covers, and in the way it is facing", () => {
+    expect(strideOf({ x: 0, facing: "right" })).toBe(0);
+    expect(strideOf({ x: ENEMY_STRIDE_TILES / 4, facing: "right" })).toBeCloseTo(0.25, 9);
+    // Walking to the left the place gets smaller, and the stride goes on all the same.
+    const at = 10 * ENEMY_STRIDE_TILES;
+    const further = at - ENEMY_STRIDE_TILES / 4;
+    expect(strideOf({ x: at, facing: "left" })).toBeCloseTo(0, 9);
+    expect(strideOf({ x: further, facing: "left" })).toBeCloseTo(0.25, 9);
+    expect(strideOf({ x: further, facing: "right" })).toBeCloseTo(0.75, 9);
+  });
+
+  it("is a place in a clip wherever the enemy is", () => {
+    for (const facing of ["left", "right"] as const) {
+      for (let x = 0; x < 9; x += 0.13) {
+        const phase = strideOf({ x, facing });
+        expect(phase).toBeGreaterThanOrEqual(0);
+        expect(phase).toBeLessThan(1);
+      }
+    }
+  });
+
+  it("is as long beside the enemy as the player's is beside the player", () => {
+    expect(ENEMY_STRIDE_TILES / ENEMY_TILES).toBe(STRIDE_TILES / FIGURE_TILES);
+  });
+});
+
+describe("whether an enemy may be in view", () => {
+  // The view shows the stage from the 10th tile to the 26th.
+  const seen = (x: number) => mayBeSeen({ x }, 10, 16);
+
+  it("is so for as long as any of its picture is, at either edge", () => {
+    expect([10, 18, 26].map(seen)).toEqual([true, true, true]);
+    // The picture is as wide on each side of the middle as this, and still sticks out into the view.
+    const half = ENEMY_TILES / 2;
+    expect([10 - half + 0.01, 26 + half - 0.01].map(seen)).toEqual([true, true]);
+  });
+
+  it("is not so further away", () => {
+    expect([0, 10 - 2 * ENEMY_TILES, 26 + 2 * ENEMY_TILES, 60].map(seen)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 });
 

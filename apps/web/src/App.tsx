@@ -6,17 +6,18 @@
  *   settings — account / preferences, and the entry point to the skin editor
  *   editor   — the dot-art editor that produces a skin
  *
- * Eight slices are wired up so far: the map you can walk on, battles against
+ * Nine slices are wired up so far: the map you can walk on, battles against
  * what lives in the grass, the monsters you own, a stage you run and jump
  * through and the editor that makes one, the two editors that produce a skin
- * — one paints dots, one draws lines — and choosing what to wear. See
- * docs/05-roadmap.md for the order they were built in.
+ * — one paints dots, one draws lines — choosing what to wear, and the works
+ * that drawings and stages are put together into. See docs/05-roadmap.md for
+ * the order they were built in.
  */
 
 import { useReducer, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 
-import type { StageDesign } from "@mba/core";
+import type { KeptWork, StageDesign } from "@mba/core";
 import type { Skin } from "@mba/sprite";
 
 import { BattleScreen } from "./battle/BattleScreen.js";
@@ -35,6 +36,10 @@ import { SavedSkin } from "./SavedSkin.js";
 import { made, newStage } from "./stage-editor/model.js";
 import { StageEditor } from "./stage-editor/StageEditor.js";
 import { StageScreen } from "./stage/StageScreen.js";
+import { arranged, newWork } from "./work-editor/model.js";
+import { WorkEditor } from "./work-editor/WorkEditor.js";
+import { WorkScreen } from "./work/WorkScreen.js";
+import { WorksScreen } from "./work/WorksScreen.js";
 
 function subscribeToHash(onChange: () => void): () => void {
   window.addEventListener("hashchange", onChange);
@@ -69,7 +74,13 @@ const page: CSSProperties = {
   lineHeight: 1.8,
 };
 
-const nav: CSSProperties = { display: "flex", gap: "1.5rem" };
+/** Onto another line where the window is narrow, and a name of a screen is never broken in two. */
+const nav: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  gap: "0 1.5rem",
+  whiteSpace: "nowrap",
+};
 
 const columns: CSSProperties = { display: "flex", gap: "3rem", flexWrap: "wrap" };
 
@@ -83,9 +94,10 @@ export function App() {
   const [editor, setEditor] = useState(newEditor);
   const [pen, setPen] = useState(startingPen);
   const unkept = useDraft(pen);
-  // The stage in the making is up here for the same reason. It is not kept
-  // in the browser: a reload begins a new one.
+  // The stage in the making and the work in the making are up here for the
+  // same reason. Neither is kept in the browser: a reload begins a new one.
   const [making, tellMaking] = useReducer(made, undefined, newStage);
+  const [arranging, tellArranging] = useReducer(arranged, undefined, newWork);
 
   /**
    * Opens a saved skin in the editor that draws its kind, and goes there. A
@@ -110,6 +122,18 @@ export function App() {
     window.location.hash = hrefs.stageEditor;
   };
 
+  /**
+   * Opens a work in the work editor in the same way. A work is written over:
+   * what is kept of it afterwards is the same work.
+   */
+  const openWork = (work: KeptWork) => {
+    tellArranging({ kind: "opened", work });
+    window.location.hash = hrefs.workEditor;
+  };
+
+  const inWorks =
+    route.screen === "works" || route.screen === "work" || route.screen === "workEditor";
+
   return (
     <main style={page}>
       <h1>Monster Battle</h1>
@@ -119,6 +143,10 @@ export function App() {
         </a>
         <a href={hrefs.monsters} aria-current={route.screen === "monsters" ? "page" : undefined}>
           なかま
+        </a>
+        {/* One link for the three screens a work has: the list leads to the other two. */}
+        <a href={hrefs.works} aria-current={inWorks ? "page" : undefined}>
+          さくひん
         </a>
         <a href={hrefs.stage} aria-current={route.screen === "stage" ? "page" : undefined}>
           ステージ
@@ -148,6 +176,23 @@ export function App() {
       {route.screen === "battle" && <BattleScreen key={route.battleId} id={route.battleId} />}
 
       {route.screen === "monsters" && <MonstersScreen />}
+
+      {route.screen === "works" && <WorksScreen />}
+
+      {route.screen === "work" && (
+        <WorkScreen key={route.workId} id={route.workId} onOpen={openWork} />
+      )}
+
+      {route.screen === "workEditor" && (
+        <WorkEditor
+          state={arranging}
+          dispatch={tellArranging}
+          // As with a stage: the address plays the work that came back out of the database.
+          onSaved={(id) => {
+            window.location.hash = hrefs.work(id);
+          }}
+        />
+      )}
 
       {route.screen === "stage" && (
         <StageScreen key={route.stageId} id={route.stageId} onOpen={openStage} />

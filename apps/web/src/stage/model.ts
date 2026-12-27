@@ -34,11 +34,13 @@ import type {
   Position,
   Stage,
   StageDesign,
+  StageEnemy,
   StageFriend,
   StageInput,
   StagePlayer,
   StageTileKind,
   TalkAsking,
+  TalkFlag,
   TalkGiven,
   TalkOp,
   TalkReading,
@@ -116,6 +118,8 @@ export type Said = TalkSaying | TalkGiven | (TalkAsking & { choice: number });
 
 export interface Play {
   stage: Stage;
+  /** What had been given before the stage was begun, on the ones before it in a work. A run started over has it again. */
+  entered: readonly TalkFlag[];
   world: AnyStageWorld;
   /** What is holding a control down right now, in the order it went down. */
   held: readonly string[];
@@ -146,10 +150,11 @@ export function widestView(stage: Stage): number {
 }
 
 /** A stage about to be played: at its start, with nothing held and no frame drawn yet. */
-export function begun(stage: Stage): Play {
+export function begun(stage: Stage, entered: readonly TalkFlag[] = []): Play {
   return {
     stage,
-    world: startStage(stage),
+    entered,
+    world: startStage(stage, entered),
     held: [],
     spent: [],
     // Laid out once, when the stage is begun, and not for every talk.
@@ -339,7 +344,7 @@ export function play(state: Play, event: PlayEvent): Play {
       return { ...state, held: [], spent: [] };
     case "started_over":
       // What is held stays held: the fingers have not moved.
-      return { ...state, world: startStage(state.stage), owedMs: 0, talk: null };
+      return { ...state, world: startStage(state.stage, state.entered), owedMs: 0, talk: null };
     case "talked":
       return talked(state);
     case "went_on":
@@ -484,6 +489,30 @@ export function faint(player: StagePlayer): boolean {
 
 /** How far a figure goes in one stride, in tiles. A walk is drawn by the ground covered, not by the clock. */
 export const STRIDE_TILES = 3.2;
+
+/** The same for an enemy. Its picture is half as big, and so is the stride drawn in it. */
+export const ENEMY_STRIDE_TILES = (STRIDE_TILES * ENEMY_TILES) / FIGURE_TILES;
+
+/**
+ * How far through a stride an enemy is, from 0 to 1. It is always walking, and
+ * never says how far it has come. So its stride is taken from where it is,
+ * and goes on in the way it is facing: a stride is always at the same point
+ * at the same place.
+ */
+export function strideOf({ x, facing }: Pick<StageEnemy, "x" | "facing">): number {
+  const strides = (facing === "left" ? -x : x) / ENEMY_STRIDE_TILES;
+  return strides - Math.floor(strides);
+}
+
+/**
+ * Whether some of an enemy's picture may be in a view that begins `camera`
+ * tiles into the stage and is `across` tiles wide. One that is not is still
+ * there, and nobody sees its legs.
+ */
+export function mayBeSeen({ x }: Pick<StageEnemy, "x">, camera: number, across: number): boolean {
+  // Half a picture is what sticks out past the middle. The other half is to spare.
+  return x > camera - ENEMY_TILES && x < camera + across + ENEMY_TILES;
+}
 
 /** Slower than this, in tiles a second, a figure on the ground is drawn standing. */
 const STROLL = 0.4;

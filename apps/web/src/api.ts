@@ -16,6 +16,7 @@ import type {
   BattleView,
   GameMap,
   KeptStage,
+  KeptWork,
   MonsterView,
   Result,
   SaveData,
@@ -23,6 +24,8 @@ import type {
   StageSummary,
   TurnOutcome,
   WearableSkin,
+  WorkDesign,
+  WorkSummary,
 } from "@mba/core";
 import type { Appearance, RenderableSkin, Skin } from "@mba/sprite";
 
@@ -155,6 +158,32 @@ export function createStage(stage: StageDesign): Promise<Result<{ id: string }, 
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(stage),
+  });
+}
+
+/** Every work there is, by name, the last one worked on first. */
+export function fetchWorks(): Promise<Result<WorkSummary[], ApiError>> {
+  return request("/api/works");
+}
+
+/** A work: who is in it, and its stages by name. Each stage and each picture is fetched by its own id. */
+export function fetchWork(id: string): Promise<Result<KeptWork, ApiError>> {
+  return request(`/api/works/${encodeURIComponent(id)}`);
+}
+
+/**
+ * Keeps a work that was put together, and returns the id it is kept under: as
+ * a new work, or in place of the one that has the id it is given. The server
+ * refuses to replace somebody else's.
+ */
+export function keepWork(
+  id: string | null,
+  work: WorkDesign,
+): Promise<Result<{ id: string }, ApiError>> {
+  return request(id === null ? "/api/works" : `/api/works/${encodeURIComponent(id)}`, {
+    method: id === null ? "POST" : "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(work),
   });
 }
 
