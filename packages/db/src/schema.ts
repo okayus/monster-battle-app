@@ -307,3 +307,39 @@ export const battles = sqliteTable(
 );
 
 export type BattleRow = typeof battles.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Stages — what a player makes to run and jump through
+// ---------------------------------------------------------------------------
+
+/**
+ * A stage somebody made (docs/03-data-model.md §面).
+ *
+ * `tiles` is a JSON array of the names of the kinds of square, row-major,
+ * `width * height` long, as a map's is. `enemies` is a JSON array of the
+ * squares the enemies start in. A stage has one start and one goal, so those
+ * are columns. As with maps, this package stores the text without knowing
+ * its shape: the kinds of square and the rules live in `@mba/core`.
+ *
+ * A stage is not changed once it is kept, so there is no `updated_at`. The
+ * stage that comes with the game is not a row here. It is code, in the API.
+ */
+export const stages = sqliteTable("stages", {
+  id: text("id").primaryKey(),
+  ownerId: text("owner_id")
+    .notNull()
+    .references(() => users.id),
+  name: text("name").notNull(),
+  width: integer("width").notNull(),
+  height: integer("height").notNull(),
+  tiles: text("tiles").notNull(),
+  startX: integer("start_x").notNull(),
+  startY: integer("start_y").notNull(),
+  goalX: integer("goal_x").notNull(),
+  goalY: integer("goal_y").notNull(),
+  enemies: text("enemies").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+});
+
+export type StageRow = typeof stages.$inferSelect;
+export type NewStageRow = typeof stages.$inferInsert;

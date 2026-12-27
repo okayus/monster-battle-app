@@ -4,13 +4,27 @@ import {
   MAP_LIMITS,
   MOVE_LIMITS,
   SPECIES_LIMITS,
+  STAGE_LIMITS,
   calcDamage,
   checkMap,
   checkMove,
   checkSpecies,
+  checkStage,
   exitAt,
+  startSquares,
+  startStage,
+  stepStage,
 } from "./index.js";
-import type { Checked, MapInput, MoveInput, SpeciesInput, TileKind } from "./index.js";
+import type {
+  Checked,
+  MapInput,
+  MoveInput,
+  Position,
+  SpeciesInput,
+  StageDesign,
+  StageTileKind,
+  TileKind,
+} from "./index.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -48,6 +62,45 @@ function exitFrom(x: number, y: number) {
   return { at: { x, y }, to: { mapId: "elsewhere", position: { x: 0, y: 0 } } };
 }
 
+const STAGE_KIND_OF: Record<string, StageTileKind> = {
+  "#": "ground",
+  B: "block",
+  "*": "star",
+  "^": "spike",
+};
+
+/**
+ * A stage from a picture, one letter a square, as the stage tests draw one:
+ * `#` is ground, `B` a block, `*` a star, `^` a spike and `.` nothing. Where
+ * the run starts and ends and where the enemies are is not in the picture:
+ * each test says, so that it can say somewhere the rules do not allow.
+ */
+function stageDesign(overrides: Partial<StageDesign> = {}, rows: string[] = STAGE): StageDesign {
+  const width = rows[0]?.length ?? 0;
+  return {
+    name: "テスト",
+    width,
+    height: rows.length,
+    tiles: rows.flatMap((row) => [...row]).map((letter) => STAGE_KIND_OF[letter] ?? "empty"),
+    start: { x: 1, y: 2 },
+    goal: { x: 5, y: 2 },
+    enemies: [{ x: 3, y: 2 }],
+    ...overrides,
+  };
+}
+
+/** Seven squares by four: ground along the bottom, a block over the left end, a star and a spike. */
+const STAGE = [
+  //0123456
+  "B...*..", // 0
+  ".......", // 1
+  "....^..", // 2
+  "#######", // 3
+];
+
+/** One row of nothing, as long as a stage may be: room for every enemy there may be. */
+const LONGEST = [".".repeat(STAGE_LIMITS.maxWidth)];
+
 // ---------------------------------------------------------------------------
 
 describe("what the checks hand back", () => {
@@ -55,18 +108,22 @@ describe("what the checks hand back", () => {
   const keepMove = (move: Checked<MoveInput>): MoveInput => move;
   const keepSpecies = (kind: Checked<SpeciesInput>): SpeciesInput => kind;
   const keepMap = (map: Checked<MapInput>): MapInput => map;
+  const keepStage = (stage: Checked<StageDesign>): StageDesign => stage;
 
   it("is marked as checked, and is the value that was handed in", () => {
     const move = { name: "ぶつかる", power: 5 };
     const kind = speciesInput();
     const map = mapInput();
+    const stage = stageDesign();
 
     const moveOk = checkMove(move);
     const kindOk = checkSpecies(kind);
     const mapOk = checkMap(map);
+    const stageOk = checkStage(stage);
     expect(moveOk.ok && keepMove(moveOk.value)).toBe(move);
     expect(kindOk.ok && keepSpecies(kindOk.value)).toBe(kind);
     expect(mapOk.ok && keepMap(mapOk.value)).toBe(map);
+    expect(stageOk.ok && keepStage(stageOk.value)).toBe(stage);
   });
 
   it("is the only thing that is: the right shape alone is not enough", () => {
@@ -74,13 +131,20 @@ describe("what the checks hand back", () => {
     // `@ts-expect-error` with nothing to suppress: if a value that skipped
     // its check could be passed where a checked one is asked for, the build
     // stops here.
-    const attempts = (move: MoveInput, kind: SpeciesInput, map: MapInput): void => {
+    const attempts = (
+      move: MoveInput,
+      kind: SpeciesInput,
+      map: MapInput,
+      stage: StageDesign,
+    ): void => {
       // @ts-expect-error — a move that was not checked
       keepMove(move);
       // @ts-expect-error — a species that was not checked
       keepSpecies(kind);
       // @ts-expect-error — a map that was not checked
       keepMap(map);
+      // @ts-expect-error — a stage that was not checked
+      keepStage(stage);
     };
     expect(attempts).toBeTypeOf("function");
   });
@@ -349,6 +413,254 @@ describe("checkMap", () => {
     expect(checkMap(mapInput({ encounters }))).toEqual({
       ok: false,
       error: { kind: "duplicate_encounter", speciesId: "moss" },
+    });
+  });
+});
+
+describe("startSquares", () => {
+  it("is the square a run starts in and the one above it: the body is taller than a square", () => {
+    expect(startSquares({ x: 3, y: 5 })).toEqual([
+      { x: 3, y: 5 },
+      { x: 3, y: 4 },
+    ]);
+  });
+
+  it("says so of the top row as well, where the upper one is above the stage", () => {
+    expect(startSquares({ x: 0, y: 0 })).toEqual([
+      { x: 0, y: 0 },
+      { x: 0, y: -1 },
+    ]);
+  });
+
+  it("is every square the player's body is in on the first step, and no other", () => {
+    const stage = stageDesign();
+    const { player } = stepStage(
+      startStage(stage),
+      { left: false, right: false, jump: false },
+      stage,
+    );
+    const squares = new Set<string>();
+    // The body as `stepStage` has it: 0.3 to each side of the middle, 1.6 up from the soles.
+    for (const x of [player.x - 0.3, player.x + 0.3]) {
+      for (const y of [player.y - 1.6, player.y - 1e-4]) {
+        squares.add(`${Math.floor(x)},${Math.floor(y)}`);
+      }
+    }
+    expect([...squares].sort()).toEqual(
+      startSquares(stage.start)
+        .map(({ x, y }) => `${x},${y}`)
+        .sort(),
+    );
+  });
+});
+
+describe("checkStage", () => {
+  const refused = (overrides: Partial<StageDesign>, rows?: string[]) => {
+    const result = checkStage(stageDesign(overrides, rows));
+    return result.ok ? "accepted" : result.error;
+  };
+
+  it("accepts a stage within every limit, and hands it back", () => {
+    const input = stageDesign();
+    expect(checkStage(input)).toEqual({ ok: true, value: input });
+  });
+
+  it("accepts the largest stage allowed, and the longest name", () => {
+    const { maxWidth, maxHeight, maxNameLength } = STAGE_LIMITS;
+    const rows = new Array<string>(maxHeight).fill(".".repeat(maxWidth));
+    const corners = { start: { x: 0, y: maxHeight - 1 }, goal: { x: maxWidth - 1, y: 0 } };
+    expect(refused({ ...corners, enemies: [], name: "あ".repeat(maxNameLength) }, rows)).toBe(
+      "accepted",
+    );
+  });
+
+  it("accepts the smallest stage there can be: a start and a goal side by side", () => {
+    const smallest = { start: { x: 0, y: 0 }, goal: { x: 1, y: 0 }, enemies: [] };
+    expect(refused(smallest, [".."])).toBe("accepted");
+    // One square has room for the start and for nothing else.
+    expect(refused({ ...smallest, goal: { x: 0, y: 0 } }, ["."])).toEqual({
+      kind: "bad_goal",
+      goal: { x: 0, y: 0 },
+    });
+  });
+
+  it("accepts a stage that is taller than it is wide, down to its bottom row", () => {
+    const rows = ["..", "..", "..", ".."];
+    expect(
+      refused({ start: { x: 0, y: 3 }, goal: { x: 1, y: 3 }, enemies: [{ x: 1, y: 2 }] }, rows),
+    ).toBe("accepted");
+  });
+
+  it("accepts a stage with no enemy, and one with as many as there may be", () => {
+    expect(refused({ enemies: [] })).toBe("accepted");
+    const ends = { start: { x: 0, y: 0 }, goal: { x: STAGE_LIMITS.maxWidth - 1, y: 0 } };
+    const enemies = Array.from({ length: STAGE_LIMITS.maxEnemies }, (_, i) => ({ x: i + 1, y: 0 }));
+    expect(refused({ ...ends, enemies }, LONGEST)).toBe("accepted");
+  });
+
+  it("rejects one enemy more than that", () => {
+    const { maxEnemies, maxWidth } = STAGE_LIMITS;
+    const ends = { start: { x: 0, y: 0 }, goal: { x: maxWidth - 1, y: 0 } };
+    const enemies = Array.from({ length: maxEnemies + 1 }, (_, i) => ({ x: i + 1, y: 0 }));
+    expect(refused({ ...ends, enemies }, LONGEST)).toEqual({
+      kind: "too_many_enemies",
+      got: maxEnemies + 1,
+      max: maxEnemies,
+    });
+  });
+
+  it("does not ask whether the stage can be finished: a start over a pit and a goal in the sky pass", () => {
+    const rows = ["...", "...", "..."];
+    expect(
+      refused({ start: { x: 0, y: 1 }, goal: { x: 2, y: 0 }, enemies: [{ x: 1, y: 1 }] }, rows),
+    ).toBe("accepted");
+  });
+
+  it.each([
+    ["empty", ""],
+    ["only spaces", "   "],
+    ["too long", "あ".repeat(STAGE_LIMITS.maxNameLength + 1)],
+  ])("rejects a name that is %s", (_label, name) => {
+    expect(refused({ name })).toEqual({ kind: "bad_name" });
+  });
+
+  it.each([
+    ["no width", 0, 4],
+    ["no height", 7, 0],
+    ["a negative height", 7, -1],
+    ["too wide", STAGE_LIMITS.maxWidth + 1, 4],
+    ["too tall", 7, STAGE_LIMITS.maxHeight + 1],
+    ["a width between squares", 6.5, 4],
+    ["a height between squares", 7, 3.5],
+  ])("rejects a size with %s", (_label, width, height) => {
+    expect(refused({ width, height })).toEqual({ kind: "bad_size", width, height });
+  });
+
+  it("rejects squares that do not fill the stage exactly", () => {
+    const short = stageDesign().tiles.slice(0, 27);
+    expect(refused({ tiles: short })).toEqual({ kind: "bad_tile_count", got: 27, expected: 28 });
+    const long = [...stageDesign().tiles, "empty" as const];
+    expect(refused({ tiles: long })).toEqual({ kind: "bad_tile_count", got: 29, expected: 28 });
+  });
+
+  it.each([
+    // The squares are one long row to whoever counts along them: one past the
+    // end of a row is the beginning of the next, which here has nothing in it.
+    ["past the right edge", { x: 7, y: 1 }],
+    ["past the left edge", { x: -1, y: 2 }],
+    ["under the stage", { x: 1, y: 4 }],
+    ["above the stage", { x: 1, y: -1 }],
+    ["between two squares across", { x: 1.5, y: 2 }],
+    ["between two squares down", { x: 1, y: 1.5 }],
+    ["in the ground", { x: 1, y: 3 }],
+    ["in a block", { x: 0, y: 0 }],
+    ["on a star", { x: 4, y: 0 }],
+    ["on a spike", { x: 4, y: 2 }],
+    ["with the head in a block", { x: 0, y: 1 }],
+    ["with the head in a star", { x: 4, y: 1 }],
+  ])("rejects a start %s", (_label, start) => {
+    // Nothing else is near any of these, so the start is what is wrong.
+    expect(refused({ start, goal: { x: 6, y: 1 }, enemies: [] })).toEqual({
+      kind: "bad_start",
+      start,
+    });
+  });
+
+  it("accepts a start in the top row: the head is above the stage, where there is nothing", () => {
+    expect(refused({ start: { x: 2, y: 0 } })).toBe("accepted");
+  });
+
+  it("accepts a start over a spike: only the squares the body is in have to be empty", () => {
+    expect(refused({ start: { x: 4, y: 1 } }, ["B......", ".......", "....^..", "#######"])).toBe(
+      "accepted",
+    );
+  });
+
+  it.each([
+    ["past the right edge", { x: 7, y: 1 }],
+    ["past the left edge", { x: -1, y: 2 }],
+    ["above the stage", { x: 5, y: -1 }],
+    ["between two squares", { x: 5.5, y: 2 }],
+    ["in the ground", { x: 5, y: 3 }],
+    ["in a block", { x: 0, y: 0 }],
+    ["on a star", { x: 4, y: 0 }],
+    ["on a spike", { x: 4, y: 2 }],
+    ["where the run starts", { x: 1, y: 2 }],
+    ["where the player's head is when the run starts", { x: 1, y: 1 }],
+  ])("rejects a goal %s", (_label, goal) => {
+    expect(refused({ goal })).toEqual({ kind: "bad_goal", goal });
+  });
+
+  it("accepts a goal right beside the start, and right over the player's head", () => {
+    expect(refused({ goal: { x: 2, y: 2 } })).toBe("accepted");
+    expect(refused({ goal: { x: 1, y: 0 } })).toBe("accepted");
+  });
+
+  it.each([
+    ["past the right edge", { x: 7, y: 1 }],
+    ["past the left edge", { x: -1, y: 2 }],
+    ["under the stage", { x: 3, y: 4 }],
+    ["between two squares", { x: 3, y: 2.5 }],
+    ["in the ground", { x: 3, y: 3 }],
+    ["in a block", { x: 0, y: 0 }],
+    ["on a star", { x: 4, y: 0 }],
+    ["on a spike", { x: 4, y: 2 }],
+    ["where the run starts", { x: 1, y: 2 }],
+    ["where the player's head is when the run starts", { x: 1, y: 1 }],
+    ["on the goal", { x: 5, y: 2 }],
+  ])("rejects an enemy %s", (_label, at) => {
+    // After one that is where it may be: every enemy is looked at.
+    expect(refused({ enemies: [{ x: 3, y: 2 }, at] })).toEqual({ kind: "bad_enemy", at });
+  });
+
+  it("rejects two enemies in one square", () => {
+    const enemies: Position[] = [
+      { x: 3, y: 2 },
+      { x: 2, y: 2 },
+      { x: 3, y: 2 },
+    ];
+    expect(refused({ enemies })).toEqual({ kind: "duplicate_enemy", at: { x: 3, y: 2 } });
+  });
+
+  it("accepts enemies side by side, in the air, and right beside the start and the goal", () => {
+    const enemies: Position[] = [
+      { x: 2, y: 2 },
+      { x: 3, y: 2 },
+      { x: 3, y: 0 },
+      { x: 6, y: 2 },
+    ];
+    expect(refused({ enemies })).toBe("accepted");
+  });
+
+  it("says what is wrong with the first thing that is, in the order a stage is read", () => {
+    const wrong: Partial<StageDesign> = {
+      name: "",
+      width: 0,
+      tiles: [],
+      start: { x: -1, y: 0 },
+      goal: { x: -1, y: 0 },
+      enemies: [{ x: -1, y: 0 }],
+    };
+    expect(refused(wrong)).toEqual({ kind: "bad_name" });
+    expect(refused({ ...wrong, name: "テスト" })).toEqual({
+      kind: "bad_size",
+      width: 0,
+      height: 4,
+    });
+    expect(refused({ ...wrong, name: "テスト", width: 7 })).toEqual({
+      kind: "bad_tile_count",
+      got: 0,
+      expected: 28,
+    });
+    const filled = { ...wrong, name: "テスト", width: 7, tiles: stageDesign().tiles };
+    expect(refused(filled)).toEqual({ kind: "bad_start", start: { x: -1, y: 0 } });
+    expect(refused({ ...filled, start: { x: 1, y: 2 } })).toEqual({
+      kind: "bad_goal",
+      goal: { x: -1, y: 0 },
+    });
+    expect(refused({ ...filled, start: { x: 1, y: 2 }, goal: { x: 5, y: 2 } })).toEqual({
+      kind: "bad_enemy",
+      at: { x: -1, y: 0 },
     });
   });
 });

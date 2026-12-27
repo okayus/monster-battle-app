@@ -21,6 +21,7 @@ import {
   pathD,
   phaseAt,
   poseAt,
+  poseInAir,
   skinsNamedBy,
   toRenderable,
   transformOf,
@@ -45,12 +46,14 @@ import type {
   RenderableSkin,
   RenderableStroke,
   Rig,
+  RigGuide,
   RigId,
   RigSlot,
   Skin,
   SkinError,
   Stroke,
   Track,
+  Tracks,
 } from "./index.js";
 
 // ---------------------------------------------------------------------------
@@ -2018,6 +2021,18 @@ function expectMatrix(actual: readonly number[], expected: readonly number[]): v
   expected.forEach((value, i) => expect(actual[i]).toBeCloseTo(value, 6));
 }
 
+/** How far down the canvas a guide reaches. */
+function lowestOf(guide: RigGuide): number {
+  if (guide.shape === "ellipse") return guide.cy + guide.ry;
+  if (guide.shape === "box") return guide.y + guide.h;
+  return Math.max(guide.y1, guide.y2) + guide.r;
+}
+
+/** Every part's six numbers, in the rig's order: a pose as something two of can be compared. */
+function numbersOf(rig: Rig, pose: Pose): number[] {
+  return rig.parts.flatMap((part) => [...partOf(pose, part.slot)]);
+}
+
 describe("the rigs, as figures that move", () => {
   for (const id of Object.keys(RIGS) as RigId[]) {
     const rig = RIGS[id];
@@ -2131,6 +2146,52 @@ describe("the rigs, as figures that move", () => {
           for (const x of reachOf(clipId)) expect(Math.abs(x)).toBeLessThan(1e-9);
         }
       });
+
+      it("stands on a line where its guides end: no further from the lowest of them than a twentieth of the canvas", () => {
+        expect(Number.isInteger(rig.sole)).toBe(true);
+        const lowest = Math.max(...rig.parts.map((part) => lowestOf(part.guide)));
+        expect(Math.abs(rig.sole - lowest)).toBeLessThanOrEqual(rig.canvasSize / 20);
+        expect(rig.sole).toBeLessThanOrEqual(rig.canvasSize);
+      });
+
+      describe("in the air", () => {
+        const tracks = Object.entries(rig.air) as [RigSlot, Track][];
+
+        it("holds parts the rig has, with keys from the way up to the way down, in order", () => {
+          expect(tracks.length).toBeGreaterThan(0);
+          for (const [slot, track] of tracks) {
+            expect(slots).toContain(slot);
+            for (const keys of Object.values(track)) {
+              expect(keys.length % 2).toBe(0);
+              expect(keys.every((value) => Number.isFinite(value))).toBe(true);
+              const places = keys.filter((_, i) => i % 2 === 0);
+              expect(places[0]).toBe(0);
+              expect(places[places.length - 1]).toBe(1);
+              for (let i = 1; i < places.length; i++) {
+                expect(places[i]).toBeGreaterThan(places[i - 1] ?? 1);
+              }
+            }
+          }
+        });
+
+        // What throws a figure into the air carries it. A posture that shifted
+        // a part as well would move the figure twice.
+        it("turns and stretches its parts, and shifts none of them", () => {
+          for (const [, track] of tracks) {
+            expect(track.dx).toBeUndefined();
+            expect(track.dy).toBeUndefined();
+          }
+        });
+
+        it("is held one way going up, another at the top and another coming down, and none of them is at rest", () => {
+          const rest = rig.parts.flatMap(() => AT_REST);
+          const [up, top, down] = [0, 0.5, 1].map((phase) => numbersOf(rig, poseInAir(rig, phase)));
+          expect(up).not.toEqual(top);
+          expect(top).not.toEqual(down);
+          expect(up).not.toEqual(down);
+          for (const held of [up, top, down]) expect(held).not.toEqual(rest);
+        });
+      });
     });
   }
 });
@@ -2165,7 +2226,7 @@ describe("poseAt", () => {
    * listed first, as the humanoid's legs are: what is drawn behind comes
    * before what carries it.
    */
-  function toy(idle: Clip["tracks"], walk: Clip["tracks"] = {}): Rig {
+  function toy(idle: Tracks, walk: Tracks = {}, air: Tracks = {}): Rig {
     return {
       canvasSize: 100,
       parts: [
@@ -2178,6 +2239,8 @@ describe("poseAt", () => {
         attack: { durationMs: 1000, tracks: {} },
         hurt: { durationMs: 1000, tracks: {} },
       },
+      sole: 90,
+      air,
     };
   }
 
@@ -2289,6 +2352,43 @@ describe("poseAt", () => {
     );
     expectMatrix(partOf(poseAt(rig, "idle", 0.5), "body"), [1, 0, 0, 1, 30, 0]);
     expectMatrix(partOf(poseAt(rig, "walk", 0.5), "body"), [1, 0, 0, 1, 0, 7]);
+  });
+
+  describe("in the air", () => {
+    const rig = toy(
+      { body: { dx: [0, 0, 0.5, 30, 1, 0] } },
+      {},
+      { body: { sy: [0, 2, 1, 0.5] }, "arm-l": { turn: [0, 90, 0.5, 0, 1, -90] } },
+    );
+
+    it("is held as the rig says for the air, and not as any clip says", () => {
+      // The body is twice as tall about its pivot at (50, 50), and the arm, a
+      // quarter turn round, is carried by that.
+      expectMatrix(partOf(poseInAir(rig, 0), "body"), [1, 0, 0, 2, 0, -50]);
+      const [x, y] = moved(partOf(poseInAir(rig, 0), "arm-l"), 60, 20);
+      expect(x).toBeCloseTo(50, 6);
+      expect(y).toBeCloseTo(10, 6);
+      // Half-way through, the clip would have shifted the body by 30.
+      expect(partOf(poseInAir(rig, 0.5), "body")[4]).toBe(0);
+    });
+
+    it("goes from the way up to the way down, and is eased between its keys", () => {
+      // At the top the arm is not turned at all.
+      const top = partOf(poseInAir(rig, 0.5), "arm-l");
+      expect(top[0]).toBeCloseTo(1, 6);
+      expect(top[1]).toBeCloseTo(0, 6);
+      // On the way down it is a quarter turn the other way, in a body half as tall.
+      const down = partOf(poseInAir(rig, 1), "arm-l");
+      expect(down[1]).toBeCloseTo(-0.5, 6);
+      expect(down[2]).toBeCloseTo(1, 6);
+      expect(partOf(poseInAir(rig, 0.5), "body")[3]).toBeCloseTo(1.25, 6);
+    });
+
+    it("stays between its ends: below 0 is the way up, above 1 is the way down, and not a number is the way up", () => {
+      expect(partOf(poseInAir(rig, -3), "body")[3]).toBe(2);
+      expect(partOf(poseInAir(rig, 3), "body")[3]).toBeCloseTo(0.5, 6);
+      expect(partOf(poseInAir(rig, Number.NaN), "body")[3]).toBe(2);
+    });
   });
 });
 

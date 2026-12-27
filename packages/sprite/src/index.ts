@@ -111,11 +111,13 @@ export type Keys = readonly number[];
 /** How one part moves through a clip. A channel left out stays at rest. */
 export type Track = Readonly<Partial<Record<Channel, Keys>>>;
 
+/** How the parts move. A part left out does not move by itself. It still goes where its parent goes. */
+export type Tracks = Readonly<Partial<Record<RigSlot, Track>>>;
+
 export interface Clip {
   /** How long one pass takes when the clip is played against a clock. */
   durationMs: number;
-  /** A part left out does not move by itself. It still goes where its parent goes. */
-  tracks: Readonly<Partial<Record<RigSlot, Track>>>;
+  tracks: Tracks;
 }
 
 /**
@@ -142,6 +144,22 @@ export interface Rig {
   canvasSize: number;
   parts: readonly RigPart[];
   clips: Readonly<Record<ClipId, Clip>>;
+  /**
+   * How far down the canvas the ground is under a figure that stands. Whoever
+   * puts a figure on something puts this line on it, and not the bottom of
+   * the canvas.
+   */
+  sole: number;
+  /**
+   * How the parts are held off the ground, from 0 on the way up at full
+   * speed, through 0.5 at the top, to 1 on the way down at full speed.
+   *
+   * It is not one of the clips. It does not start or end at rest, and no
+   * clock plays it: whoever knows how fast the figure rises or falls says
+   * where in it. And it does not lift the body. What throws a figure into the
+   * air carries it there, and a posture that rose as well would rise twice.
+   */
+  air: Tracks;
 }
 
 export type RigId = "humanoid" | "creature";
@@ -245,6 +263,17 @@ export const RIGS: Readonly<Record<RigId, Rig>> = {
         },
       },
     },
+    // Inside the rounded ends of the legs' guides, which reach down to 969.
+    sole: 952,
+    // Arms thrown up on the way up and coming down with the fall, legs apart.
+    air: {
+      body: { sy: [0, 1.06, 0.5, 1, 1, 0.97] },
+      head: { turn: [0, -3, 0.5, 0, 1, 4] },
+      "arm-l": { turn: [0, 150, 0.5, 115, 1, 62] },
+      "arm-r": { turn: [0, -150, 0.5, -115, 1, -62] },
+      "leg-l": { turn: [0, 6, 0.5, 12, 1, 24] },
+      "leg-r": { turn: [0, -6, 0.5, -12, 1, -24] },
+    },
   },
   creature: {
     canvasSize: 1024,
@@ -317,6 +346,13 @@ export const RIGS: Readonly<Record<RigId, Rig>> = {
           top: { turn: [0, 0, 0.15, 18, 0.5, -8, 1, 0] },
         },
       },
+    },
+    // The point the body turns and stretches about: stretched, it stays on the ground.
+    sole: 922,
+    // Long and thin on the way up, short and wide on the way down.
+    air: {
+      body: { sy: [0, 1.15, 0.5, 1.02, 1, 0.94], sx: [0, 0.9, 0.5, 0.99, 1, 1.05] },
+      top: { turn: [0, -10, 0.5, 0, 1, 12] },
     },
   },
 };
@@ -1179,7 +1215,18 @@ export function phaseAt(clip: Clip, elapsedMs: number): number {
  * parts can stay side by side in the drawing, in the order they are drawn.
  */
 export function poseAt(rig: Rig, clipId: ClipId, phase: number): Pose {
-  const clip = rig.clips[clipId];
+  return posed(rig, rig.clips[clipId].tracks, phase);
+}
+
+/**
+ * The pose a rig is in off the ground: see `Rig.air` for what `phase` is. As
+ * with `poseAt`, a phase outside 0 to 1 is taken for the nearer end.
+ */
+export function poseInAir(rig: Rig, phase: number): Pose {
+  return posed(rig, rig.air, phase);
+}
+
+function posed(rig: Rig, tracks: Tracks, phase: number): Pose {
   // Not a number is not before any key, and would be read as after the last.
   const at = Number.isNaN(phase) ? 0 : phase;
   const pose = new Map<RigSlot, Matrix>();
@@ -1187,7 +1234,7 @@ export function poseAt(rig: Rig, clipId: ClipId, phase: number): Pose {
   const place = (part: RigPart): Matrix => {
     const known = pose.get(part.slot);
     if (known !== undefined) return known;
-    const track = clip.tracks[part.slot];
+    const track = tracks[part.slot];
     const own = about(part.pivot, {
       turn: valueAt(track?.turn, at, REST.turn),
       dx: valueAt(track?.dx, at, REST.dx),

@@ -1,0 +1,387 @@
+/**
+ * A stage as it is drawn: its squares, the stars, the flag, the enemies and
+ * the player, seen through a view that shows a part of it.
+ *
+ * Two screens draw a stage, and both draw it with this: the one a stage is
+ * played on, and the editor one is made in. What the editor shows is then
+ * what will be played, because it is the same picture.
+ *
+ * Nothing here knows how a stage changes. It is handed where everything is
+ * and puts it there.
+ */
+
+import { memo, useMemo } from "react";
+import type { CSSProperties, Ref } from "react";
+
+import { ENEMY_BOX } from "@mba/core";
+import type {
+  AnyStageWorld,
+  Position,
+  Stage,
+  StageEnemy,
+  StagePlayer,
+  StageTileKind,
+} from "@mba/core";
+import { RIGS } from "@mba/sprite";
+import type { RenderableSkin } from "@mba/sprite";
+import { Sprite } from "@mba/sprite-react";
+
+import type { WornLook } from "../look/load.js";
+import { poseIn } from "../stance.js";
+import {
+  ENEMY_TILES,
+  FIGURE_TILES,
+  boxOf,
+  cornerOf,
+  faint,
+  soleOf,
+  stanceOf,
+  starsLeft,
+} from "./model.js";
+
+/** A tile is two rem across, as on the map. Every length on the stage is written by this, from a number. */
+export function rem(tiles: number): string {
+  return `${tiles * 2}rem`;
+}
+
+/** Something in the stage, with its top left corner this many tiles from the stage's. */
+function placedAt(x: number, y: number): CSSProperties {
+  return {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    transform: `translate3d(${rem(x)}, ${rem(y)}, 0)`,
+  };
+}
+
+/**
+ * A Record, so a kind without a look is a type error. Null is a square that
+ * is not drawn among the squares: one with nothing in it, and a star, which
+ * goes when it is taken (`Stars`).
+ */
+export const SQUARE_LOOKS: Record<StageTileKind, CSSProperties | null> = {
+  empty: null,
+  ground: { background: "#8a5a3c" },
+  block: { background: "#d9a05b", border: "2px solid #8a5a3c", boxSizing: "border-box" },
+  star: null,
+  // Three points, in the lower part of the square. They are drawn a little
+  // taller than the part that hurts (`SPIKE` in `@mba/core`).
+  spike: {
+    background: "#5b6470",
+    clipPath: "polygon(0% 100%, 16.7% 40%, 33.3% 100%, 50% 40%, 66.7% 100%, 83.3% 40%, 100% 100%)",
+  },
+};
+
+/** Grass, on ground that has no ground and no block on top of it. A star or a spike there covers nothing. */
+export const GRASS: CSSProperties = { boxShadow: "inset 0 0.375rem 0 #5aa64b" };
+
+/**
+ * The squares of a stage. Remembered: a stage does not change while it is
+ * played, so nothing here is put together again when a frame goes by.
+ */
+const Squares = memo(function Squares({ stage }: { stage: Stage }) {
+  return (
+    <>
+      {/* The squares never reorder, so a square's place is a stable key. */}
+      {stage.tiles.map((kind, i) => {
+        const look = SQUARE_LOOKS[kind];
+        if (look === null) return null;
+        const above = stage.tiles[i - stage.width];
+        const open = kind === "ground" && above !== "ground" && above !== "block";
+        return (
+          <div
+            key={i}
+            data-tile={kind}
+            style={{
+              ...placedAt(i % stage.width, Math.floor(i / stage.width)),
+              width: rem(1),
+              height: rem(1),
+              ...look,
+              ...(open ? GRASS : undefined),
+            }}
+          />
+        );
+      })}
+    </>
+  );
+});
+
+/** A star with five points, cut out of its square. */
+export const STAR: CSSProperties = {
+  background: "#f5c518",
+  clipPath:
+    "polygon(50% 5%, 61.2% 34.6%, 92.8% 36.1%, 68.1% 55.9%, 76.5% 86.4%, 50% 69%, 23.5% 86.4%, 31.9% 55.9%, 7.2% 36.1%, 38.8% 34.6%)",
+};
+
+/**
+ * The stars that have not been taken. Remembered: the list of those that
+ * were taken is the same list until another one is, so this is put together
+ * again for a star and not for a frame.
+ */
+const Stars = memo(function Stars({ stage, taken }: { stage: Stage; taken: readonly number[] }) {
+  return (
+    <>
+      {starsLeft(stage, taken).map((at) => (
+        <div
+          key={at}
+          data-tile="star"
+          style={{
+            ...placedAt(at % stage.width, Math.floor(at / stage.width)),
+            width: rem(1),
+            height: rem(1),
+            ...STAR,
+          }}
+        />
+      ))}
+    </>
+  );
+});
+
+const pole: CSSProperties = {
+  position: "absolute",
+  left: "45%",
+  top: 0,
+  width: "10%",
+  height: "100%",
+  background: "#4a3520",
+};
+
+const flag: CSSProperties = {
+  position: "absolute",
+  left: "55%",
+  top: "5%",
+  width: "40%",
+  height: "40%",
+  background: "#e8463c",
+};
+
+/** Where the stage ends, drawn in its square: a flag on a pole. */
+const Goal = memo(function Goal({ at }: { at: Position }) {
+  return (
+    <div data-goal style={{ ...placedAt(at.x, at.y), width: rem(1), height: rem(1) }}>
+      <div style={pole} />
+      <div style={flag} />
+    </div>
+  );
+});
+
+/** The box that stands in for the picture. */
+export const PLAIN_PLAYER: CSSProperties = {
+  background: "#e8463c",
+  border: "2px solid #ffffff",
+  boxSizing: "border-box",
+};
+
+// The <svg> has a viewBox and no size of its own, so it fills this.
+const asDrawn: CSSProperties = { width: "100%", height: "100%" };
+/** Facing left: the whole picture turned over, and every movement with it (see `Rig`). */
+const turnedOver: CSSProperties = { ...asDrawn, transform: "scaleX(-1)" };
+
+/**
+ * The player, where the world has them: in what they are wearing, or as a
+ * plain box until that has loaded, and for good if it cannot be. As on the
+ * map, a missing picture is not worth stopping a run for.
+ *
+ * While nothing can hurt them they blink, and that is the one thing that
+ * says so.
+ */
+function Figure({
+  worn,
+  sole,
+  player,
+  nowMs,
+}: {
+  worn: WornLook | null;
+  /** How far down the picture the figure stands (`soleOf`). */
+  sole: number;
+  player: StagePlayer;
+  /** The time of the frame being drawn: what a figure that stands breathes by. */
+  nowMs: number;
+}) {
+  const opacity = faint(player) ? 0.4 : 1;
+  if (worn === null) {
+    const box = boxOf(player);
+    return (
+      <div
+        data-player
+        style={{
+          ...placedAt(box.x, box.y),
+          width: rem(box.width),
+          height: rem(box.height),
+          opacity,
+          ...PLAIN_PLAYER,
+        }}
+      />
+    );
+  }
+
+  const skin = worn.look;
+  const corner = cornerOf(player, sole);
+  return (
+    <div
+      data-player
+      style={{
+        ...placedAt(corner.x, corner.y),
+        width: rem(FIGURE_TILES),
+        height: rem(FIGURE_TILES),
+        lineHeight: 0,
+        opacity,
+      }}
+    >
+      <div style={player.facing === "left" ? turnedOver : asDrawn}>
+        {skin.formatVersion === 2 ? (
+          <Sprite
+            skin={skin}
+            colours={worn.appearance.colours}
+            pose={poseIn(RIGS[skin.rig], stanceOf(player, nowMs))}
+          />
+        ) : (
+          // Dots have frames and no pose: they play, and slide.
+          <Sprite skin={skin} colours={worn.appearance.colours} elapsedMs={nowMs} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The box that stands in for an enemy's picture. */
+export const PLAIN_ENEMY: CSSProperties = {
+  background: "#5b3a8c",
+  border: "2px solid #ffffff",
+  boxSizing: "border-box",
+};
+
+/** An enemy's picture. Remembered: it has one pose, so a frame only moves it. */
+const EnemyPicture = memo(function EnemyPicture({ skin }: { skin: RenderableSkin }) {
+  return <Sprite skin={skin} />;
+});
+
+/**
+ * An enemy, where the world has it: in the picture all of them share, or as a
+ * plain box as big as its body until that has loaded, and for good if it
+ * cannot be. One that was come down on is no longer in the world, so it is
+ * no longer here.
+ */
+function Enemy({
+  enemy,
+  picture,
+  sole,
+}: {
+  enemy: StageEnemy;
+  picture: RenderableSkin | null;
+  sole: number;
+}) {
+  if (picture === null) {
+    const box = boxOf(enemy, ENEMY_BOX);
+    return (
+      <div
+        data-enemy={enemy.id}
+        style={{
+          ...placedAt(box.x, box.y),
+          width: rem(box.width),
+          height: rem(box.height),
+          ...PLAIN_ENEMY,
+        }}
+      />
+    );
+  }
+
+  const corner = cornerOf(enemy, sole, ENEMY_TILES);
+  return (
+    <div
+      data-enemy={enemy.id}
+      style={{
+        ...placedAt(corner.x, corner.y),
+        width: rem(ENEMY_TILES),
+        height: rem(ENEMY_TILES),
+        lineHeight: 0,
+      }}
+    >
+      {/* Turned over as the player is: a picture faces right as it is drawn. */}
+      <div style={enemy.facing === "left" ? turnedOver : asDrawn}>
+        <EnemyPicture skin={picture} />
+      </div>
+    </div>
+  );
+}
+
+/** How wide the line round the view is, in pixels. Whatever is laid over the view starts inside it. */
+export const VIEW_BORDER_PX = 1;
+
+/**
+ * The view, and in it the part of the stage that is `camera` tiles in from
+ * the stage's left edge.
+ *
+ * It is one picture to a screen reader, and `about` is what the picture is of.
+ * Words and buttons go beside it, not in it.
+ */
+export function Scene({
+  stage,
+  world,
+  camera,
+  across,
+  about,
+  worn,
+  enemySkin,
+  nowMs,
+  view,
+  inside,
+}: {
+  stage: Stage;
+  /** Where everything on the stage is right now. */
+  world: Pick<AnyStageWorld, "player" | "taken" | "enemies">;
+  /** How far the stage has scrolled: the tiles between its left edge and the view's. */
+  camera: number;
+  /** How wide the view is where there is room for it, in tiles. */
+  across: number;
+  about: string;
+  /** What the player looks like, or null for the plain box. */
+  worn: WornLook | null;
+  /** What every enemy looks like, likewise. */
+  enemySkin: RenderableSkin | null;
+  /** The time of the frame being drawn: what a figure that stands breathes by. */
+  nowMs: number;
+  /** For whoever measures how much of the stage fits: the view, and the whole stage inside it. */
+  view?: Ref<HTMLDivElement>;
+  inside?: Ref<HTMLDivElement>;
+}) {
+  // Where a picture stands is read off the picture, once for each picture and not for each frame.
+  const sole = useMemo(() => (worn === null ? 1 : soleOf(worn.look)), [worn]);
+  const enemySole = useMemo(() => (enemySkin === null ? 1 : soleOf(enemySkin)), [enemySkin]);
+
+  return (
+    <div
+      ref={view}
+      data-view
+      role="img"
+      aria-label={about}
+      style={{
+        position: "relative",
+        overflow: "hidden",
+        width: rem(across),
+        maxWidth: "100%",
+        height: rem(stage.height),
+        background: "#bfe3f5",
+        border: `${VIEW_BORDER_PX}px solid #888`,
+      }}
+    >
+      <div
+        ref={inside}
+        data-world
+        style={{
+          ...placedAt(-camera, 0),
+          width: rem(stage.width),
+          height: rem(stage.height),
+        }}
+      >
+        <Squares stage={stage} />
+        <Stars stage={stage} taken={world.taken} />
+        <Goal at={stage.goal} />
+        {world.enemies.map((enemy) => (
+          <Enemy key={enemy.id} enemy={enemy} picture={enemySkin} sole={enemySole} />
+        ))}
+        <Figure worn={worn} sole={sole} player={world.player} nowMs={nowMs} />
+      </div>
+    </div>
+  );
+}

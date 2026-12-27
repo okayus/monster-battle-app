@@ -24,6 +24,7 @@ import { mapRoutes } from "./routes/maps.js";
 import { monsterRoutes } from "./routes/monsters.js";
 import { saveRoutes } from "./routes/save.js";
 import { skinRoutes } from "./routes/skins.js";
+import { stageRoutes } from "./routes/stages.js";
 import { travelRoutes } from "./routes/travel.js";
 import { createRuntime } from "./runtime.js";
 import type { Sources } from "./runtime.js";
@@ -58,6 +59,7 @@ export function createApp({ db, migrationsApplied, ...sources }: AppDeps) {
   app.route("/api/appearance", appearanceRoutes(runtime));
   app.route("/api/monsters", monsterRoutes(runtime.read));
   app.route("/api/battles", battleRoutes(runtime));
+  app.route("/api/stages", stageRoutes(runtime));
 
   // Everything under this prefix goes through one authorization check, which
   // the admin router attaches to itself.

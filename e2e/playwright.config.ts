@@ -31,8 +31,9 @@ export default defineConfig({
     baseURL: process.env.BASE_URL ?? "http://localhost:3000",
 
     // What a failed test leaves behind, in test-results/: the page as it
-    // looked, and a recording of everything up to that point. Nothing is kept
-    // for a test that passes.
+    // looked, and a recording of everything up to that point. Neither is kept
+    // for a test that passes. The pictures a test asks for are, in
+    // test-results/pictures/ (`keepPicture` in tests/helpers.ts).
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
   },
