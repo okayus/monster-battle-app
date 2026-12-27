@@ -935,6 +935,27 @@ describe("whether there is somebody to talk to", () => {
   it("is nobody while the two are talking already", () => {
     expect(canTalk(play(begun(NEAR), E))).toBe(false);
   });
+
+  it("is nobody where the friend has nothing to say, from the start or once it has all been said", () => {
+    expect(canTalk(begun(withFriend(3, [])))).toBe(false);
+
+    const once = begun(
+      withFriend(3, [
+        { kind: "if", flag: "key", yes: [], no: [say("どうぞ"), { kind: "give", flag: "key" }] },
+      ]),
+    );
+    expect(canTalk(once)).toBe(true);
+    const given = through(once, E, E_UP, ...ON, ...ON);
+    expect(given.talk).toBeNull();
+    expect(given.world.flags).toEqual(["key"]);
+    expect(canTalk(given)).toBe(false);
+  });
+
+  it("is the friend for as long as they have a mark to leave, though nothing is shown", () => {
+    const silent = begun(withFriend(3, [{ kind: "give", flag: "flag-1" }]));
+    expect(canTalk(silent)).toBe(true);
+    expect(canTalk(play(silent, E))).toBe(false);
+  });
 });
 
 describe("beginning a talk", () => {
@@ -981,7 +1002,6 @@ describe("beginning a talk", () => {
     expect(play(alone, E)).toBe(alone);
     expect(play(alone, { kind: "talked" })).toBe(alone);
     const silent = begun(withFriend(3, []));
-    expect(canTalk(silent)).toBe(true);
     expect(play(silent, E)).toBe(silent);
     expect(play(silent, { kind: "talked" })).toBe(silent);
   });

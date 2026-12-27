@@ -217,17 +217,26 @@ export function friendPlace(friend: StageFriend): Position {
 
 /**
  * Whether a talk can begin now: the run is going on, nobody is talking
- * already, and the player is on the ground within reach of a friend.
+ * already, the player is on the ground within reach of a friend, and
+ * something would come of it.
  */
-export function canTalk({ stage, world, talk }: Pick<Play, "stage" | "world" | "talk">): boolean {
+export function canTalk({
+  stage,
+  script,
+  world,
+  talk,
+}: Pick<Play, "stage" | "script" | "world" | "talk">): boolean {
   if (stage.friend === undefined || talk !== null || world.status !== "playing") return false;
-  const { player } = world;
+  const { player, flags } = world;
   const friend = friendPlace(stage.friend);
-  return (
+  const near =
     player.grounded &&
     Math.abs(player.x - friend.x) < TALK_REACH.across &&
-    Math.abs(player.y - friend.y) < TALK_REACH.up
-  );
+    Math.abs(player.y - friend.y) < TALK_REACH.up;
+  if (!near) return false;
+  // A script can be empty, or have nothing more for a player who holds what it gives.
+  const first = startTalk(script, flags);
+  return first.talk.phase !== "over" || first.flags !== flags;
 }
 
 /**
@@ -242,14 +251,12 @@ function showing(state: Play, { talk, flags }: TalkReading): Play {
   return { ...state, world, talk: talk.phase === "asking" ? { ...talk, choice: 0 } : talk };
 }
 
-/** A talk begun, if one can be and the friend has anything to say. */
+/** A talk begun, if one can be. */
 function talked(state: Play): Play {
   if (!canTalk(state)) return state;
   const first = startTalk(state.script, state.world.flags);
-  // Nothing to show. A mark may have been left all the same, and what is held stays held.
-  if (first.talk.phase === "over") {
-    return first.flags === state.world.flags ? state : showing(state, first);
-  }
+  // Nothing to show, and a mark left all the same: what is held stays held.
+  if (first.talk.phase === "over") return showing(state, first);
   // Whatever is down has been let go of, as far as the stage goes, and is the talk's.
   return showing({ ...state, held: [], spent: [...state.spent, ...state.held] }, first);
 }
