@@ -19,7 +19,7 @@ import type { Locator, Page } from "@playwright/test";
 
 import { KEPT, brush, editor, keep, put, rows, square, squares } from "./editor-helpers.js";
 import { DEFAULT_LOOK, failOnPageErrors, keepPicture, stroke, wear } from "./helpers.js";
-import { layout, seen, stage } from "./stage-helpers.js";
+import { designOf, layout, seen, stage } from "./stage-helpers.js";
 
 /**
  * The stage the editor begins with, one letter a square: `#` is ground and
@@ -307,29 +307,6 @@ const ORIGINAL = [
   "########################", // 10
   "########################", // 11
 ];
-
-const KIND_OF: Readonly<Record<string, string>> = {
-  "#": "ground",
-  B: "block",
-  "*": "star",
-  "^": "spike",
-};
-
-/** A stage as it is sent to be kept, from a picture of it. */
-function designOf(name: string, picture: readonly string[]): Record<string, unknown> {
-  const width = picture[0]?.length ?? 0;
-  const letters = picture.flatMap((row) => [...row]);
-  const squareAt = (index: number) => ({ x: index % width, y: Math.floor(index / width) });
-  return {
-    name,
-    width,
-    height: picture.length,
-    tiles: letters.map((letter) => KIND_OF[letter] ?? "empty"),
-    start: squareAt(letters.indexOf("S")),
-    goal: squareAt(letters.indexOf("G")),
-    enemies: letters.flatMap((letter, index) => (letter === "E" ? [squareAt(index)] : [])),
-  };
-}
 
 test.describe("keeping a stage", () => {
   test.beforeEach(async ({ page, request }) => {
