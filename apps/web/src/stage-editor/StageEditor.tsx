@@ -228,7 +228,7 @@ function Drawing({
   const world = useMemo(() => startStage(stage), [stage]);
   // Asked again when the name or the stage changes, and not when the view is slid.
   const blocked = useMemo(() => whyNotKept({ name, stage }), [name, stage]);
-  const canSave = blocked === null && save.kind !== "saving";
+  const canSave = save.kind !== "saving";
 
   // How many columns fit is the page's to say. It changes with the window,
   // and a square changes size with the text.
@@ -380,7 +380,7 @@ function Drawing({
           ためす
         </button>
         <button type="button" disabled={!canSave} onClick={onSave}>
-          {save.kind === "saving" ? "保存中…" : "保存"}
+          保存
         </button>
         {startingAnew ? (
           <>
@@ -404,7 +404,7 @@ function Drawing({
         )}
       </div>
 
-      {save.kind === "failed" && <p role="alert">保存できなかった（{save.error.kind}）</p>}
+      {save.kind === "failed" && <p>保存できなかった（{save.error.kind}）</p>}
       {blocked === "bad_name" && <p data-blocked>なまえを入れると、保存できる。</p>}
       {blocked !== null && blocked !== "bad_name" && (
         <p role="alert">このステージは保存できない（{blocked}）</p>

@@ -57,7 +57,7 @@ export function stageRoutes({ read, perform }: Runtime) {
     if (!made.ok) return refuse(c, made.error);
 
     const { id } = made.value;
-    return c.json({ id }, 201, { Location: `/api/stages/${id}` });
+    return c.json({ id }, 201, { Location: `/api/stage/${id}` });
   });
 
   routes.get("/:id", (c) => {

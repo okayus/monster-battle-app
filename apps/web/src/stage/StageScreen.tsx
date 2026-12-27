@@ -141,7 +141,7 @@ function StageList({
         )}
       </Loaded>
       <p>
-        ステージは、<a href={hrefs.stageEditor}>ステージエディタ</a>で作れる。
+        ステージは、<a href={hrefs.stage}>ステージエディタ</a>で作れる。
       </p>
     </section>
   );
