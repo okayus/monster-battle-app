@@ -31,6 +31,10 @@ const squareSchema = z.object({ x: z.number(), y: z.number() });
  * Shape only: is each field there, and of the right type. Whether the stage
  * can be played — a size within the limits, a start with room for the player
  * — is `checkStage`'s to decide, in `@mba/core`.
+ *
+ * A friend is not taken yet. What a body says of one is dropped here, with
+ * everything else this does not name, and the stage is kept without one: the
+ * only friend there is comes with the game (docs/05-roadmap.md, Step 18).
  */
 const stageSchema: z.ZodType<StageDesign> = z.object({
   name: z.string(),

@@ -134,6 +134,20 @@ describe("POST /api/stages", () => {
     expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...hill() });
   });
 
+  it("keeps no friend yet: what the body says of one is dropped, and the stage is kept without", async () => {
+    const { app, db } = setup();
+    // One that would pass, and one that stands where nothing may: neither is looked at.
+    for (const at of [
+      { x: 2, y: 2 },
+      { x: -1, y: 99 },
+    ]) {
+      const friend = { at, script: [{ kind: "say", who: "friend", text: "こんにちは" }] };
+      const id = await keep(app, { ...hill(), friend });
+      expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...hill() });
+    }
+    expect(JSON.stringify(kept(db))).not.toContain("こんにちは");
+  });
+
   it("decides the owner and the id on the server, whatever the body claims", async () => {
     const ids = ["the-first-stage", "the-second-stage"];
     const { app, db } = setup({ newId: () => ids.shift() ?? "none-left" });

@@ -1,7 +1,7 @@
 /**
  * A stage: squares seen from the side, and a player who runs and jumps on
  * them, in the look they are wearing. Enemies walk on it, and there are stars
- * to take and spikes to keep out of.
+ * to take and spikes to keep out of. A friend may stand on it, to be talked to.
  *
  * Which stage is the address's to say, and the stage is the server's: the one
  * that comes with the game is read from it like any other. Once it is here,
@@ -11,7 +11,8 @@
  *
  * What the screen knows and how that changes is in `model.ts`, as pure
  * functions. This file does what a pure function cannot: it listens for the
- * frames, the keys and the buttons. The stage itself is drawn by `Scene`.
+ * frames, the keys and the buttons. The stage itself is drawn by `Scene`, and
+ * what is said by `Balloon`.
  *
  * A frame changes where the camera is, where the figures are and how the
  * player is posed, and nothing else is put together again for it. The squares
@@ -32,12 +33,14 @@ import { Loaded, remember, useSettled } from "../loaded.js";
 import { fetchWornLook } from "../look/load.js";
 import type { WornLook } from "../look/load.js";
 import { hrefs } from "../route.js";
+import { Balloon } from "./Balloon.js";
 import {
   BUTTONS,
   begun,
   cameraOf,
-  controlOf,
+  canTalk,
   describeStage,
+  hears,
   play,
   starsLeft,
   widestView,
@@ -51,6 +54,13 @@ import { Scene, rem } from "./Scene.js";
  * Step 17).
  */
 export const ENEMY_SKIN_ID = "species-moss";
+
+/**
+ * The picture every friend is drawn in: the one a new player wears, in other
+ * colours (`FRIEND_COLOURS`). A stage does not say what its friend looks like
+ * either (docs/05-roadmap.md, Step 18).
+ */
+export const FRIEND_SKIN_ID = "player-default";
 
 /**
  * The caller keys this by `id`, so another stage is a fresh mount with
@@ -69,6 +79,7 @@ export function StageScreen({
   const [stage] = useState(() => fetchStage(id));
   const [wearing] = useState(() => remember(fetchWornLook()));
   const [enemyPicture] = useState(() => remember(fetchSkin(ENEMY_SKIN_ID)));
+  const [friendPicture] = useState(() => remember(fetchSkin(FRIEND_SKIN_ID)));
   const [stages] = useState(fetchStages);
   return (
     <>
@@ -89,6 +100,7 @@ export function StageScreen({
               about={describeStage(kept)}
               wearing={wearing}
               enemyPicture={enemyPicture}
+              friendPicture={friendPicture}
             />
             <p>
               {/* What is played is what is drawn on: a stage has no other form to ask for. */}
@@ -97,6 +109,10 @@ export function StageScreen({
               </button>
             </p>
             <p>開くと、いまエディタにあるステージは置きかわる。保存すると新しいステージになる。</p>
+            {/* The editor has no way to put a friend on a stage yet (docs/05-roadmap.md, Step 18). */}
+            {kept.friend !== undefined && (
+              <p data-no-friend>ともだちは、まだエディタで開けない。開いたステージには、いない。</p>
+            )}
           </>
         )}
       </Loaded>
@@ -225,18 +241,28 @@ const pad: CSSProperties = {
   userSelect: "none",
 };
 
+/** The button that talks, while there is nobody within reach to talk to. */
+const dim: CSSProperties = { ...pad, opacity: 0.45 };
+
 /**
  * The buttons on screen, under the view and as wide as it: each is held down
  * for as long as a finger or the mouse is down on it. Remembered, so that
  * they are not put together again for every frame.
+ *
+ * The one that talks is pressed, not held, and is there on a stage that has
+ * a friend. It is dim while nobody is within reach, and not turned off: a
+ * button that is turned off while it has the focus takes the keys with it.
  */
 const Buttons = memo(function Buttons({
   across,
   dispatch,
+  talk,
 }: {
   /** How wide the view above is at its widest, in tiles. */
   across: number;
   dispatch: Dispatch<PlayEvent>;
+  /** Whether a talk could begin now, or null on a stage with nobody to talk to. */
+  talk: boolean | null;
 }) {
   const button = (control: Control, label: string, face: string) => {
     const by = BUTTONS[control];
@@ -265,14 +291,28 @@ const Buttons = memo(function Buttons({
         {button("left", "左へ", "←")}
         {button("right", "右へ", "→")}
       </div>
-      {button("jump", "ジャンプ", "ジャンプ")}
+      <div style={sideBySide}>
+        {talk !== null && (
+          <button
+            type="button"
+            // One of the stage's own, so that the keys stay the stage's while it has the focus.
+            data-pad="talk"
+            aria-disabled={!talk}
+            style={talk ? pad : dim}
+            onClick={() => dispatch({ kind: "talked" })}
+          >
+            はなす
+          </button>
+        )}
+        {button("jump", "ジャンプ", "ジャンプ")}
+      </div>
     </div>
   );
 });
 
 /**
  * A stage being played, from its start. Whoever puts this on the page says
- * which stage, and starts the requests for the two pictures.
+ * which stage, and starts the requests for the three pictures.
  */
 export function StageView({
   stage,
@@ -280,6 +320,7 @@ export function StageView({
   about,
   wearing,
   enemyPicture,
+  friendPicture,
 }: {
   stage: Stage;
   /** What the stage is called, over the view. */
@@ -290,12 +331,16 @@ export function StageView({
   wearing: Promise<Result<WornLook, ApiError>>;
   /** What every enemy looks like, likewise. */
   enemyPicture: Promise<Result<RenderableSkin, ApiError>>;
+  /** What a friend looks like, likewise: asked for whether or not the stage has one. */
+  friendPicture: Promise<Result<RenderableSkin, ApiError>>;
 }) {
   const [state, dispatch] = useReducer(play, stage, begun);
   const look = useSettled(wearing);
   const worn = look?.ok ? look.value : null;
   const drawing = useSettled(enemyPicture);
   const enemySkin = drawing?.ok ? drawing.value : null;
+  const portrait = useSettled(friendPicture);
+  const friendSkin = portrait?.ok ? portrait.value : null;
   const stars = useMemo(() => starsLeft(stage, []).length, [stage]);
   const view = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
@@ -328,15 +373,16 @@ export function StageView({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (controlOf(event.code) === undefined) return;
+      if (!hears(event.code)) return;
       // Leave browser shortcuts alone (Alt+Left is "back", for one).
       if (event.altKey || event.ctrlKey || event.metaKey) return;
-      // The space bar presses the button that has the focus, and that is the
-      // button's to hear. Not so for the stage's own: a key does what they do.
+      // The space bar and Enter press the button that has the focus, and
+      // Enter follows the link that has it: those are theirs to hear. Not so
+      // for the stage's own buttons: a key does what they do.
       const on = event.target;
-      if (event.code === "Space" && on instanceof HTMLButtonElement && !("pad" in on.dataset)) {
-        return;
-      }
+      const presses = event.code === "Space" || event.code === "Enter";
+      if (presses && on instanceof HTMLButtonElement && !("pad" in on.dataset)) return;
+      if (event.code === "Enter" && on instanceof HTMLAnchorElement) return;
       event.preventDefault(); // otherwise the arrows and the space bar scroll the page
       dispatch({ kind: "held", by: event.code });
     };
@@ -354,6 +400,7 @@ export function StageView({
   }, []);
 
   const { player, status } = state.world;
+  const within = canTalk(state);
 
   return (
     <section aria-label="ステージ">
@@ -369,14 +416,22 @@ export function StageView({
           about={about}
           worn={worn}
           enemySkin={enemySkin}
+          friendSkin={friendSkin}
+          within={within}
+          talking={state.talk !== null}
           nowMs={state.frameMs ?? 0}
           view={view}
           inside={world}
         />
         <Tally hearts={state.world.hearts} taken={state.world.taken.length} stars={stars} />
+        <Balloon talk={state.talk} across={widestView(stage)} dispatch={dispatch} />
       </div>
 
-      <Buttons across={widestView(stage)} dispatch={dispatch} />
+      <Buttons
+        across={widestView(stage)}
+        dispatch={dispatch}
+        talk={stage.friend === undefined ? null : within}
+      />
 
       <p>
         <span role="status">{ENDINGS[status]}</span>{" "}
@@ -392,6 +447,12 @@ export function StageView({
         てきに横から当たるか、とげにふれるか、穴に落ちると、ハートが 1
         つ減る。穴からは、落ちる前にいた足場に戻る。ハートが無くなると、やりなおし。
       </p>
+      {stage.friend !== undefined && (
+        <p data-how-to-talk>
+          ともだちの近くで E キーか「はなす」を押すと、話せる。スペースか Enter
+          か「つぎへ」で次へ進む。こたえは、左右のキーで選んでスペースで決めるか、ボタンを押す。
+        </p>
+      )}
     </section>
   );
 }

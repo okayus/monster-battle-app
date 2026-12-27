@@ -4,11 +4,15 @@ import {
   PLAYER_BOX,
   SAMPLE_STAGE_ID,
   STAGE_TILE_KINDS,
+  answerTalk,
   checkStage,
+  compileTalk,
+  nextTalk,
   startStage,
+  startTalk,
   stepStage,
 } from "@mba/core";
-import type { AnyStageWorld, Stage, StageInput } from "@mba/core";
+import type { AnyStageWorld, Stage, StageInput, Talk } from "@mba/core";
 
 import { SAMPLE_STAGE } from "./sample-stage.js";
 
@@ -73,6 +77,27 @@ function waited(seconds: number): AnyStageWorld[] {
   return worlds;
 }
 
+/**
+ * What the friend says from the first line to the last, with the one
+ * question answered by the answer at a place among its answers. A line is
+ * who says it and what, and the question is followed by its answers.
+ */
+function heard(pick: number): string[] {
+  const ops = compileTalk(stage.friend?.script ?? []);
+  const shown: string[] = [];
+  let talk: Talk = startTalk(ops);
+  for (let looks = 0; talk.phase !== "over" && looks <= ops.length; looks++) {
+    if (talk.phase === "saying") {
+      shown.push(`${talk.who}: ${talk.text}`);
+      talk = nextTalk(ops, talk);
+    } else {
+      shown.push(`${talk.who}: ${talk.text} [${talk.answers.join("|")}]`);
+      talk = answerTalk(ops, talk, pick);
+    }
+  }
+  return shown;
+}
+
 describe("the sample stage", () => {
   it("is a whole stage: as many squares as its width and height say, every one of a kind there is", () => {
     expect(stage.width).toBe(64);
@@ -87,9 +112,10 @@ describe("the sample stage", () => {
     expect(stage.name).toBe("みほんのステージ");
   });
 
-  it("keeps to the rules a stage that somebody makes is held to", () => {
+  it("keeps to the rules a stage that somebody makes is held to, the friend and what they say with the rest", () => {
     const { id: _id, ...design } = stage;
-    expect(checkStage(design).ok).toBe(true);
+    expect(design.friend).toBeDefined();
+    expect(checkStage(design)).toEqual({ ok: true, value: design });
   });
 
   it("is wider than the screen shows at once, so that it scrolls", () => {
@@ -138,6 +164,32 @@ describe("the sample stage", () => {
     expect(startStage(stage).enemies.map(({ id, facing }) => [id, facing])).toEqual([
       [0, "left"],
       [1, "right"],
+    ]);
+  });
+
+  it("has a friend on the way to the first pit, standing on the ground in a square with nothing in it", () => {
+    const at = stage.friend?.at ?? { x: Number.NaN, y: Number.NaN };
+    expect(at).toEqual({ x: 7, y: 9 });
+    expect(kindAt(at.x, at.y)).toBe("empty");
+    expect(solid(at.x, at.y + 1)).toBe(true);
+    // Past the stars a run begins with, and with ground to stand on to either side of them.
+    expect(at.x).toBeGreaterThan(stage.start.x + 2);
+    expect(solid(at.x - 2, at.y + 1) && solid(at.x + 2, at.y + 1)).toBe(true);
+  });
+
+  it("has a friend who says a line, asks a question, and comes to the same last line whatever is answered", () => {
+    expect(heard(0)).toEqual([
+      "friend: やあ。よく来たね。",
+      "friend: この先へ、行くの？ [行く|まだ行かない]",
+      "friend: てきは、上から踏むと消えるよ。とげには、気をつけて。",
+      "me: ありがとう。行ってくる！",
+      "friend: はたのところが、ゴールだよ。",
+    ]);
+    expect(heard(1)).toEqual([
+      "friend: やあ。よく来たね。",
+      "friend: この先へ、行くの？ [行く|まだ行かない]",
+      "friend: そう？ じゃあ、また話しかけてね。",
+      "friend: はたのところが、ゴールだよ。",
     ]);
   });
 

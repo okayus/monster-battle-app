@@ -1033,6 +1033,20 @@ export interface Stage {
    * enemy is not a kind of square either: it walks away from where it was put.
    */
   enemies: readonly Position[];
+  /**
+   * Who stands on the stage to be talked to, on a stage that has somebody.
+   * Not a kind of square, and nothing a step looks at: a friend does not
+   * walk, is not run into, and does not hurt.
+   */
+  friend?: StageFriend;
+}
+
+/** Somebody on a stage who talks: where they stand, and what they say. */
+export interface StageFriend {
+  /** The square the friend stands in, with their soles on its bottom edge. */
+  at: Position;
+  /** What is said when the player talks to them. It is the friend's: a stage without one has none. */
+  script: readonly TalkLine[];
 }
 
 /** What the square in a column and a row is made of. Outside the stage there is nothing. */
@@ -1532,6 +1546,223 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
 }
 
 // ---------------------------------------------------------------------------
+// Talk
+//
+// What is said when a player talks to somebody: a script, and how one is read.
+//
+// A script is written as lines within lines. A question holds its answers,
+// and each answer the lines that come after it. To be read, it is laid out
+// flat first: a list in which every entry is either something to show or a
+// jump to an entry further on. Where the reading has got to is then one
+// number, and what comes next is a function of the list and that number.
+//
+// A jump only ever goes forwards. So a reading ends, whatever is answered:
+// a script that goes round and round has no way to be written down.
+//
+// Nothing here knows what a stage is. Whoever reads a script says when a
+// talk begins, and what stands still while it goes on.
+// ---------------------------------------------------------------------------
+
+/** Who says a line. The names are the stored ids, as a square's kind is. */
+export const TALK_SPEAKERS = ["friend", "me"] as const;
+export type TalkSpeaker = (typeof TALK_SPEAKERS)[number];
+
+/** One of the things there are to answer to a question, and what is said after it. */
+export interface TalkAnswer {
+  text: string;
+  /** The lines that follow this answer. After them the talk goes on with what is under the question. */
+  then: readonly TalkLine[];
+}
+
+/** A line of a script: something that is said, or a question with its answers. */
+export type TalkLine =
+  | { kind: "say"; who: TalkSpeaker; text: string }
+  | { kind: "ask"; who: TalkSpeaker; text: string; answers: readonly TalkAnswer[] };
+
+/**
+ * An entry of a script that was laid out flat. `to` is a place in the list:
+ * the entry an answer goes on from, or the one a jump lands on.
+ */
+export type TalkOp =
+  | { op: "say"; who: TalkSpeaker; text: string }
+  | {
+      op: "ask";
+      who: TalkSpeaker;
+      text: string;
+      answers: readonly { readonly text: string; readonly to: number }[];
+    }
+  | { op: "jump"; to: number };
+
+/**
+ * A script laid out flat, to be read by `startTalk` and what goes on from it.
+ *
+ * A question is followed by the lines of each of its answers in turn. Each
+ * run of them ends in a jump over the rest, to whatever is under the
+ * question. The end of the list is the end of the talk.
+ *
+ * What this returns is kept nowhere. It takes about a microsecond to make,
+ * and a list that was kept would go on being read the old way after this
+ * function had changed (docs/05-roadmap.md, Step 18).
+ */
+export function compileTalk(script: readonly TalkLine[]): readonly TalkOp[] {
+  const ops: TalkOp[] = [];
+  const lay = (lines: readonly TalkLine[]): void => {
+    for (const line of lines) {
+      if (line.kind === "say") {
+        ops.push({ op: "say", who: line.who, text: line.text });
+        continue;
+      }
+      const answers: { text: string; to: number }[] = [];
+      const ways: { op: "jump"; to: number }[] = [];
+      ops.push({ op: "ask", who: line.who, text: line.text, answers });
+      for (const answer of line.answers) {
+        answers.push({ text: answer.text, to: ops.length });
+        lay(answer.then);
+        const out = { op: "jump" as const, to: ops.length };
+        ops.push(out);
+        ways.push(out);
+      }
+      // Where they land is known once every answer has been laid out: after the last of them.
+      for (const out of ways) out.to = ops.length;
+    }
+  };
+  lay(script);
+  return ops;
+}
+
+export type TalkPhase = "saying" | "asking" | "over";
+
+/** A line is on show. The talk goes on from it when the player is ready. */
+export interface TalkSaying {
+  phase: "saying";
+  /** Where the reading is: the place in the list of what is on show. */
+  at: number;
+  who: TalkSpeaker;
+  text: string;
+}
+
+/** A question is on show, and the talk waits at it for one of its answers. */
+export interface TalkAsking {
+  phase: "asking";
+  at: number;
+  who: TalkSpeaker;
+  text: string;
+  /** What there is to answer, in the order the script has it. An answer is picked by its place here. */
+  answers: readonly string[];
+}
+
+/** Nothing is left to say. */
+export interface TalkOver {
+  phase: "over";
+}
+
+/**
+ * A talk at one point of it. The phase is in the type, as a battle's status
+ * is: only a line can be gone on from, only a question can be answered, and
+ * a talk that is over can be neither.
+ */
+export type Talk = TalkSaying | TalkAsking | TalkOver;
+
+/** The talk as it stands when a reading that begins at one place of the list comes to something to show. */
+function readTalk(ops: readonly TalkOp[], from: number): Talk {
+  let at = from;
+  // Every jump goes forwards, so no reading looks at more entries than there
+  // are. A list that was not made by `compileTalk` is held to that as well.
+  for (let looked = 0; looked < ops.length; looked++) {
+    const op = ops[at];
+    if (op === undefined) break;
+    if (op.op === "say") return { phase: "saying", at, who: op.who, text: op.text };
+    if (op.op === "ask") {
+      const answers = op.answers.map((answer) => answer.text);
+      return { phase: "asking", at, who: op.who, text: op.text, answers };
+    }
+    at = op.to;
+  }
+  return { phase: "over" };
+}
+
+/** The talk at the first thing there is to show. A script with nothing to show is over as it begins. */
+export function startTalk(ops: readonly TalkOp[]): Talk {
+  return readTalk(ops, 0);
+}
+
+/** The talk after the line on show: at the next thing there is to show, or over. */
+export function nextTalk(ops: readonly TalkOp[], talk: TalkSaying): Talk {
+  return readTalk(ops, talk.at + 1);
+}
+
+/**
+ * The talk after the question on show was answered, by an answer's place
+ * among its answers. For a place with no answer in it the talk is where it
+ * was: the value that was handed in, the very object.
+ */
+export function answerTalk(ops: readonly TalkOp[], talk: TalkAsking, answer: number): Talk {
+  const op = ops[talk.at];
+  const to = op?.op === "ask" ? op.answers[answer]?.to : undefined;
+  return to === undefined ? talk : readTalk(ops, to);
+}
+
+export const TALK_LIMITS = {
+  /** What a line or an answer may be long: it is shown whole, in one balloon. */
+  maxTextLength: 60,
+  /**
+   * How many lines a script may have, counting each answer as a line of its
+   * own. Counted that way, the largest script there can be is about 13 KB;
+   * counting only lines, it would be 50 KB (docs/05-roadmap.md, Step 18).
+   */
+  maxLines: 60,
+  /** How many questions deep a question may be: one inside the answers of two others is the deepest. */
+  maxDepth: 3,
+  minAnswers: 2,
+  maxAnswers: 3,
+} as const;
+
+/** What is wrong with a script. `line` counts lines as the limit does, from 1, in the order they are read. */
+export type TalkError =
+  /** A line or an answer that says nothing, or more than fits. What it is made of is not looked at. */
+  | { kind: "bad_talk_text"; line: number }
+  | { kind: "too_many_talk_lines"; max: number }
+  | { kind: "talk_too_deep"; max: number }
+  | { kind: "bad_talk_answers"; line: number; got: number };
+
+/**
+ * The first thing that is wrong with a script, in the order it is read, or
+ * undefined for a script that may be kept.
+ *
+ * It stops at the first line too many and goes no deeper than the limit, so
+ * what it does is bounded by the limits and not by what it was handed.
+ */
+function checkTalk(script: readonly TalkLine[]): TalkError | undefined {
+  const { maxTextLength, maxLines, maxDepth, minAnswers, maxAnswers } = TALK_LIMITS;
+  let lines = 0;
+  /** Counts a line or an answer, and looks at what it says. */
+  const said = (text: string): TalkError | undefined => {
+    lines++;
+    if (lines > maxLines) return { kind: "too_many_talk_lines", max: maxLines };
+    return isName(text, maxTextLength) ? undefined : { kind: "bad_talk_text", line: lines };
+  };
+  const read = (list: readonly TalkLine[], depth: number): TalkError | undefined => {
+    for (const line of list) {
+      const wrong = said(line.text);
+      if (wrong !== undefined) return wrong;
+      if (line.kind === "say") continue;
+
+      if (depth >= maxDepth) return { kind: "talk_too_deep", max: maxDepth };
+      const got = line.answers.length;
+      if (got < minAnswers || got > maxAnswers) {
+        return { kind: "bad_talk_answers", line: lines, got };
+      }
+      for (const answer of line.answers) {
+        const inside = said(answer.text) ?? read(answer.then, depth + 1);
+        if (inside !== undefined) return inside;
+      }
+    }
+    return undefined;
+  };
+  return read(script, 0);
+}
+
+// ---------------------------------------------------------------------------
 // Stages that are made
 //
 // What the API asks before it keeps a stage somebody made. The split is the
@@ -1587,7 +1818,11 @@ export type StageError =
   /** An enemy has to be in an empty square of the stage, and not where the run starts or ends. */
   | { kind: "bad_enemy"; at: Position }
   /** Two enemies in one square would walk as one. */
-  | { kind: "duplicate_enemy"; at: Position };
+  | { kind: "duplicate_enemy"; at: Position }
+  /** A friend has to be in an empty square of the stage, and not where the run starts or ends or an enemy starts. */
+  | { kind: "bad_friend"; at: Position }
+  /** What the friend says has to be a script that may be kept. */
+  | TalkError;
 
 /**
  * The squares a player is in when a run starts: the one they stand in and,
@@ -1605,9 +1840,10 @@ export function startSquares(start: Position): Position[] {
 /**
  * The rules a stage has to satisfy before it is kept.
  *
- * What is put on a stage (the start, the goal and each enemy) is in an empty
- * square, and no two of them in the same one. So a run does not start inside
- * the ground, or already at the goal, or with an enemy in the player.
+ * What is put on a stage (the start, the goal, each enemy and the friend) is
+ * in an empty square, and no two of them in the same one. So a run does not
+ * start inside the ground, or already at the goal, or with an enemy in the
+ * player.
  */
 export function checkStage(input: StageDesign): Result<Checked<StageDesign>, StageError> {
   if (!isName(input.name, STAGE_LIMITS.maxNameLength)) return err({ kind: "bad_name" });
@@ -1653,6 +1889,22 @@ export function checkStage(input: StageDesign): Result<Checked<StageDesign>, Sta
     const square = at.y * width + at.x;
     if (taken.has(square)) return err({ kind: "duplicate_enemy", at });
     taken.add(square);
+  }
+
+  const { friend } = input;
+  if (friend !== undefined) {
+    const { at } = friend;
+    if (
+      !inside(at) ||
+      !empty(at) ||
+      same(at, goal) ||
+      room.some((square) => same(square, at)) ||
+      taken.has(at.y * width + at.x)
+    ) {
+      return err({ kind: "bad_friend", at });
+    }
+    const wrong = checkTalk(friend.script);
+    if (wrong !== undefined) return err(wrong);
   }
   return ok(input as Checked<StageDesign>);
 }

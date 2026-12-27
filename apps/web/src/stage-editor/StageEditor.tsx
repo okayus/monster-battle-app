@@ -34,7 +34,7 @@ import {
   VIEW_BORDER_PX,
   rem,
 } from "../stage/Scene.js";
-import { ENEMY_SKIN_ID, StageView } from "../stage/StageScreen.js";
+import { ENEMY_SKIN_ID, FRIEND_SKIN_ID, StageView } from "../stage/StageScreen.js";
 import {
   BRUSHES,
   canNarrow,
@@ -60,9 +60,11 @@ export function StageEditor({
   /** The stage was kept, as a new stage under this id. */
   onSaved: (id: string) => void;
 }) {
-  // The two pictures are asked for once, here. Drawing and trying are both handed them.
+  // The pictures are asked for once, here. Drawing and trying are both handed them.
   const [wearing] = useState(() => remember(fetchWornLook()));
   const [enemyPicture] = useState(() => remember(fetchSkin(ENEMY_SKIN_ID)));
+  // No stage that is made here has a friend yet. A stage that is tried is played as any is.
+  const [friendPicture] = useState(() => remember(fetchSkin(FRIEND_SKIN_ID)));
   const [trying, setTrying] = useState(false);
   // Up here and not with the drawing, so that a stage on its way is still on its way while it is tried.
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
@@ -97,6 +99,7 @@ export function StageEditor({
             about={`ためしているステージ「${called}」`}
             wearing={wearing}
             enemyPicture={enemyPicture}
+            friendPicture={friendPicture}
           />
         </>
       ) : (
@@ -303,6 +306,8 @@ function Drawing({
           about={about}
           worn={worn}
           enemySkin={enemySkin}
+          // Nothing drawn here has a friend on it yet (docs/05-roadmap.md, Step 18).
+          friendSkin={null}
           nowMs={0}
           inside={whole}
         />

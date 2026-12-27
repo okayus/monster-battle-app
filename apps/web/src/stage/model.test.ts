@@ -1,7 +1,23 @@
 import { describe, expect, it } from "vitest";
 
-import { ENEMY_BOX, PLAYER_BOX, STAGE_HEARTS, STAGE_PHYSICS, startStage } from "@mba/core";
-import type { Stage, StageDesign, StagePlayer, StageTileKind } from "@mba/core";
+import {
+  ENEMY_BOX,
+  PLAYER_BOX,
+  STAGE_HEARTS,
+  STAGE_PHYSICS,
+  compileTalk,
+  startStage,
+} from "@mba/core";
+import type {
+  Position,
+  Stage,
+  StageDesign,
+  StagePlayer,
+  StageTileKind,
+  TalkAnswer,
+  TalkLine,
+  TalkSpeaker,
+} from "@mba/core";
 import { RIGS } from "@mba/sprite";
 import type { RenderableSkin } from "@mba/sprite";
 
@@ -11,14 +27,19 @@ import {
   FIGURE_TILES,
   LONGEST_FRAME_MS,
   STRIDE_TILES,
+  TALK_KEY,
+  TALK_REACH,
   VIEW_TILES,
   begun,
   boxOf,
   cameraOf,
+  canTalk,
   controlOf,
   cornerOf,
   describeStage,
   faint,
+  friendPlace,
+  hears,
   inputOf,
   play,
   soleOf,
@@ -664,6 +685,13 @@ describe("a stage in words", () => {
       "ステージ「はら」。よこ 8 ます、たて 6 ます。ほし 0 こ、とげ 0 ます、てき 0 ひき",
     );
   });
+
+  it("says that there is a friend, on a stage that has one", () => {
+    const friend = { at: { x: 5, y: 3 }, script: [] };
+    expect(describeStage({ ...flat(8), name: "はら", friend })).toBe(
+      "ステージ「はら」。よこ 8 ます、たて 6 ます。ほし 0 こ、とげ 0 ます、てき 0 ひき、ともだち 1 にん",
+    );
+  });
 });
 
 describe("blinking", () => {
@@ -734,6 +762,19 @@ describe("what the figure is doing", () => {
     });
   });
 
+  it("stands while the two talk, whatever it was doing when the world stopped", () => {
+    for (const doing of [
+      someone({ vx: 7.5, walked: 1 }),
+      someone({ stunned: 9, vx: -6.5 }),
+      someone({ grounded: false, vy: -11 }),
+    ]) {
+      expect(stanceOf(doing, 321, true)).toEqual({ kind: "standing", forMs: 321 });
+      // And does what it was doing when they are not: the third thing said is what decides.
+      expect(stanceOf(doing, 321, false)).toEqual(stanceOf(doing, 321));
+      expect(stanceOf(doing, 321).kind).not.toBe("standing");
+    }
+  });
+
   it("is as far through the posture in the air as its rise or fall is fast: half-way at the top", () => {
     const phaseAt = (vy: number) => {
       const stance = stanceOf(someone({ grounded: false, vy }), 0);
@@ -744,5 +785,429 @@ describe("what the figure is doing", () => {
     expect(phaseAt(0)).toBe(0.5);
     expect(phaseAt(STAGE_PHYSICS.maxFall / 2)).toBe(0.75);
     expect(phaseAt(STAGE_PHYSICS.maxFall)).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Talking
+// ---------------------------------------------------------------------------
+
+function say(text: string, who: TalkSpeaker = "friend"): TalkLine {
+  return { kind: "say", who, text };
+}
+
+function ask(text: string, ...answers: TalkAnswer[]): TalkLine {
+  return { kind: "ask", who: "friend", text, answers };
+}
+
+function answer(text: string, ...then: TalkLine[]): TalkAnswer {
+  return { text, then };
+}
+
+/** A line, a question with three answers, and a line that every answer comes back to. */
+const SCRIPT: readonly TalkLine[] = [
+  say("やあ"),
+  ask(
+    "ほしい？",
+    answer("ほしい", say("どうぞ"), say("ありがとう", "me")),
+    answer("いらない", say("そう？")),
+    answer("わからない"),
+  ),
+  say("またね"),
+];
+
+/** `WIDE` with a friend in a square of the row a run starts in, saying `SCRIPT` unless the test says otherwise. */
+function withFriend(x: number, script: readonly TalkLine[] = SCRIPT): Stage {
+  return { ...WIDE, friend: { at: { x, y: 3 }, script } };
+}
+
+/** The friend is in the square beside the start: a run begins within reach of them. */
+const NEAR = withFriend(3);
+/** The friend is far down the stage. */
+const FAR = withFriend(30);
+
+/** The state with the player somewhere else, as they would be had they got there. */
+function moved(state: Play, to: Partial<StagePlayer>): Play {
+  return { ...state, world: { ...state.world, player: { ...state.world.player, ...to } } };
+}
+
+const E: PlayEvent = { kind: "held", by: TALK_KEY };
+const E_UP: PlayEvent = { kind: "let_go", by: TALK_KEY };
+const SPACE: PlayEvent = { kind: "held", by: "Space" };
+const SPACE_UP: PlayEvent = { kind: "let_go", by: "Space" };
+/** The space bar pressed and let go: on by one from whatever is on show. */
+const ON: PlayEvent[] = [SPACE, SPACE_UP];
+
+/** What is on show: the words, and for a question the answer that is picked out. */
+function shown(state: Play): string {
+  const { talk } = state;
+  if (talk === null) return "nobody is talking";
+  return talk.phase === "saying" ? talk.text : `${talk.text} → ${talk.answers[talk.choice]}`;
+}
+
+describe("the keys the stage hears", () => {
+  it("are the ones that hold a control down, the one that talks, and Enter", () => {
+    for (const key of ["ArrowLeft", "KeyA", "ArrowRight", "KeyD", "Space", "ArrowUp", "KeyW"]) {
+      expect(hears(key)).toBe(true);
+    }
+    expect(TALK_KEY).toBe("KeyE");
+    expect(hears(TALK_KEY)).toBe(true);
+    expect(hears("Enter")).toBe(true);
+    for (const button of Object.values(BUTTONS)) expect(hears(button)).toBe(true);
+  });
+
+  it("are no others: the page keeps the keys it scrolls and moves the focus with", () => {
+    for (const other of [
+      "ArrowDown",
+      "KeyS",
+      "Tab",
+      "PageDown",
+      "Escape",
+      "e",
+      "",
+      "constructor",
+    ]) {
+      expect(hears(other)).toBe(false);
+    }
+  });
+});
+
+describe("whether there is somebody to talk to", () => {
+  /** A run on `NEAR`, with the player put somewhere. The friend stands at (3.5, 4). */
+  const at = (to: Partial<StagePlayer>) => moved(begun(NEAR), to);
+
+  it("has the friend standing in the middle of their square, on its bottom edge", () => {
+    expect(friendPlace({ at: { x: 3, y: 3 }, script: [] })).toEqual({ x: 3.5, y: 4 });
+    const where: Position = friendPlace({ at: { x: 0, y: 0 }, script: SCRIPT });
+    expect(where).toEqual({ x: 0.5, y: 1 });
+  });
+
+  it("is nobody on a stage without a friend", () => {
+    expect(canTalk(begun(WIDE))).toBe(false);
+  });
+
+  it("is the friend, for a player who stands beside them", () => {
+    // A run on `NEAR` begins a tile from the friend.
+    expect(canTalk(begun(NEAR))).toBe(true);
+    expect(canTalk(begun(FAR))).toBe(false);
+  });
+
+  it("is the friend from less than 1.7 tiles to either side, and no further", () => {
+    expect(TALK_REACH.across).toBe(1.7);
+    for (const x of [3.5, 3.5 - 1.69, 3.5 + 1.69]) expect(canTalk(at({ x }))).toBe(true);
+    for (const x of [3.5 - 1.71, 3.5 + 1.71, 30]) expect(canTalk(at({ x }))).toBe(false);
+  });
+
+  it("is the friend from less than 1.2 tiles above or below, and no further", () => {
+    expect(TALK_REACH.up).toBe(1.2);
+    for (const y of [4, 4 - 1.19, 4 + 1.19]) expect(canTalk(at({ y }))).toBe(true);
+    for (const y of [4 - 1.21, 4 + 1.21]) expect(canTalk(at({ y }))).toBe(false);
+    // Near across and near up or down, both: one alone is not near.
+    expect(canTalk(at({ x: 3.5 + 1.71, y: 4 - 1.19 }))).toBe(false);
+  });
+
+  it("is nobody for a player who is in the air, however near", () => {
+    expect(canTalk(at({ grounded: false }))).toBe(false);
+  });
+
+  it("is nobody once the run is over, cleared or lost", () => {
+    const run = begun(NEAR);
+    for (const status of ["cleared", "lost"] as const) {
+      expect(canTalk({ ...run, world: { ...run.world, status } })).toBe(false);
+    }
+  });
+
+  it("is nobody while the two are talking already", () => {
+    expect(canTalk(play(begun(NEAR), E))).toBe(false);
+  });
+});
+
+describe("beginning a talk", () => {
+  it("lays the friend's script out as the stage is begun, and nothing for a stage without a friend", () => {
+    const state = begun(NEAR);
+    expect(state.script).toEqual(compileTalk(SCRIPT));
+    expect(state.talk).toBeNull();
+    expect(begun(WIDE).script).toEqual([]);
+    // Once: it is the same list after a talk as before one.
+    expect(through(state, E, E_UP, ...ON).script).toBe(state.script);
+  });
+
+  it("begins with the key that talks, at the first thing the friend has to say", () => {
+    const state = play(begun(NEAR), E);
+    expect(state.talk).toEqual({ phase: "saying", at: 0, who: "friend", text: "やあ" });
+  });
+
+  it("begins with the button on screen as well", () => {
+    expect(shown(play(begun(NEAR), { kind: "talked" }))).toBe("やあ");
+  });
+
+  it("begins with a question, picked out at its first answer, when that is what the friend has first", () => {
+    const stage = withFriend(3, [ask("どっち？", answer("みぎ"), answer("ひだり"))]);
+    expect(play(begun(stage), E).talk).toEqual({
+      phase: "asking",
+      at: 0,
+      who: "friend",
+      text: "どっち？",
+      answers: ["みぎ", "ひだり"],
+      choice: 0,
+    });
+  });
+
+  it("does not begin out of reach of the friend: it is the same state, the very object", () => {
+    const state = begun(FAR);
+    expect(play(state, E)).toBe(state);
+    expect(play(state, { kind: "talked" })).toBe(state);
+    const inTheAir = moved(begun(NEAR), { grounded: false });
+    expect(play(inTheAir, E)).toBe(inTheAir);
+  });
+
+  it("does not begin on a stage with no friend, nor with a friend who has nothing to say", () => {
+    const alone = begun(WIDE);
+    expect(play(alone, E)).toBe(alone);
+    expect(play(alone, { kind: "talked" })).toBe(alone);
+    const silent = begun(withFriend(3, []));
+    expect(canTalk(silent)).toBe(true);
+    expect(play(silent, E)).toBe(silent);
+    expect(play(silent, { kind: "talked" })).toBe(silent);
+  });
+
+  it("does not begin again while the two are talking", () => {
+    const talking = play(begun(NEAR), { kind: "talked" });
+    expect(play(talking, { kind: "talked" })).toBe(talking);
+  });
+
+  it("begins as soon as the player comes within reach with the key down: a key that repeats is heard", () => {
+    const away = moved(begun(NEAR), { x: 30 });
+    // Out of reach the key does nothing, and nothing is kept of its being down.
+    expect(play(away, E)).toBe(away);
+    expect(shown(play(moved(away, { x: 3 }), E))).toBe("やあ");
+  });
+
+  it("lets go of everything that is held, and what was down is the talk's", () => {
+    const running = through(
+      begun(NEAR),
+      { kind: "held", by: "ArrowRight" },
+      { kind: "held", by: BUTTONS.jump },
+    );
+    const talking = play(running, E);
+    expect(talking.held).toEqual([]);
+    expect(inputOf(talking.held)).toEqual({ left: false, right: false, jump: false });
+    // What was held, and the key that began the talk.
+    expect(talking.spent).toEqual(["ArrowRight", BUTTONS.jump, TALK_KEY]);
+    // Begun by the button, there is no key to keep.
+    expect(play(running, { kind: "talked" }).spent).toEqual(["ArrowRight", BUTTONS.jump]);
+  });
+});
+
+describe("while the two talk", () => {
+  /** A talk on `NEAR` that the key began and has been let go of: the first line is on show. */
+  const talking = () => through(begun(NEAR), E, E_UP);
+  /** The same, on from the first line: the question is on show. */
+  const asked = () => through(talking(), ...ON);
+
+  it("takes no step, however much time goes by, and owes none of it", () => {
+    const before = frames(begun(NEAR), 1000, 1021);
+    expect(before.world.steps).toBe(2);
+    const state = play(before, E);
+    const later = frames(state, 1040, 1500, 9000);
+    // The very world: nobody moved, and no enemy either.
+    expect(later.world).toBe(state.world);
+    expect(later.owedMs).toBe(state.owedMs);
+    expect(later.frameMs).toBe(9000);
+  });
+
+  it("takes up where it stood when the talk ends: the time the talk took is not stepped through", () => {
+    const state = frames(through(begun(NEAR), { kind: "frame", atMs: 1000 }, E, E_UP), 5000, 9000);
+    const over = through(state, ...ON, { kind: "answered", answer: 2 }, ...ON);
+    expect(over.talk).toBeNull();
+    // A frame 16 ms after the last one of the talk is worth 16 ms, and not eight seconds.
+    const next = play(over, { kind: "frame", atMs: 9016 });
+    expect(next.world.steps).toBe(1);
+  });
+
+  it.each(["Space", "Enter", TALK_KEY, BUTTONS.jump])(
+    "goes on from a line when %s goes down",
+    (by) => {
+      expect(shown(play(talking(), { kind: "held", by }))).toBe("ほしい？ → ほしい");
+    },
+  );
+
+  it("goes on from a line with the button under it", () => {
+    expect(shown(play(talking(), { kind: "went_on" }))).toBe("ほしい？ → ほしい");
+  });
+
+  it("goes on once for a key that goes down: it has to be let go before it goes on again", () => {
+    // The key that began the talk is still down, and says nothing more until it is let go.
+    const begunByKey = play(begun(NEAR), E);
+    expect(play(begunByKey, E)).toBe(begunByKey);
+    expect(shown(through(begunByKey, E_UP, E))).toBe("ほしい？ → ほしい");
+
+    const once = play(talking(), SPACE);
+    expect(play(once, SPACE)).toBe(once);
+    expect(shown(through(once, SPACE_UP, SPACE))).toBe("どうぞ");
+  });
+
+  it("holds nothing down for what goes down: nobody runs or jumps, and the keys are the talk's", () => {
+    const state = through(
+      talking(),
+      { kind: "held", by: "ArrowRight" },
+      { kind: "held", by: "KeyW" },
+      { kind: "held", by: BUTTONS.left },
+    );
+    expect(state.held).toEqual([]);
+    expect(state.spent).toEqual(["ArrowRight", "KeyW", BUTTONS.left]);
+    // None of them goes on from a line, or does anything else to it.
+    expect(shown(state)).toBe("やあ");
+  });
+
+  it("is the same state for a key the stage has no use for", () => {
+    const state = talking();
+    expect(play(state, { kind: "held", by: "KeyQ" })).toBe(state);
+    expect(play(state, { kind: "held", by: "ArrowDown" })).toBe(state);
+  });
+
+  it("picks out the first answer of a question, and the next and the one before with right and left", () => {
+    const state = asked();
+    expect(shown(state)).toBe("ほしい？ → ほしい");
+    const right = (by: string) => [{ kind: "held", by } as const, { kind: "let_go", by } as const];
+    expect(shown(through(state, ...right("ArrowRight")))).toBe("ほしい？ → いらない");
+    expect(shown(through(state, ...right("KeyD"), ...right(BUTTONS.right)))).toBe(
+      "ほしい？ → わからない",
+    );
+    expect(
+      shown(through(state, ...right("ArrowRight"), ...right("ArrowRight"), ...right("ArrowLeft"))),
+    ).toBe("ほしい？ → いらない");
+    expect(shown(through(state, ...right("KeyD"), ...right("KeyA"), ...right(BUTTONS.left)))).toBe(
+      "ほしい？ → ほしい",
+    );
+  });
+
+  it("picks out no answer before the first or after the last", () => {
+    const state = asked();
+    const press = (by: string) => [{ kind: "held", by } as const, { kind: "let_go", by } as const];
+    const first = through(state, ...press("ArrowLeft"));
+    expect(first.talk).toBe(state.talk);
+    const last = through(state, ...press("ArrowRight"), ...press("ArrowRight"));
+    expect(through(last, ...press("ArrowRight")).talk).toBe(last.talk);
+    expect(shown(last)).toBe("ほしい？ → わからない");
+  });
+
+  it("leaves a line as it is for left and right: there is nothing to pick from", () => {
+    const state = talking();
+    expect(play(state, { kind: "held", by: "ArrowRight" }).talk).toBe(state.talk);
+    expect(play(state, { kind: "held", by: "ArrowLeft" }).talk).toBe(state.talk);
+  });
+
+  it.each(["Space", "Enter", TALK_KEY, BUTTONS.jump])(
+    "answers with the answer that is picked out when %s goes down",
+    (by) => {
+      const second = through(
+        asked(),
+        { kind: "held", by: "ArrowRight" },
+        { kind: "let_go", by: "ArrowRight" },
+      );
+      expect(shown(play(second, { kind: "held", by }))).toBe("そう？");
+      expect(shown(play(asked(), { kind: "held", by }))).toBe("どうぞ");
+    },
+  );
+
+  it("answers with the answer that is pressed, whichever is picked out", () => {
+    const state = asked();
+    expect(shown(play(state, { kind: "answered", answer: 0 }))).toBe("どうぞ");
+    expect(shown(play(state, { kind: "answered", answer: 1 }))).toBe("そう？");
+    // The third has nothing under it: the talk goes on with what is under the question.
+    expect(shown(play(state, { kind: "answered", answer: 2 }))).toBe("またね");
+  });
+
+  it("goes on from the button under a line only for a line: a question waits for its answer", () => {
+    // The answer that is picked out is the button's as it is a key's.
+    expect(shown(play(asked(), { kind: "went_on" }))).toBe("どうぞ");
+  });
+
+  it("is the same state for an answer that is not there, and for an answer to a line", () => {
+    const question = asked();
+    for (const place of [-1, 3, 0.5, Number.NaN]) {
+      expect(play(question, { kind: "answered", answer: place })).toBe(question);
+    }
+    const line = talking();
+    expect(play(line, { kind: "answered", answer: 0 })).toBe(line);
+  });
+
+  it("is the same state for the buttons of a talk when nobody is talking", () => {
+    const state = begun(NEAR);
+    expect(play(state, { kind: "went_on" })).toBe(state);
+    expect(play(state, { kind: "answered", answer: 0 })).toBe(state);
+  });
+
+  it("says every line down one answer, and then the one under the question, and then is over", () => {
+    const said: string[] = [];
+    let state = talking();
+    for (let presses = 0; state.talk !== null && presses < 20; presses++) {
+      said.push(shown(state));
+      state = through(state, ...ON);
+    }
+    expect(said).toEqual(["やあ", "ほしい？ → ほしい", "どうぞ", "ありがとう", "またね"]);
+    expect(state.talk).toBeNull();
+    // And it can begin again, from the first line.
+    expect(shown(through(state, E))).toBe("やあ");
+  });
+
+  it("steps the world again once the talk is over", () => {
+    const over = through(frames(talking(), 1000), ...ON, { kind: "answered", answer: 2 }, ...ON);
+    expect(over.talk).toBeNull();
+    // 51 ms after the last frame of the talk: six steps of a 120th of a second.
+    expect(frames(over, 1051).world.steps).toBe(6);
+  });
+
+  it("does not jump with the key that ended the talk, for as long as it stays down", () => {
+    // The last line is on show, and the space bar goes down and stays down.
+    const last = through(frames(talking(), 1000), ...ON, { kind: "answered", answer: 2 });
+    expect(shown(last)).toBe("またね");
+    const over = play(last, SPACE);
+    expect(over.talk).toBeNull();
+    expect(inputOf(over.held)).toEqual({ left: false, right: false, jump: false });
+    // It repeats, as a key that is down does, and that is not news.
+    expect(play(over, SPACE)).toBe(over);
+    const later = frames(over, 1100, 1200);
+    expect(later.world.player.grounded).toBe(true);
+    expect(later.world.player.y).toBe(over.world.player.y);
+
+    // Let go and down again, it jumps.
+    const again = frames(through(later, SPACE_UP, SPACE), 1250);
+    expect(inputOf(again.held).jump).toBe(true);
+    expect(again.world.player.y).toBeLessThan(over.world.player.y);
+  });
+
+  it("does not run with a key that was down when the talk began, until it is let go and goes down again", () => {
+    const running = play(frames(begun(NEAR), 1000), { kind: "held", by: "ArrowRight" });
+    const over = through(running, E, E_UP, ...ON, { kind: "answered", answer: 2 }, ...ON);
+    expect(over.talk).toBeNull();
+    expect(play(over, { kind: "held", by: "ArrowRight" })).toBe(over);
+    expect(frames(over, 1100).world.player.x).toBe(running.world.player.x);
+
+    const again = through(
+      over,
+      { kind: "let_go", by: "ArrowRight" },
+      { kind: "held", by: "ArrowRight" },
+    );
+    expect(again.held).toEqual(["ArrowRight"]);
+    expect(again.spent).toEqual([]);
+    expect(frames(again, 1200).world.player.x).toBeGreaterThan(running.world.player.x);
+  });
+
+  it("forgets what was down when the window loses the keyboard", () => {
+    const state = through(talking(), SPACE, { kind: "held", by: "ArrowRight" });
+    expect(state.spent).toEqual(["Space", "ArrowRight"]);
+    const lost = play(state, { kind: "all_let_go" });
+    expect(lost.spent).toEqual([]);
+    expect(lost.held).toEqual([]);
+    // The talk is where it was.
+    expect(lost.talk).toBe(state.talk);
+  });
+
+  it("is over when the run is started over", () => {
+    const state = play(talking(), { kind: "started_over" });
+    expect(state.talk).toBeNull();
+    expect(state.world).toEqual(startStage(NEAR));
   });
 });

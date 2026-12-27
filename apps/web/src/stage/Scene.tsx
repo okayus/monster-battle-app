@@ -1,6 +1,6 @@
 /**
- * A stage as it is drawn: its squares, the stars, the flag, the enemies and
- * the player, seen through a view that shows a part of it.
+ * A stage as it is drawn: its squares, the stars, the flag, the friend, the
+ * enemies and the player, seen through a view that shows a part of it.
  *
  * Two screens draw a stage, and both draw it with this: the one a stage is
  * played on, and the editor one is made in. What the editor shows is then
@@ -16,14 +16,16 @@ import type { CSSProperties, Ref } from "react";
 import { ENEMY_BOX } from "@mba/core";
 import type {
   AnyStageWorld,
+  Facing,
   Position,
   Stage,
   StageEnemy,
+  StageFriend,
   StagePlayer,
   StageTileKind,
 } from "@mba/core";
 import { RIGS } from "@mba/sprite";
-import type { RenderableSkin } from "@mba/sprite";
+import type { PaletteEntry, RenderableSkin } from "@mba/sprite";
 import { Sprite } from "@mba/sprite-react";
 
 import type { WornLook } from "../look/load.js";
@@ -34,6 +36,7 @@ import {
   boxOf,
   cornerOf,
   faint,
+  friendPlace,
   soleOf,
   stanceOf,
   starsLeft,
@@ -190,6 +193,7 @@ function Figure({
   sole,
   player,
   nowMs,
+  talking,
 }: {
   worn: WornLook | null;
   /** How far down the picture the figure stands (`soleOf`). */
@@ -197,6 +201,8 @@ function Figure({
   player: StagePlayer;
   /** The time of the frame being drawn: what a figure that stands breathes by. */
   nowMs: number;
+  /** Whether the player and the friend are talking: the figure stands for as long as they are. */
+  talking: boolean;
 }) {
   const opacity = faint(player) ? 0.4 : 1;
   if (worn === null) {
@@ -233,7 +239,7 @@ function Figure({
           <Sprite
             skin={skin}
             colours={worn.appearance.colours}
-            pose={poseIn(RIGS[skin.rig], stanceOf(player, nowMs))}
+            pose={poseIn(RIGS[skin.rig], stanceOf(player, nowMs, talking))}
           />
         ) : (
           // Dots have frames and no pose: they play, and slide.
@@ -305,6 +311,109 @@ function Enemy({
   );
 }
 
+/**
+ * The colours the friend wears over the picture's own. The picture is the
+ * one a new player wears, and the two are told apart by these.
+ */
+export const FRIEND_COLOURS: readonly PaletteEntry[] = [
+  { id: "hair", hex: "#2b2622" },
+  { id: "shirt", hex: "#e07b39" },
+];
+
+/** The box that stands in for the friend's picture. */
+export const PLAIN_FRIEND: CSSProperties = {
+  background: "#e07b39",
+  border: "2px solid #ffffff",
+  boxSizing: "border-box",
+};
+
+/** Over the friend's head while the player is within reach of them: there is something to hear. */
+const callout: CSSProperties = {
+  position: "absolute",
+  left: "50%",
+  bottom: "100%",
+  transform: "translateX(-50%)",
+  padding: "0 0.5rem",
+  borderRadius: "0.75rem",
+  border: "2px solid #333333",
+  background: "#ffffff",
+  color: "#333333",
+  fontSize: "1rem",
+  fontWeight: "bold",
+  lineHeight: "1.25rem",
+};
+
+/** The friend's picture. Remembered: it has one pose, and it does not play. */
+const FriendPicture = memo(function FriendPicture({ skin }: { skin: RenderableSkin }) {
+  return <Sprite skin={skin} colours={FRIEND_COLOURS} />;
+});
+
+/**
+ * The friend, where the stage has them, turned to the player: in the picture
+ * every friend is drawn in, or as a plain box until that has loaded, and for
+ * good if it cannot be.
+ *
+ * Remembered: they do not move. A frame changes nothing about them, until
+ * the player goes past them or comes within reach.
+ */
+const Friend = memo(function Friend({
+  friend,
+  picture,
+  sole,
+  facing,
+  within,
+}: {
+  friend: StageFriend;
+  picture: RenderableSkin | null;
+  sole: number;
+  facing: Facing;
+  /** Whether the player could talk to them now. */
+  within: boolean;
+}) {
+  const place = friendPlace(friend);
+  // In the picture, and so not said to a screen reader: the button that talks says the same.
+  const mark = within ? (
+    <div data-within-reach style={callout}>
+      …
+    </div>
+  ) : null;
+
+  if (picture === null) {
+    const box = boxOf(place);
+    return (
+      <div
+        data-friend
+        style={{
+          ...placedAt(box.x, box.y),
+          width: rem(box.width),
+          height: rem(box.height),
+          ...PLAIN_FRIEND,
+        }}
+      >
+        {mark}
+      </div>
+    );
+  }
+
+  const corner = cornerOf(place, sole);
+  return (
+    <div
+      data-friend
+      style={{
+        ...placedAt(corner.x, corner.y),
+        width: rem(FIGURE_TILES),
+        height: rem(FIGURE_TILES),
+        lineHeight: 0,
+      }}
+    >
+      <div style={facing === "left" ? turnedOver : asDrawn}>
+        <FriendPicture skin={picture} />
+      </div>
+      {mark}
+    </div>
+  );
+});
+
 /** How wide the line round the view is, in pixels. Whatever is laid over the view starts inside it. */
 export const VIEW_BORDER_PX = 1;
 
@@ -323,6 +432,9 @@ export function Scene({
   about,
   worn,
   enemySkin,
+  friendSkin,
+  within = false,
+  talking = false,
   nowMs,
   view,
   inside,
@@ -339,6 +451,12 @@ export function Scene({
   worn: WornLook | null;
   /** What every enemy looks like, likewise. */
   enemySkin: RenderableSkin | null;
+  /** What the friend looks like, likewise, on a stage that has one. */
+  friendSkin: RenderableSkin | null;
+  /** Whether the player could talk to the friend now: a mark over the friend says so. */
+  within?: boolean;
+  /** Whether the two are talking. */
+  talking?: boolean;
   /** The time of the frame being drawn: what a figure that stands breathes by. */
   nowMs: number;
   /** For whoever measures how much of the stage fits: the view, and the whole stage inside it. */
@@ -348,6 +466,8 @@ export function Scene({
   // Where a picture stands is read off the picture, once for each picture and not for each frame.
   const sole = useMemo(() => (worn === null ? 1 : soleOf(worn.look)), [worn]);
   const enemySole = useMemo(() => (enemySkin === null ? 1 : soleOf(enemySkin)), [enemySkin]);
+  const friendSole = useMemo(() => (friendSkin === null ? 1 : soleOf(friendSkin)), [friendSkin]);
+  const { friend } = stage;
 
   return (
     <div
@@ -377,10 +497,20 @@ export function Scene({
         <Squares stage={stage} />
         <Stars stage={stage} taken={world.taken} />
         <Goal at={stage.goal} />
+        {/* Behind the enemies and the player: both go past in front of them. */}
+        {friend !== undefined && (
+          <Friend
+            friend={friend}
+            picture={friendSkin}
+            sole={friendSole}
+            facing={world.player.x < friendPlace(friend).x ? "left" : "right"}
+            within={within}
+          />
+        )}
         {world.enemies.map((enemy) => (
           <Enemy key={enemy.id} enemy={enemy} picture={enemySkin} sole={enemySole} />
         ))}
-        <Figure worn={worn} sole={sole} player={world.player} nowMs={nowMs} />
+        <Figure worn={worn} sole={sole} player={world.player} nowMs={nowMs} talking={talking} />
       </div>
     </div>
   );
