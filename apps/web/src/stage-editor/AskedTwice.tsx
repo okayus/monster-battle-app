@@ -20,7 +20,7 @@ export function AskedTwice({
   onYes: () => void;
 }) {
   const [asked, setAsked] = useState<object | null>(null);
-  if (asked === null) {
+  if (asked !== of) {
     return (
       <button type="button" onClick={() => setAsked(of)}>
         {label}
