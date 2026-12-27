@@ -19,7 +19,7 @@ import { rem } from "./Scene.js";
 /** What each speaker is called. A Record, so a speaker without a name is a type error. */
 const SPEAKERS: Record<TalkSpeaker, string> = {
   friend: "ともだち",
-  me: "ともだち",
+  me: "じぶん",
 };
 
 /** Under the tally, and as far from the sides of the view as the tally is. */
@@ -80,13 +80,13 @@ export const Balloon = memo(function Balloon({
             <span data-line>{talk.text}</span>
           </p>
           {talk.phase === "saying" ? (
-            <button type="button" onClick={() => undefined}>
+            <button type="button" onClick={() => dispatch({ kind: "went_on" })}>
               つぎへ
             </button>
           ) : (
             <div role="group" aria-label="こたえ" style={answers}>
               {/* The answers of a question never reorder, so an answer's place is a stable key. */}
-              {[...talk.answers].reverse().map((text, at) => (
+              {talk.answers.map((text, at) => (
                 <button
                   key={at}
                   type="button"

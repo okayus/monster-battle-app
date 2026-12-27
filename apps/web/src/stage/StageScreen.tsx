@@ -423,7 +423,7 @@ export function StageView({
           worn={worn}
           enemySkin={enemySkin}
           friendSkin={friendSkin}
-          within={canTalk({ ...state, talk: null })}
+          within={within}
           talking={state.talk !== null}
           nowMs={state.frameMs ?? 0}
           view={view}

@@ -312,7 +312,7 @@ export function play(state: Play, event: PlayEvent): Play {
       return {
         ...state,
         held: state.held.filter((holder) => holder !== by),
-        spent: state.talk === null ? state.spent : state.spent.filter((holder) => holder !== by),
+        spent: state.spent.filter((holder) => holder !== by),
       };
     }
     case "all_let_go":
