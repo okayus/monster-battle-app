@@ -24,8 +24,8 @@ function ask(text: string, ...answers: TalkAnswer[]): TalkLine {
   return { kind: "ask", who: "friend", text, answers };
 }
 
-function answer(text: string, ...then: TalkLine[]): TalkAnswer {
-  return { text, then };
+function answer(text: string, ...after: TalkLine[]): TalkAnswer {
+  return { text, after };
 }
 
 /** Frozen all the way down, so that a reading that wrote to what it was handed would throw. */

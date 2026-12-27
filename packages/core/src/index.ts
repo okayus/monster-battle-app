@@ -1571,7 +1571,7 @@ export type TalkSpeaker = (typeof TALK_SPEAKERS)[number];
 export interface TalkAnswer {
   text: string;
   /** The lines that follow this answer. After them the talk goes on with what is under the question. */
-  then: readonly TalkLine[];
+  after: readonly TalkLine[];
 }
 
 /** A line of a script: something that is said, or a question with its answers. */
@@ -1617,7 +1617,7 @@ export function compileTalk(script: readonly TalkLine[]): readonly TalkOp[] {
       ops.push({ op: "ask", who: line.who, text: line.text, answers });
       for (const answer of line.answers) {
         answers.push({ text: answer.text, to: ops.length });
-        lay(answer.then);
+        lay(answer.after);
         const out = { op: "jump" as const, to: ops.length };
         ops.push(out);
         ways.push(out);
@@ -1753,7 +1753,7 @@ function checkTalk(script: readonly TalkLine[]): TalkError | undefined {
         return { kind: "bad_talk_answers", line: lines, got };
       }
       for (const answer of line.answers) {
-        const inside = said(answer.text) ?? read(answer.then, depth + 1);
+        const inside = said(answer.text) ?? read(answer.after, depth + 1);
         if (inside !== undefined) return inside;
       }
     }

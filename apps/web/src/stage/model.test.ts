@@ -800,8 +800,8 @@ function ask(text: string, ...answers: TalkAnswer[]): TalkLine {
   return { kind: "ask", who: "friend", text, answers };
 }
 
-function answer(text: string, ...then: TalkLine[]): TalkAnswer {
-  return { text, then };
+function answer(text: string, ...after: TalkLine[]): TalkAnswer {
+  return { text, after };
 }
 
 /** A line, a question with three answers, and a line that every answer comes back to. */

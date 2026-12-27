@@ -669,8 +669,9 @@ describe("opening a kept stage", () => {
     ]);
   });
 
-  it("leaves behind what came with the stage beside it: an id is not part of a stage", () => {
-    const kept = { id: "a-kept-stage", ...hill() };
+  it("leaves behind what came with the stage beside it: an id is not part of a stage, and a friend has no place here yet", () => {
+    const friend = { at: { x: 4, y: 2 }, script: [] };
+    const kept = { id: "a-kept-stage", ...hill(), friend };
     const opened = after(fresh(), { kind: "opened", design: frozen(kept) });
     expect(Object.keys(opened.stage).sort()).toEqual(
       ["enemies", "goal", "height", "start", "tiles", "width"].sort(),

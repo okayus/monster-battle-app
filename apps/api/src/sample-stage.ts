@@ -57,7 +57,7 @@ const SCRIPT: readonly TalkLine[] = [
     answers: [
       {
         text: "行く",
-        then: [
+        after: [
           {
             kind: "say",
             who: "friend",
@@ -68,7 +68,7 @@ const SCRIPT: readonly TalkLine[] = [
       },
       {
         text: "まだ行かない",
-        then: [{ kind: "say", who: "friend", text: "そう？ じゃあ、また話しかけてね。" }],
+        after: [{ kind: "say", who: "friend", text: "そう？ じゃあ、また話しかけてね。" }],
       },
     ],
   },

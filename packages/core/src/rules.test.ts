@@ -676,7 +676,7 @@ describe("checkStage, of a stage with a friend", () => {
     text,
     answers,
   });
-  const answer = (text: string, ...then: TalkLine[]): TalkAnswer => ({ text, then });
+  const answer = (text: string, ...after: TalkLine[]): TalkAnswer => ({ text, after });
   const says = (count: number, text = "あ"): TalkLine[] =>
     Array.from({ length: count }, () => say(text));
 

@@ -258,6 +258,41 @@ test.describe("talking to the friend on the stage", () => {
     await expect(balloon(page)).toHaveCount(0);
   });
 
+  test("leaves a key to the answer that has the focus: that one is the answer, whichever is picked out", async ({
+    page,
+  }) => {
+    await toTheFriend(page);
+    await page.keyboard.press("KeyE");
+    await page.keyboard.press("Space");
+    await said(page, "ともだち", QUESTION);
+    await pickedOut(page, GO);
+
+    // Enter presses the button that has the focus. For the stage, it would give the answer that is picked out.
+    await answers(page).filter({ hasText: STAY }).focus();
+    await page.keyboard.press("Enter");
+    await said(page, "ともだち", AFTER_STAY);
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Space");
+    await expect(balloon(page)).toHaveCount(0);
+
+    // And so does the space bar.
+    await page.keyboard.press("KeyE");
+    await page.keyboard.press("Space");
+    await pickedOut(page, GO);
+    await answers(page).filter({ hasText: STAY }).focus();
+    await page.keyboard.press("Space");
+    await said(page, "ともだち", AFTER_STAY);
+  });
+
+  test("leaves Enter to a link that has the focus: the link is followed", async ({ page }) => {
+    const link = page
+      .getByRole("region", { name: "ステージの一覧" })
+      .getByRole("link", { name: "ステージエディタ" });
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/#\/stage-editor$/);
+  });
+
   test("stands still while the two talk: the player, with a key held, and the enemies", async ({
     page,
   }) => {
@@ -341,8 +376,8 @@ test.describe("what a friend says, as the server has it", () => {
         who: "friend",
         text: tags,
         answers: [
-          { text: style, then: [] },
-          { text: tags, then: [] },
+          { text: style, after: [] },
+          { text: tags, after: [] },
         ],
       },
     ]);
@@ -457,9 +492,9 @@ test.describe("pictures of a talk", () => {
         who: "friend",
         text: full("ながいしつもん、"),
         answers: [
-          { text: full("ひとつめのこたえ、"), then: [] },
-          { text: full("ふたつめのこたえ、"), then: [] },
-          { text: full("みっつめのこたえ、"), then: [] },
+          { text: full("ひとつめのこたえ、"), after: [] },
+          { text: full("ふたつめのこたえ、"), after: [] },
+          { text: full("みっつめのこたえ、"), after: [] },
         ],
       },
     ]);
