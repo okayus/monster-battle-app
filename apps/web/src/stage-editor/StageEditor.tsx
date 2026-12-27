@@ -4,9 +4,10 @@
  *
  * The state lives in the caller, and everything done to it is `made` in
  * `model.ts`. This file decides when to say what happened, and what to draw.
- * What it draws is the stage as a run through it begins, with the player and
- * the enemies where they set off from: the picture the stage screen draws on
- * its first frame, by the same `Scene`.
+ * What it draws is the stage as a run through it begins, with the player, the
+ * enemies and the friend where they are then: the picture the stage screen
+ * draws on its first frame, by the same `Scene`. What the friend says is
+ * written under it (`ScriptEditor.tsx`).
  *
  * Nothing in here is a defence. The editor only makes stages that can be
  * played, so that nobody is told afterwards that theirs cannot. A stage that
@@ -28,6 +29,7 @@ import type { WornLook } from "../look/load.js";
 import {
   DOOR,
   PLAIN_ENEMY,
+  PLAIN_FRIEND,
   PLAIN_PLAYER,
   SQUARE_LOOKS,
   STAR,
@@ -36,6 +38,7 @@ import {
   rem,
 } from "../stage/Scene.js";
 import { ENEMY_SKIN_ID, FRIEND_SKIN_ID, StageView } from "../stage/StageScreen.js";
+import { AskedTwice } from "./AskedTwice.js";
 import {
   BRUSHES,
   canNarrow,
@@ -48,6 +51,7 @@ import {
   whyNotKept,
 } from "./model.js";
 import type { Brush, MakeEvent, Making } from "./model.js";
+import { ScriptEditor } from "./ScriptEditor.js";
 
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "failed"; error: ApiError };
 
@@ -64,7 +68,6 @@ export function StageEditor({
   // The pictures are asked for once, here. Drawing and trying are both handed them.
   const [wearing] = useState(() => remember(fetchWornLook()));
   const [enemyPicture] = useState(() => remember(fetchSkin(ENEMY_SKIN_ID)));
-  // No stage that is made here has a friend yet. A stage that is tried is played as any is.
   const [friendPicture] = useState(() => remember(fetchSkin(FRIEND_SKIN_ID)));
   const [trying, setTrying] = useState(false);
   // Up here and not with the drawing, so that a stage on its way is still on its way while it is tried.
@@ -110,6 +113,7 @@ export function StageEditor({
           about={`つくっているステージ「${called}」`}
           wearing={wearing}
           enemyPicture={enemyPicture}
+          friendPicture={friendPicture}
           onTry={() => setTrying(true)}
           save={save}
           onSave={() => void onSave()}
@@ -132,6 +136,7 @@ const BRUSH_NAMES: Record<Brush, string> = {
   start: "スタート",
   goal: "ゴール",
   enemy: "てき",
+  friend: "ともだち",
 };
 
 /** What a square holds, in words: the name of the brush that put it there, or that nothing did. */
@@ -154,6 +159,7 @@ const SWATCHES: Record<Brush, CSSProperties> = {
     clipPath: "polygon(15% 0%, 100% 25%, 30% 50%, 30% 100%, 15% 100%)",
   },
   enemy: PLAIN_ENEMY,
+  friend: PLAIN_FRIEND,
 };
 
 const row: CSSProperties = {
@@ -198,8 +204,8 @@ const cell: CSSProperties = {
 
 /**
  * The stage being drawn: the brushes, the part of the stage that is in view
- * with a square to press over each of its squares, and what is done to the
- * whole of it.
+ * with a square to press over each of its squares, what is done to the whole
+ * of it, and what the friend on it says.
  */
 function Drawing({
   state,
@@ -207,6 +213,7 @@ function Drawing({
   about,
   wearing,
   enemyPicture,
+  friendPicture,
   onTry,
   save,
   onSave,
@@ -217,15 +224,17 @@ function Drawing({
   about: string;
   wearing: Promise<Result<WornLook, ApiError>>;
   enemyPicture: Promise<Result<RenderableSkin, ApiError>>;
+  friendPicture: Promise<Result<RenderableSkin, ApiError>>;
   onTry: () => void;
   save: SaveState;
   onSave: () => void;
 }) {
-  const [startingAnew, setStartingAnew] = useState(false);
   const look = useSettled(wearing);
   const worn = look?.ok ? look.value : null;
-  const drawing = useSettled(enemyPicture);
-  const enemySkin = drawing?.ok ? drawing.value : null;
+  const enemyDrawing = useSettled(enemyPicture);
+  const enemySkin = enemyDrawing?.ok ? enemyDrawing.value : null;
+  const friendDrawing = useSettled(friendPicture);
+  const friendSkin = friendDrawing?.ok ? friendDrawing.value : null;
   const room = useRef<HTMLDivElement>(null);
   const whole = useRef<HTMLDivElement>(null);
 
@@ -256,8 +265,8 @@ function Drawing({
   const press = (at: Position) => dispatch({ kind: "pressed", at });
 
   // What a square is made of is painted in a stroke: it starts on the press
-  // and goes on while the pointer is drawn across. The start, the goal and an
-  // enemy are put down by a click, once.
+  // and goes on while the pointer is drawn across. The start, the goal, an
+  // enemy and the friend are put down by a click, once.
   const startStroke = (at: Position) => (event: PointerEvent<HTMLButtonElement>) => {
     // A touch pointer is captured by the element it lands on. Released, it
     // fires pointerenter on the squares it is drawn across, as a mouse does.
@@ -309,8 +318,7 @@ function Drawing({
           about={about}
           worn={worn}
           enemySkin={enemySkin}
-          // Nothing drawn here has a friend on it yet (docs/05-roadmap.md, Step 18).
-          friendSkin={null}
+          friendSkin={friendSkin}
           nowMs={0}
           inside={whole}
         />
@@ -390,42 +398,58 @@ function Drawing({
         <button type="button" disabled={!canSave} onClick={onSave}>
           {save.kind === "saving" ? "保存中…" : "保存"}
         </button>
-        {startingAnew ? (
-          <>
-            <button
-              type="button"
-              onClick={() => {
-                dispatch({ kind: "started_anew" });
-                setStartingAnew(false);
-              }}
-            >
-              本当に全部消す
-            </button>
-            <button type="button" onClick={() => setStartingAnew(false)}>
-              やめる
-            </button>
-          </>
-        ) : (
-          <button type="button" onClick={() => setStartingAnew(true)}>
-            新しく作る
-          </button>
-        )}
+        <AskedTwice
+          of={stage}
+          label="新しく作る"
+          really="本当に全部消す"
+          onYes={() => dispatch({ kind: "started_anew" })}
+        />
       </div>
 
       {save.kind === "failed" && <p role="alert">保存できなかった（{save.error.kind}）</p>}
       {blocked === "bad_name" && <p data-blocked>なまえを入れると、保存できる。</p>}
-      {blocked !== null && blocked !== "bad_name" && (
+      {blocked === "bad_talk_text" && (
+        <p data-blocked>台本に、まだ文のない行がある。文を入れると、保存できる。</p>
+      )}
+      {blocked !== null && blocked !== "bad_name" && blocked !== "bad_talk_text" && (
         <p role="alert">このステージは保存できない（{blocked}）</p>
       )}
 
+      {stage.friend !== undefined && (
+        <section aria-label="ともだちの台本">
+          <h3>ともだちの台本</h3>
+          <ScriptEditor
+            script={stage.friend.script}
+            onEdit={(edit) => dispatch({ kind: "script_edited", edit })}
+          />
+          <div style={row}>
+            <AskedTwice
+              of={stage.friend}
+              label="ともだちを消す"
+              really="台本ごと消す"
+              onYes={() => dispatch({ kind: "friend_removed" })}
+            />
+          </div>
+          <p>
+            上の行から順に話す。「しつもん」は、選んだこたえのつづきへ進む。「わたす」は、かぎか、しるしをわたす。「もし」は、それがあるかどうかで分かれる。
+          </p>
+          <p>
+            かぎをわたすと、とびらが開く。しるしは、画面に出ない。前に話したことを「もし」で見分けるのに使う。
+          </p>
+        </section>
+      )}
+
       <p>
-        ふでを選んで、ますを押す。じめん・ブロック・ほし・とげ・けすは、押したままなぞると、続けてぬれる。
+        ふでを選んで、ますを押す。けす・じめん・ブロック・ほし・とげ・とびらは、押したままなぞると、続けてぬれる。
       </p>
-      <p>スタートとゴールは、押したますに移る。てきは、押すと置けて、もう一度押すと消える。</p>
-      <p>スタートとゴールのますは、ぬれない。先に、スタートかゴールを別のますに移す。</p>
+      <p>
+        スタート・ゴール・ともだちは、押したますに移る。てきは、押すと置けて、もう一度押すと消える。
+      </p>
+      <p>スタート・ゴール・ともだちのますは、ぬれない。先に、別のますに移す。</p>
+      <p>ともだちを置くと、話すことを書く台本が出る。とびらは、台本でかぎをわたすと開く。</p>
       <p>
         「せばめる」と「ひろげる」は、右のはしを 8
-        れつずつ変える。スタートかゴールが右のはしにあると、せばめられない。
+        れつずつ変える。スタート・ゴール・ともだちが右のはしにあると、せばめられない。
       </p>
       <p>「ためす」で、保存せずに、その場で遊べる。</p>
       <p>

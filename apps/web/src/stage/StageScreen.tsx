@@ -110,12 +110,6 @@ export function StageScreen({
               </button>
             </p>
             <p>開くと、いまエディタにあるステージは置きかわる。保存すると新しいステージになる。</p>
-            {/* The editor has no way to put either on a stage yet (docs/05-roadmap.md, Step 18). */}
-            {(kept.friend !== undefined || kept.tiles.includes("door")) && (
-              <p data-left-behind>
-                ともだちと、とびらは、まだエディタで開けない。開いたステージには、どちらもない。
-              </p>
-            )}
           </>
         )}
       </Loaded>

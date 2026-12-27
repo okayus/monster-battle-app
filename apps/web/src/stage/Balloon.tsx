@@ -12,16 +12,9 @@
 import { memo } from "react";
 import type { CSSProperties, Dispatch } from "react";
 
-import type { TalkSpeaker } from "@mba/core";
-
 import type { PlayEvent, Said } from "./model.js";
+import { SPEAKER_NAMES } from "./names.js";
 import { rem } from "./Scene.js";
-
-/** What each speaker is called. A Record, so a speaker without a name is a type error. */
-const SPEAKERS: Record<TalkSpeaker, string> = {
-  friend: "ともだち",
-  me: "じぶん",
-};
 
 /** Under the tally, and as far from the sides of the view as the tally is. */
 const place: CSSProperties = {
@@ -81,7 +74,7 @@ export const Balloon = memo(function Balloon({
           ) : (
             <p style={words}>
               <span data-speaker style={speaker}>
-                {SPEAKERS[talk.who]}
+                {SPEAKER_NAMES[talk.who]}
               </span>
               <span data-line>{talk.text}</span>
             </p>

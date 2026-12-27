@@ -2,44 +2,37 @@
  * Making a stage: everything the stage editor knows, and every way it
  * changes, as pure functions.
  *
- * The stage in hand can always be played. Whatever is done to it here, it
- * still satisfies `checkStage` in `@mba/core`: nothing is put where a run
- * starts, and what is put on the stage is in an empty square. The editor
+ * The stage in hand can always be played. Whatever is done to it here,
+ * nothing is put where a run starts, and what is put on the stage is in an
+ * empty square. All that `checkStage` in `@mba/core` can still ask for is
+ * words: a name, and something to say in every line of the script. The editor
  * keeps to the rules while the stage is drawn, so that nobody is told
  * afterwards. It is not a defence. A stage that is sent is checked again by
  * the server, and that check is the one that counts.
  *
  * A square holds one thing: what it is made of, or the start, or the goal, or
- * an enemy. Putting one there takes away what was there before.
+ * an enemy, or the friend. Putting one there takes away what the square was
+ * made of, and an enemy. It does not take away the other three. A stage has
+ * to have a start and a goal, and the friend has a script, which is work to
+ * write: each of them stays until it is moved with its own brush.
  */
 
-import { STAGE_LIMITS, checkStage, startSquares } from "@mba/core";
+import { STAGE_LIMITS, STAGE_TILE_KINDS, checkStage, startSquares } from "@mba/core";
 import type { Position, Stage, StageDesign, StageError, StageTileKind } from "@mba/core";
 
 import { VIEW_TILES, widestView } from "../stage/model.js";
+import { GREETING, edited } from "./script.js";
+import type { ScriptEdit } from "./script.js";
 
 // ---------------------------------------------------------------------------
 // What is held
 // ---------------------------------------------------------------------------
 
-/** What a press on a square does: makes it of a kind, or puts one of the three things there. */
-export type Brush = StageTileKind | "start" | "goal" | "enemy";
+/** What a press on a square does: makes it of a kind, or puts one of the four things there. */
+export type Brush = StageTileKind | "start" | "goal" | "enemy" | "friend";
 
-/**
- * The brushes that are offered, in this order: the kinds a square is made of,
- * then what is put on one. A door is not among them yet: nobody on a stage
- * that is made here has a key to give (docs/05-roadmap.md, Step 18).
- */
-export const BRUSHES: readonly Brush[] = [
-  "empty",
-  "ground",
-  "block",
-  "star",
-  "spike",
-  "start",
-  "goal",
-  "enemy",
-];
+/** Every brush, in the order they are offered: the kinds a square is made of, then what is put on one. */
+export const BRUSHES: readonly Brush[] = [...STAGE_TILE_KINDS, "start", "goal", "enemy", "friend"];
 
 export interface Making {
   name: string;
@@ -119,6 +112,32 @@ function roomAt(start: Position): Position[] {
   return startSquares(start).filter((square) => square.y >= 0);
 }
 
+/** The three things that stay where they are until they are moved, each with its own brush. */
+type Fixture = "start" | "goal" | "friend";
+
+const FIXTURES: readonly Fixture[] = ["start", "goal", "friend"];
+
+/** The squares one of the three is in: none for the friend, on a stage that has none. */
+function squaresOf(stage: Stage, fixture: Fixture): readonly Position[] {
+  switch (fixture) {
+    case "start":
+      return roomAt(stage.start);
+    case "goal":
+      return [stage.goal];
+    case "friend":
+      return stage.friend === undefined ? [] : [stage.friend.at];
+  }
+}
+
+/** Whether one of the three is in any of these squares, leaving out the one that is being moved. */
+function isTaken(stage: Stage, squares: readonly Position[], moving?: Fixture): boolean {
+  return FIXTURES.some(
+    (fixture) =>
+      fixture !== moving &&
+      squaresOf(stage, fixture).some((taken) => squares.some((square) => same(square, taken))),
+  );
+}
+
 /** Top to bottom and, in a row, left to right: the order a stage's enemies are numbered in. */
 function inReadingOrder(squares: readonly Position[]): Position[] {
   return [...squares].sort((a, b) => a.y - b.y || a.x - b.x);
@@ -136,11 +155,11 @@ function cleared(stage: Stage, squares: readonly Position[]): Stage {
  * The stage with one square made of `kind`. An enemy that was there is gone:
  * rubbing a square out rubs out what stood in it.
  *
- * Where the run starts and where it ends are left as they are. The start or
- * the goal is moved first, with its own brush, and then the square is free.
+ * Where the start, the goal or the friend is, the square is left as it is. It
+ * is free once they are moved.
  */
 function painted(stage: Stage, at: Position, kind: StageTileKind): Stage {
-  if (same(stage.goal, at) || roomAt(stage.start).some((square) => same(square, at))) return stage;
+  if (isTaken(stage, [at])) return stage;
   const index = at.y * stage.width + at.x;
   const stoodThere = stage.enemies.some((enemy) => same(enemy, at));
   if (stage.tiles[index] === kind && !stoodThere) return stage;
@@ -153,30 +172,39 @@ function painted(stage: Stage, at: Position, kind: StageTileKind): Stage {
   };
 }
 
-/** The stage with the run starting in a square, and room made there for the player. Not on the goal. */
+/** The stage with the run starting in a square, and room made there for the player. */
 function startMoved(stage: Stage, at: Position): Stage {
   const room = roomAt(at);
-  if (same(stage.start, at) || room.some((square) => same(square, stage.goal))) return stage;
+  if (same(stage.start, at) || isTaken(stage, room, "start")) return stage;
   return { ...cleared(stage, room), start: at };
 }
 
-/** The stage with the goal in a square, and nothing else in it. Not where the run starts. */
+/** The stage with the goal in a square, and nothing else in it. */
 function goalMoved(stage: Stage, at: Position): Stage {
-  if (same(stage.goal, at) || roomAt(stage.start).some((square) => same(square, at))) return stage;
+  if (same(stage.goal, at) || isTaken(stage, [at], "goal")) return stage;
   return { ...cleared(stage, [at]), goal: at };
 }
 
 /**
+ * The stage with the friend in a square, and nothing else in it. A stage has
+ * one at the most: one who is there already goes to the square, and what they
+ * say goes with them.
+ */
+function friendMoved(stage: Stage, at: Position): Stage {
+  const { friend } = stage;
+  if ((friend !== undefined && same(friend.at, at)) || isTaken(stage, [at], "friend")) return stage;
+  return { ...cleared(stage, [at]), friend: { at, script: friend?.script ?? GREETING } };
+}
+
+/**
  * The stage with an enemy put in a square, or with the one that was there
- * taken away. Not where the run starts or ends, and no more than a stage may
- * have.
+ * taken away. No more than a stage may have.
  */
 function enemyToggled(stage: Stage, at: Position): Stage {
   if (stage.enemies.some((enemy) => same(enemy, at))) {
     return { ...stage, enemies: stage.enemies.filter((enemy) => !same(enemy, at)) };
   }
-  if (same(stage.goal, at) || roomAt(stage.start).some((square) => same(square, at))) return stage;
-  if (stage.enemies.length >= STAGE_LIMITS.maxEnemies) return stage;
+  if (isTaken(stage, [at]) || stage.enemies.length >= STAGE_LIMITS.maxEnemies) return stage;
   const made = cleared(stage, [at]);
   return { ...made, enemies: inReadingOrder([...made.enemies, at]) };
 }
@@ -188,12 +216,15 @@ export function canWiden(stage: Stage): boolean {
 
 /**
  * Whether a step can be taken off the right end of a stage: it stays as wide
- * as the view, and neither the start nor the goal is in the part that goes.
- * Those two are moved first. Everything else in that part goes with it.
+ * as the view, and the start, the goal and the friend are not in the part
+ * that goes. Those are moved first. Everything else in that part goes with it.
  */
 export function canNarrow(stage: Stage): boolean {
   const width = stage.width - WIDTH_STEP;
-  return width >= NARROWEST && stage.start.x < width && stage.goal.x < width;
+  return (
+    width >= NARROWEST &&
+    FIXTURES.every((fixture) => squaresOf(stage, fixture).every((square) => square.x < width))
+  );
 }
 
 /** The stage as wide as `width`: columns added at the right end as a new stage has them, or taken from it. */
@@ -226,6 +257,10 @@ export type MakeEvent =
   | { kind: "brush_picked"; brush: Brush }
   /** A square was pressed, or the pointer was drawn across it while pressed. */
   | { kind: "pressed"; at: Position }
+  /** What the friend says was changed, a line or a word at a time. */
+  | { kind: "script_edited"; edit: ScriptEdit }
+  /** The friend was taken off the stage, and what they say with them. */
+  | { kind: "friend_removed" }
   /** The view was slid along the stage, to begin at a column. */
   | { kind: "looked_at"; from: number }
   /** The window was measured: it has room for this many columns, which need not be a whole number. */
@@ -255,9 +290,21 @@ export function made(state: Making, event: MakeEvent): Making {
             ? goalMoved(state.stage, event.at)
             : state.brush === "enemy"
               ? enemyToggled(state.stage, event.at)
-              : painted(state.stage, event.at, state.brush);
+              : state.brush === "friend"
+                ? friendMoved(state.stage, event.at)
+                : painted(state.stage, event.at, state.brush);
       return stage === state.stage ? state : { ...state, stage };
     }
+    case "script_edited": {
+      const { friend } = state.stage;
+      if (friend === undefined) return state;
+      const script = edited(friend.script, event.edit);
+      if (script === friend.script) return state;
+      return { ...state, stage: { ...state.stage, friend: { ...friend, script } } };
+    }
+    case "friend_removed":
+      if (state.stage.friend === undefined) return state;
+      return { ...state, stage: { ...state.stage, friend: undefined } };
     case "looked_at": {
       // Read off the page, so it can be anything. Only a column there is counts.
       if (!Number.isFinite(event.from)) return state;
@@ -292,12 +339,12 @@ export function made(state: Making, event: MakeEvent): Making {
       const stage: Stage = {
         width: design.width,
         height: design.height,
-        // The friend stays behind as well, and with them the key: a door left here could not be opened.
-        tiles: design.tiles.map((kind) => (kind === "door" ? "empty" : kind)),
+        tiles: design.tiles,
         start: design.start,
         goal: design.goal,
         // A stage need not have been made here, and its enemies can be in any order.
         enemies: inReadingOrder(design.enemies),
+        friend: design.friend,
       };
       // The brush in hand stays in hand. The view is on the stage, from its left end:
       // a stage that was not made here can be narrower than the one before.
@@ -313,17 +360,18 @@ export function made(state: Making, event: MakeEvent): Making {
 
 /**
  * Whether a brush goes on working while the pointer is drawn across squares.
- * What a square is made of is painted in a stroke. The three things are put
+ * What a square is made of is painted in a stroke. The four things are put
  * down one press at a time: an enemy pressed twice is taken away again.
  */
 export function strokes(brush: Brush): boolean {
-  return brush !== "start" && brush !== "goal" && brush !== "enemy";
+  return brush !== "start" && brush !== "goal" && brush !== "enemy" && brush !== "friend";
 }
 
 /** What a square holds, by the name of the brush that puts it there. */
 export function whatIsAt(stage: Stage, at: Position): Brush {
   if (same(stage.start, at)) return "start";
   if (same(stage.goal, at)) return "goal";
+  if (stage.friend !== undefined && same(stage.friend.at, at)) return "friend";
   if (stage.enemies.some((enemy) => same(enemy, at))) return "enemy";
   return stage.tiles[at.y * stage.width + at.x] ?? "empty";
 }
@@ -343,9 +391,10 @@ export function squaresInView({
 
 /**
  * Why the stage cannot be kept as it is, or null when it can. What is drawn
- * here can always be played, so what is missing is a name: none has to be
- * typed while the stage is drawn. The rules are the ones the server checks
- * by, and the server's check is the one that counts.
+ * here can always be played, so what is missing is words: a name, or what a
+ * line of the script says. Neither has to be typed while the stage is drawn.
+ * The rules are the ones the server checks by, and the server's check is the
+ * one that counts.
  */
 export function whyNotKept(state: Pick<Making, "name" | "stage">): StageError["kind"] | null {
   const checked = checkStage(toDesign(state));
@@ -362,5 +411,6 @@ export function toDesign({ name, stage }: Pick<Making, "name" | "stage">): Stage
     start: stage.start,
     goal: stage.goal,
     enemies: stage.enemies,
+    friend: stage.friend,
   };
 }

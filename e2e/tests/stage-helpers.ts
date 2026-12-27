@@ -276,9 +276,9 @@ export async function playUntil(page: Page, done: (now: Seen) => boolean): Promi
 /**
  * The stage as it is drawn before anybody has moved: the squares as
  * `picture` has them, and over them `S` for the square the player stands in,
- * `G` for the flag's and `E` for each enemy's. A square that is drawn as
- * something and has one of the three in it as well is a `!`: on a stage that
- * was made by its rules there is none.
+ * `G` for the flag's, `E` for each enemy's and `F` for the friend's. A square
+ * that is drawn as something and has one of the four in it as well is a `!`:
+ * on a stage that was made by its rules there is none.
  */
 export async function layout(page: Page): Promise<string[]> {
   const rows = (await picture(page)).map((row) => [...row]);
@@ -301,6 +301,7 @@ export async function layout(page: Page): Promise<string[]> {
       ...Array.from(world.querySelectorAll("[data-player]"), (it) => squareOf(it, "S")),
       ...Array.from(world.querySelectorAll("[data-goal]"), (it) => squareOf(it, "G")),
       ...Array.from(world.querySelectorAll("[data-enemy]"), (it) => squareOf(it, "E")),
+      ...Array.from(world.querySelectorAll("[data-friend]"), (it) => squareOf(it, "F")),
     ];
   });
   for (const { letter, column, row } of things) {

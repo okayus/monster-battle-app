@@ -259,15 +259,9 @@ test.describe("the friend on the stage", () => {
     await expect(mark(page)).toBeHidden();
   });
 
-  test("is said to be there: in what the stage is, in how it is played, and beside the way to the editor", async ({
-    page,
-  }) => {
+  test("is said to be there: in what the stage is, and in how it is played", async ({ page }) => {
     await expect(stage(page).locator("[data-view]")).toHaveAccessibleName(/、ともだち 1 にん$/);
     await expect(stage(page).locator("[data-how-to-talk]")).toContainText("E キーか「はなす」");
-    // The editor has no friend to open yet, and no door.
-    await expect(page.locator("[data-left-behind]")).toHaveText(
-      "ともだちと、とびらは、まだエディタで開けない。開いたステージには、どちらもない。",
-    );
   });
 });
 
