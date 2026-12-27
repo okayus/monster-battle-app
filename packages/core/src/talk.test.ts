@@ -192,6 +192,14 @@ describe("reading a script", () => {
     expect(startTalk(compileTalk([]))).toEqual({ phase: "over" });
   });
 
+  it("shows the only line of a script that has one, and is over after it", () => {
+    const ops = compileTalk([say("これだけ")]);
+    const only = startTalk(ops);
+    expect(only).toEqual({ phase: "saying", at: 0, who: "friend", text: "これだけ" });
+    if (only.phase !== "saying") throw new Error("expected a line");
+    expect(nextTalk(ops, only)).toEqual({ phase: "over" });
+  });
+
   it("goes on a line at a time, and is over after the last", () => {
     const ops = compileTalk([say("一"), say("二", "me")]);
     const first = startTalk(ops);
@@ -268,6 +276,19 @@ describe("reading a script", () => {
 
   it("starts at a question, when that is the first thing in the script", () => {
     expect(startTalk(compileTalk(DEEP))).toMatchObject({ phase: "asking", at: 0 });
+  });
+
+  it("has the player ask a question that is the player's", () => {
+    const ops = compileTalk([
+      { kind: "ask", who: "me", text: "いい？", answers: [answer("はい"), answer("いいえ")] },
+    ]);
+    expect(startTalk(ops)).toEqual({
+      phase: "asking",
+      at: 0,
+      who: "me",
+      text: "いい？",
+      answers: ["はい", "いいえ"],
+    });
   });
 
   it.each([-1, 2, 0.5, Number.NaN, Number.POSITIVE_INFINITY])(

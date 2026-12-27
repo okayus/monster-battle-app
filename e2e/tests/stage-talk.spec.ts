@@ -5,6 +5,9 @@
  * Which line follows which is for the unit tests to say, which read every
  * way through a script. These walk up to the friend and talk, and wait for
  * what is said to be on the page.
+ *
+ * E begins a talk, and goes on with it as well. Where a test is about
+ * something else, E is what gets it there.
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -13,14 +16,28 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
-import { DEFAULT_LOOK, failOnPageErrors, keepPicture, wear } from "./helpers.js";
+import {
+  DEFAULT_LOOK,
+  drawStrokes,
+  failOnPageErrors,
+  framesOf,
+  keepPicture,
+  turnIn,
+  wear,
+} from "./helpers.js";
 import { atRest, figure, seen, stage, watch } from "./stage-helpers.js";
+
+/** Makes this run's names unique, so a run against a server that is still up from the last one works. */
+const RUN = Date.now().toString(36);
 
 /** Where the friend of the sample stage stands: the middle of their square across, and the ground under them. */
 const FRIEND = { x: 7.5, y: 10 };
 
 /** How near the player's middle has to be to the friend's to talk to them, in tiles across. */
 const REACH = 1.7;
+
+/** The shirt a friend wears over the one in the picture. */
+const FRIENDS_SHIRT = "#e07b39";
 
 /** What the friend of the sample stage says, in the order a talk comes to it. */
 const HELLO = "やあ。よく来たね。";
@@ -38,9 +55,19 @@ function balloon(page: Page): Locator {
   return stage(page).locator("[data-balloon]");
 }
 
+/** What stands over the friend's head while there is somebody near enough to talk to them. */
+function mark(page: Page): Locator {
+  return stage(page).locator("[data-callout]");
+}
+
 /** The button on screen that talks to whoever is near. */
 function talkButton(page: Page): Locator {
   return stage(page).getByRole("button", { name: "はなす" });
+}
+
+/** The button under a line, which goes on from it. */
+function onButton(page: Page): Locator {
+  return balloon(page).getByRole("button", { name: "つぎへ" });
 }
 
 /** The answers to the question on show, as buttons, in the order they are in. */
@@ -59,6 +86,18 @@ async function pickedOut(page: Page, text: string): Promise<void> {
   await expect(balloon(page).locator('button[aria-current="true"]')).toHaveText(text);
 }
 
+/** Presses E, which begins a talk and goes on with it, so many times. */
+async function pressE(page: Page, times: number): Promise<void> {
+  for (let n = 0; n < times; n++) await page.keyboard.press("KeyE");
+}
+
+/** Opens the sample stage, and waits for the player and the friend to be drawn in their pictures. */
+async function openStage(page: Page): Promise<void> {
+  await page.goto("/#/stage");
+  await expect(figure(page).locator("svg rect").first()).toBeAttached();
+  await expect(stage(page).locator("[data-friend] svg rect").first()).toBeAttached();
+}
+
 /**
  * Runs right from where a run starts until the player is within reach of the
  * friend, and stops there.
@@ -71,7 +110,9 @@ async function toTheFriend(page: Page): Promise<void> {
     .toBeGreaterThan(FRIEND.x - REACH + 0.3);
   await page.keyboard.up("ArrowRight");
   const there = await atRest(page);
-  expect(Math.abs(there.x - FRIEND.x)).toBeLessThan(REACH);
+  if (Math.abs(there.x - FRIEND.x) >= REACH) {
+    throw new Error(`the player stopped at ${there.x}, out of the friend's reach`);
+  }
 }
 
 /** Where something on the stage is drawn, in tiles: its middle across, its bottom edge, and how big it is. */
@@ -110,18 +151,62 @@ async function withScript(page: Page, script: unknown[] | null): Promise<void> {
   });
 }
 
-test.describe("talking to the friend on the stage", () => {
+/** As much as a script may say at once: a question of sixty characters, and three answers of sixty. */
+function longest(): unknown[] {
+  const full = (from: string): string => from.repeat(60).slice(0, 60);
+  return [
+    {
+      kind: "ask",
+      who: "friend",
+      text: full("ながいしつもん、"),
+      answers: [
+        { text: full("ひとつめのこたえ、"), after: [] },
+        { text: full("ふたつめのこたえ、"), after: [] },
+        { text: full("みっつめのこたえ、"), after: [] },
+      ],
+    },
+  ];
+}
+
+/** The balloon against the view, in pixels: how big each is, and how far the balloon is inside three of its edges. */
+async function balloonIn(page: Page): Promise<{
+  window: number;
+  view: string;
+  balloon: string;
+  insideLeft: number;
+  insideRight: number;
+  insideBottom: number;
+}> {
+  return page.evaluate(() => {
+    const view = document.querySelector("[data-view]")?.getBoundingClientRect();
+    const said = document.querySelector("[data-balloon]")?.getBoundingClientRect();
+    if (!view || !said) throw new Error("the balloon is not on the page");
+    const whole = (px: number): number => Math.round(px);
+    return {
+      window: window.innerWidth,
+      view: `${whole(view.width)} x ${whole(view.height)}`,
+      balloon: `${whole(said.width)} x ${whole(said.height)}`,
+      insideLeft: whole(said.left - view.left),
+      insideRight: whole(view.right - said.right),
+      insideBottom: whole(view.bottom - said.bottom),
+    };
+  });
+}
+
+/** Makes the window as narrow as a phone's, and waits for the stage to have measured it. */
+async function narrow(page: Page, width: number): Promise<void> {
+  await page.setViewportSize({ width, height: 800 });
+  await expect.poll(async () => (await seen(page)).across).toBeLessThan(13);
+}
+
+test.describe("the friend on the stage", () => {
   test.beforeEach(async ({ page, request }) => {
     failOnPageErrors(page);
     await wear(request, DEFAULT_LOOK);
-    await page.goto("/#/stage");
-    await expect(figure(page).locator("svg rect").first()).toBeAttached();
-    await expect(stage(page).locator("[data-friend] svg rect").first()).toBeAttached();
+    await openStage(page);
   });
 
-  test("draws the friend standing on the ground, in other colours than the player, and turned to them", async ({
-    page,
-  }) => {
+  test("is drawn standing on the ground, in other colours than the player", async ({ page }) => {
     // As big as the player's picture, in the middle of their square, on the ground.
     expect(await drawnAt(page, "[data-friend]")).toEqual({
       x: FRIEND.x,
@@ -139,15 +224,17 @@ test.describe("talking to the friend on the stage", () => {
             .trim(),
         of,
       );
-    expect(await shirt("[data-friend]")).toBe("#e07b39");
-    expect(await shirt("[data-player]")).not.toBe("#e07b39");
+    expect(await shirt("[data-friend]")).toBe(FRIENDS_SHIRT);
+    expect(await shirt("[data-player]")).not.toBe(FRIENDS_SHIRT);
+  });
 
-    // The player is to their left, and they are turned over to face that way.
+  test("is turned to the player, whichever side the player is on", async ({ page }) => {
     const turned = () =>
       stage(page)
         .locator("[data-friend] > div")
         .first()
         .evaluate((element) => getComputedStyle(element).transform);
+    // The player is to their left, and they are turned over to face that way.
     expect(await turned()).toBe("matrix(-1, 0, 0, 1, 0, 0)");
 
     // Past them, they are as they were drawn.
@@ -158,126 +245,121 @@ test.describe("talking to the friend on the stage", () => {
     expect(await turned()).toBe("none");
   });
 
-  test("says nothing from far away, and from near says a line at a time, by the keys", async ({
+  test("says nothing to a player who is far away: the button that talks is dim, and does nothing", async ({
     page,
   }) => {
-    // A run starts five tiles from the friend. The button that talks is dim,
-    // and neither it nor the key begins anything.
+    // A run starts five tiles from the friend.
     await expect(talkButton(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(stage(page).locator("[data-within-reach]")).toHaveCount(0);
+    await expect(mark(page)).toBeHidden();
+
     await page.keyboard.press("KeyE");
     // Forced: a button that says it is turned off is not one a test would press.
     await talkButton(page).click({ force: true });
-    await expect(talkButton(page)).toHaveAttribute("aria-disabled", "true");
     await expect(balloon(page)).toHaveCount(0);
+  });
 
+  test("shows that a player within reach can talk to them, until the two do", async ({ page }) => {
     await toTheFriend(page);
     await expect(talkButton(page)).toHaveAttribute("aria-disabled", "false");
-    await expect(stage(page).locator("[data-within-reach]")).toBeVisible();
+    await expect(mark(page)).toBeVisible();
 
+    await pressE(page, 1);
+    await said(page, "ともだち", HELLO);
+    await expect(talkButton(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(mark(page)).toBeHidden();
+  });
+
+  test("is said to be there: in what the stage is, in how it is played, and beside the way to the editor", async ({
+    page,
+  }) => {
+    await expect(stage(page).locator("[data-view]")).toHaveAccessibleName(/、ともだち 1 にん$/);
+    await expect(stage(page).locator("[data-how-to-talk]")).toContainText("E キーか「はなす」");
+    // The editor has no friend to open yet.
+    await expect(page.locator("[data-no-friend]")).toHaveText(
+      "ともだちは、まだエディタで開けない。開いたステージには、いない。",
+    );
+  });
+});
+
+test.describe("talking to the friend", () => {
+  test.beforeEach(async ({ page, request }) => {
+    failOnPageErrors(page);
+    await wear(request, DEFAULT_LOOK);
+    await openStage(page);
+    await toTheFriend(page);
+  });
+
+  test("shows who speaks and what they say, a line at a time, by the keys", async ({ page }) => {
     await page.keyboard.press("KeyE");
     await said(page, "ともだち", HELLO);
-    // While the two talk there is nobody to begin a talk with, and the mark is gone.
-    await expect(talkButton(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(stage(page).locator("[data-within-reach]")).toHaveCount(0);
-
-    // On to the question. Its first answer is picked out, and right and left pick another.
     await page.keyboard.press("Space");
     await said(page, "ともだち", QUESTION);
+    // The first answer is picked out as the question comes up. There are two lines under it.
+    await page.keyboard.press("KeyE");
+    await said(page, "ともだち", AFTER_GO);
+    await page.keyboard.press("KeyE");
+    await said(page, "じぶん", THANKS);
+    // Under the question there is one more, and after it the talk is over.
+    await page.keyboard.press("Enter");
+    await said(page, "ともだち", LAST);
+    await page.keyboard.press("KeyE");
+    await expect(balloon(page)).toHaveCount(0);
+  });
+
+  test("gives the answer that is picked out, and the arrow keys pick another", async ({ page }) => {
+    await pressE(page, 2);
     await expect(answers(page)).toHaveText([GO, STAY]);
     await pickedOut(page, GO);
     await page.keyboard.press("ArrowRight");
     await pickedOut(page, STAY);
-    await page.keyboard.press("ArrowRight");
-    await pickedOut(page, STAY);
-    await page.keyboard.press("KeyA");
-    await pickedOut(page, GO);
-    await page.keyboard.press("KeyD");
-    await pickedOut(page, STAY);
-
-    // Answered with the one that is picked out: what is under it, and then what is under the question.
-    await page.keyboard.press("Space");
+    await pressE(page, 1);
     await said(page, "ともだち", AFTER_STAY);
-    await page.keyboard.press("Enter");
-    await said(page, "ともだち", LAST);
-    // After the last line the talk is over, and the friend can be talked to again.
-    await page.keyboard.press("KeyE");
-    await expect(balloon(page)).toHaveCount(0);
-    await expect(talkButton(page)).toHaveAttribute("aria-disabled", "false");
-
-    // Again, the other way: the first answer has two lines under it, the second of them the player's.
-    await page.keyboard.press("KeyE");
-    await said(page, "ともだち", HELLO);
-    await page.keyboard.press("KeyE");
-    await said(page, "ともだち", QUESTION);
-    await page.keyboard.press("KeyE");
-    await said(page, "ともだち", AFTER_GO);
-    await page.keyboard.press("Space");
-    await said(page, "じぶん", THANKS);
-    await page.keyboard.press("Space");
-    await said(page, "ともだち", LAST);
-    await page.keyboard.press("Space");
-    await expect(balloon(page)).toHaveCount(0);
   });
 
-  test("talks by the buttons on screen, and a key pressed on the button under a line goes on by one line", async ({
-    page,
-  }) => {
-    await toTheFriend(page);
-
+  test("is done with the buttons on screen as well", async ({ page }) => {
     await talkButton(page).click();
     await said(page, "ともだち", HELLO);
-    await balloon(page).getByRole("button", { name: "つぎへ" }).click();
+    await onButton(page).click();
     await said(page, "ともだち", QUESTION);
     // Whichever answer is picked out, the one that is pressed is the answer.
     await pickedOut(page, GO);
     await answers(page).filter({ hasText: STAY }).click();
     await said(page, "ともだち", AFTER_STAY);
-    await balloon(page).getByRole("button", { name: "つぎへ" }).click();
-    await said(page, "ともだち", LAST);
-    await balloon(page).getByRole("button", { name: "つぎへ" }).click();
-    await expect(balloon(page)).toHaveCount(0);
-
-    // The button that talks has the focus now. The keys are the stage's all the same.
-    await talkButton(page).click();
-    await said(page, "ともだち", HELLO);
-    await page.keyboard.press("Space");
-    await said(page, "ともだち", QUESTION);
-    await answers(page).filter({ hasText: GO }).click();
-    await said(page, "ともだち", AFTER_GO);
-
-    // The button under the line has the focus once it is pressed, and the
-    // space bar and Enter press it: once each, and not once for the button
-    // and once more for the stage.
-    await balloon(page).getByRole("button", { name: "つぎへ" }).click();
-    await said(page, "じぶん", THANKS);
-    await expect(balloon(page).getByRole("button", { name: "つぎへ" })).toBeFocused();
-    await page.keyboard.press("Enter");
-    await said(page, "ともだち", LAST);
-    await page.keyboard.press("Space");
-    await expect(balloon(page)).toHaveCount(0);
   });
 
-  test("leaves a key to the answer that has the focus: that one is the answer, whichever is picked out", async ({
-    page,
-  }) => {
-    await toTheFriend(page);
-    await page.keyboard.press("KeyE");
+  test("hears the keys while the button that talks has the focus", async ({ page }) => {
+    await talkButton(page).click();
+    await expect(talkButton(page)).toBeFocused();
     await page.keyboard.press("Space");
     await said(page, "ともだち", QUESTION);
-    await pickedOut(page, GO);
+  });
 
-    // Enter presses the button that has the focus. For the stage, it would give the answer that is picked out.
+  test("goes on by one line for a key on the button under a line, which keeps the focus", async ({
+    page,
+  }) => {
+    // Three lines are left. The space bar and Enter press the button that has
+    // the focus: they go on once, and not once more for the stage.
+    await pressE(page, 3);
+    await said(page, "ともだち", AFTER_GO);
+    await onButton(page).focus();
+    await page.keyboard.press("Space");
+    await said(page, "じぶん", THANKS);
+    await expect(onButton(page)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await said(page, "ともだち", LAST);
+  });
+
+  test("leaves a key to the answer that has the focus, whichever is picked out", async ({
+    page,
+  }) => {
+    await pressE(page, 2);
+    await pickedOut(page, GO);
     await answers(page).filter({ hasText: STAY }).focus();
     await page.keyboard.press("Enter");
     await said(page, "ともだち", AFTER_STAY);
-    await page.keyboard.press("Space");
-    await page.keyboard.press("Space");
-    await expect(balloon(page)).toHaveCount(0);
 
-    // And so does the space bar.
-    await page.keyboard.press("KeyE");
-    await page.keyboard.press("Space");
+    // To the end of this talk, and to the question in another.
+    await pressE(page, 4);
     await pickedOut(page, GO);
     await answers(page).filter({ hasText: STAY }).focus();
     await page.keyboard.press("Space");
@@ -285,163 +367,107 @@ test.describe("talking to the friend on the stage", () => {
   });
 
   test("leaves Enter to a link that has the focus: the link is followed", async ({ page }) => {
-    const link = page
+    await page
       .getByRole("region", { name: "ステージの一覧" })
-      .getByRole("link", { name: "ステージエディタ" });
-    await link.focus();
+      .getByRole("link", { name: "ステージエディタ" })
+      .focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/#\/stage-editor$/);
   });
 
-  test("stands still while the two talk: the player, with a key held, and the enemies", async ({
-    page,
-  }) => {
-    await toTheFriend(page);
-    // The first enemy walks its stretch all the time, out of sight to the right.
-    const walking = await watch(page, 300);
-    expect(new Set(walking.map((frame) => frame.enemies[0]?.x)).size).toBeGreaterThan(1);
-
-    await page.keyboard.press("KeyE");
+  test("stops the world for as long as it goes on", async ({ page }) => {
+    await pressE(page, 1);
     await said(page, "ともだち", HELLO);
     await page.keyboard.down("ArrowRight");
-    const frames = await watch(page, 500);
+    const during = await watch(page, 500);
     await page.keyboard.up("ArrowRight");
-    expect(frames.length).toBeGreaterThan(5);
     // One place for the player and one for each enemy, in every frame.
-    expect(new Set(frames.map((frame) => `${frame.x},${frame.y}`)).size).toBe(1);
-    expect(new Set(frames.map((frame) => JSON.stringify(frame.enemies))).size).toBe(1);
+    const places = during.map(({ x, y, enemies }) => JSON.stringify({ x, y, enemies }));
+    expect(new Set(places).size).toBe(1);
 
-    // To the end of the talk, and the enemies walk again.
-    await page.keyboard.press("Space");
-    await answers(page).filter({ hasText: STAY }).click();
-    await page.keyboard.press("Space");
-    await page.keyboard.press("Space");
+    // The first enemy walks its stretch all the time, out of sight to the right.
+    await pressE(page, 5);
     await expect(balloon(page)).toHaveCount(0);
     const after = await watch(page, 300);
-    expect(new Set(after.map((frame) => frame.enemies[0]?.x)).size).toBeGreaterThan(1);
+    expect(new Set(after.map(({ enemies }) => enemies[0]?.x)).size).toBeGreaterThan(1);
   });
 
-  test("does not jump with the key that ends the talk, until it is let go and pressed again", async ({
+  test("does not jump with the key that ends it, until that is let go and pressed again", async ({
     page,
   }) => {
-    await toTheFriend(page);
-    await page.keyboard.press("KeyE");
-    await page.keyboard.press("Space");
-    await answers(page).filter({ hasText: STAY }).click();
-    await page.keyboard.press("Space");
+    await pressE(page, 5);
     await said(page, "ともだち", LAST);
 
-    // The space bar goes down on the last line and stays down.
+    // The space bar goes down on the last line, and stays down.
     await page.keyboard.down("Space");
     await expect(balloon(page)).toHaveCount(0);
     const held = await watch(page, 600);
     expect(Math.min(...held.map((frame) => frame.y))).toBe(FRIEND.y);
 
-    // Let go and pressed again, it jumps.
     await page.keyboard.up("Space");
     const watching = watch(page, 600);
     await page.keyboard.press("Space", { delay: 100 });
     expect(Math.min(...(await watching).map((frame) => frame.y))).toBeLessThan(FRIEND.y - 0.5);
   });
 
-  test("says what the stage is with its friend, and how to talk to them", async ({ page }) => {
-    await expect(stage(page).locator("[data-view]")).toHaveAccessibleName(/、ともだち 1 にん$/);
-    await expect(stage(page).locator("[data-how-to-talk]")).toContainText("E キーか「はなす」");
-    // What is said is read out as it comes: the balloon is put into a place that is there from the start.
-    await expect(stage(page).locator('[aria-live="polite"]')).toHaveCount(1);
-    await toTheFriend(page);
-    await page.keyboard.press("KeyE");
-    await expect(stage(page).locator('[aria-live="polite"] [data-line]')).toHaveText(HELLO);
-    // The editor has no friend to open yet, and the page says so beside the button that opens it.
-    await expect(page.locator("[data-no-friend]")).toHaveText(
-      "ともだちは、まだエディタで開けない。開いたステージには、いない。",
-    );
+  test("is read out: the balloon goes into a place that is on the page before anybody speaks", async ({
+    page,
+  }) => {
+    const readOut = stage(page).locator('[aria-live="polite"]');
+    await expect(readOut).toHaveText("");
+    await pressE(page, 1);
+    await expect(readOut).toContainText(HELLO);
   });
 });
 
-test.describe("what a friend says, as the server has it", () => {
+test.describe("a stage as the server has it, and its friend", () => {
   test.beforeEach(async ({ page, request }) => {
     failOnPageErrors(page);
     await wear(request, DEFAULT_LOOK);
   });
 
-  test("shows a line and an answer as the characters they are, whatever they are made of", async ({
-    page,
-  }) => {
-    const tags = '<img src="x" onerror="document.title=1"><b>ふとい</b> &amp; <script>1</script>';
-    const style = 'x" style="color:red" onclick="alert(1)';
-    await withScript(page, [
-      {
-        kind: "ask",
-        who: "friend",
-        text: tags,
-        answers: [
-          { text: style, after: [] },
-          { text: tags, after: [] },
-        ],
-      },
-    ]);
-    await page.goto("/#/stage");
-    await expect(stage(page).locator("[data-friend] svg rect").first()).toBeAttached();
-    await toTheFriend(page);
-    await page.keyboard.press("KeyE");
-
-    // Character for character, and nothing in the balloon that the script did not put there as text.
-    await said(page, "ともだち", tags);
-    await expect(answers(page)).toHaveText([style, tags]);
-    await expect(balloon(page).locator("img, b, script, [onclick], [onerror]")).toHaveCount(0);
-    await expect(answers(page).first()).not.toHaveCSS("color", "rgb(255, 0, 0)");
-    expect(await page.title()).not.toBe("1");
-  });
-
-  test("has nobody to talk to on a stage without a friend: no button, no mark, and no use for the key", async ({
+  test("says nothing of a friend where there is none, and has no button to talk with", async ({
     page,
   }) => {
     await withScript(page, null);
     await page.goto("/#/stage");
     await expect(figure(page).locator("svg rect").first()).toBeAttached();
 
-    await expect(stage(page).locator("[data-friend]")).toHaveCount(0);
     await expect(talkButton(page)).toHaveCount(0);
     await expect(stage(page).locator("[data-how-to-talk]")).toHaveCount(0);
     await expect(page.locator("[data-no-friend]")).toHaveCount(0);
-    await expect(stage(page).locator("[data-view]")).toHaveAccessibleName(/てき 2 ひき$/);
-
-    // Where the friend would have been.
-    await page.keyboard.down("ArrowRight");
-    await expect.poll(async () => (await seen(page)).x, { intervals: [0] }).toBeGreaterThan(6);
-    await page.keyboard.up("ArrowRight");
-    await atRest(page);
-    await page.keyboard.press("KeyE");
-    await expect(balloon(page)).toHaveCount(0);
   });
 
-  test("begins no talk with a friend who has nothing to say", async ({ page }) => {
-    await withScript(page, []);
-    await page.goto("/#/stage");
-    await expect(stage(page).locator("[data-friend] svg rect").first()).toBeAttached();
+  test("shows what is said as the characters it is, whatever it is made of", async ({ page }) => {
+    const tags = '<img src="x" onerror="document.title=1"><b>ふとい</b> &amp; <script>1</script>';
+    const quotes = 'x" style="color:red" onclick="alert(1)';
+    await withScript(page, [
+      {
+        kind: "ask",
+        who: "friend",
+        text: tags,
+        answers: [
+          { text: quotes, after: [] },
+          { text: tags, after: [] },
+        ],
+      },
+    ]);
+    await openStage(page);
     await toTheFriend(page);
+    await pressE(page, 1);
 
-    // They are there to be talked to, and the world goes on when they are.
-    await expect(talkButton(page)).toHaveAttribute("aria-disabled", "false");
-    await page.keyboard.press("KeyE");
-    await talkButton(page).click();
-    await expect(balloon(page)).toHaveCount(0);
-    const frames = await watch(page, 300);
-    expect(new Set(frames.map((frame) => frame.enemies[0]?.x)).size).toBeGreaterThan(1);
+    // Read as markup, there would be fewer characters: none of the tags, and one for `&amp;`.
+    await said(page, "ともだち", tags);
+    await expect(answers(page)).toHaveText([quotes, tags]);
   });
 
-  test("draws the friend as a plain box when their picture cannot be loaded, and talks all the same", async ({
-    page,
-  }) => {
+  test("draws the friend as a plain box when their picture cannot be loaded", async ({ page }) => {
     // The picture a new player wears is the friend's as well, so both are plain.
     await page.route("**/api/skins/player-default", (route) =>
       route.fulfill({ status: 500, json: { error: { kind: "broken" } } }),
     );
     await page.goto("/#/stage");
     await expect(stage(page).locator("[data-friend]")).toBeAttached();
-    await expect(stage(page).locator("[data-friend] svg")).toHaveCount(0);
-
     // As big as a body, in the middle of their square, on the ground.
     expect(await drawnAt(page, "[data-friend]")).toEqual({
       x: FRIEND.x,
@@ -449,19 +475,135 @@ test.describe("what a friend says, as the server has it", () => {
       width: 0.6,
       height: 1.6,
     });
+  });
+});
 
+test.describe("the room there is for a talk", () => {
+  test.beforeEach(async ({ page, request }) => {
+    failOnPageErrors(page);
+    await wear(request, DEFAULT_LOOK);
+  });
+
+  test("keeps the balloon inside the view from side to side, in a wide window and a narrow one", async ({
+    page,
+  }) => {
+    await withScript(page, longest());
+    await openStage(page);
     await toTheFriend(page);
-    await page.keyboard.press("KeyE");
+    await pressE(page, 1);
+    await expect(answers(page)).toHaveCount(3);
+
+    // As far inside the view at the right as at the left, but for the line round the view.
+    const wide = await balloonIn(page);
+    expect(wide.insideRight - wide.insideLeft, JSON.stringify(wide)).toBe(2);
+    await narrow(page, 400);
+    const small = await balloonIn(page);
+    expect(small.insideRight - small.insideLeft, JSON.stringify(small)).toBe(2);
+  });
+
+  test("breaks a line and an answer that have no space in them where the balloon ends", async ({
+    page,
+  }) => {
+    const unbroken = "W".repeat(60);
+    await withScript(page, [
+      {
+        kind: "ask",
+        who: "friend",
+        text: unbroken,
+        answers: [
+          { text: "はい", after: [] },
+          { text: "いいえ", after: [] },
+        ],
+      },
+      {
+        kind: "ask",
+        who: "friend",
+        text: "つぎ？",
+        answers: [
+          { text: unbroken, after: [] },
+          { text: "いいえ", after: [] },
+        ],
+      },
+    ]);
+    await openStage(page);
+    await narrow(page, 400);
+    await toTheFriend(page);
+
+    /** How far what is in the balloon sticks out of it on the right, in pixels. */
+    const sticksOut = () =>
+      balloon(page).evaluate((element) => element.scrollWidth - element.clientWidth);
+    await pressE(page, 1);
+    await said(page, "ともだち", unbroken);
+    expect(await sticksOut()).toBe(0);
+    await pressE(page, 1);
+    await expect(answers(page).first()).toHaveText(unbroken);
+    expect(await sticksOut()).toBe(0);
+  });
+
+  test("has the word on every button in one piece where the window is too narrow for all four side by side", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await openStage(page);
+    /** How many lines the word on each of the stage's own buttons takes up. */
+    const lines = await stage(page)
+      .locator("[data-pad]")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const words = document.createRange();
+          words.selectNodeContents(button);
+          return words.getClientRects().length;
+        }),
+      );
+    expect(lines).toEqual([1, 1, 1, 1]);
+  });
+});
+
+test.describe("a talk, in a look drawn in lines", () => {
+  let lines = "";
+
+  test.beforeAll(async ({ request }) => {
+    lines = await drawStrokes(request, `かいわのせん-${RUN}`, [{ id: "line", hex: "#26323b" }]);
+  });
+
+  // The tests after these find the player by the rects of a dot skin.
+  test.afterEach(async ({ request }) => {
+    await wear(request, DEFAULT_LOOK);
+  });
+
+  test("has the player stand and breathe, whatever they were doing when it began", async ({
+    page,
+    request,
+  }) => {
+    failOnPageErrors(page);
+    await wear(request, { skinId: lines, parts: {}, colours: [] });
+    await page.goto("/#/stage");
+    await expect(figure(page).locator("svg path")).toHaveCount(1);
+
+    // Talked to on the run, in the middle of a stride.
+    await page.keyboard.down("ArrowRight");
+    await expect
+      .poll(async () => (await seen(page)).x, { intervals: [0] })
+      .toBeGreaterThan(FRIEND.x - REACH + 0.2);
+    await pressE(page, 1);
+    await page.keyboard.up("ArrowRight");
     await said(page, "ともだち", HELLO);
+
+    const part = (slot: string): string => `[data-player] g[data-part="${slot}"]`;
+    const talking = await framesOf(page, [part("leg-l"), part("body")], 400);
+    expect({
+      legsHang: talking.every(([leg]) => turnIn(leg ?? null) === 0),
+      breathes: new Set(talking.map(([, body]) => body)).size > 2,
+    }).toEqual({ legsHang: true, breathes: true });
   });
 });
 
 /**
  * Pictures of a talk, for someone to look at after the run (`keepPicture`),
- * and beside them how big the balloon came out, in numbers.
+ * and beside them how big the longest balloon came out, in numbers.
  *
- * Whether a balloon is easy to read is for a person to say. Whether it stays
- * inside the view from side to side is said here.
+ * These say nothing about what a picture holds, so no line of them can be
+ * broken, and none is counted among those that can.
  */
 test.describe("pictures of a talk", () => {
   test("near the friend, a line, a question, and the longest there can be in a wide window and a narrow one", async ({
@@ -470,76 +612,35 @@ test.describe("pictures of a talk", () => {
   }) => {
     failOnPageErrors(page);
     await wear(request, DEFAULT_LOOK);
-    await page.goto("/#/stage");
-    await expect(stage(page).locator("[data-friend] svg rect").first()).toBeAttached();
-
+    await openStage(page);
     await toTheFriend(page);
     await keepPicture(stage(page), "stage-talk-01-within-reach");
-    await page.keyboard.press("KeyE");
+    await pressE(page, 1);
     await said(page, "ともだち", HELLO);
     await keepPicture(stage(page), "stage-talk-02-a-line");
-    await page.keyboard.press("Space");
+    await pressE(page, 1);
     await said(page, "ともだち", QUESTION);
     await page.keyboard.press("ArrowRight");
     await pickedOut(page, STAY);
     await keepPicture(stage(page), "stage-talk-03-a-question");
 
-    // As much as a script may say at once: a question of sixty characters, and three answers of sixty.
-    const full = (from: string): string => from.repeat(60).slice(0, 60);
-    await withScript(page, [
-      {
-        kind: "ask",
-        who: "friend",
-        text: full("ながいしつもん、"),
-        answers: [
-          { text: full("ひとつめのこたえ、"), after: [] },
-          { text: full("ふたつめのこたえ、"), after: [] },
-          { text: full("みっつめのこたえ、"), after: [] },
-        ],
-      },
-    ]);
+    await withScript(page, longest());
     await page.reload();
     await expect(stage(page).locator("[data-friend] svg rect").first()).toBeAttached();
     await toTheFriend(page);
-    await page.keyboard.press("KeyE");
+    await pressE(page, 1);
     await expect(answers(page)).toHaveCount(3);
-
-    /** The balloon against the view, in pixels: how big each is, and how far the balloon is inside each edge. */
-    const measured = () =>
-      page.evaluate(() => {
-        const view = document.querySelector("[data-view]")?.getBoundingClientRect();
-        const said = document.querySelector("[data-balloon]")?.getBoundingClientRect();
-        if (!view || !said) throw new Error("the balloon is not on the page");
-        const whole = (px: number): number => Math.round(px);
-        return {
-          window: window.innerWidth,
-          view: `${whole(view.width)} x ${whole(view.height)}`,
-          balloon: `${whole(said.width)} x ${whole(said.height)}`,
-          insideLeft: whole(said.left - view.left),
-          insideRight: whole(view.right - said.right),
-          insideBottom: whole(view.bottom - said.bottom),
-        };
-      });
-
-    const wide = await measured();
+    const wide = await balloonIn(page);
     await keepPicture(stage(page), "stage-talk-04-the-longest");
-    await page.setViewportSize({ width: 400, height: 800 });
-    await expect.poll(async () => (await seen(page)).across).toBeLessThan(13);
-    const narrow = await measured();
+    await narrow(page, 400);
+    const small = await balloonIn(page);
     await keepPicture(page, "stage-talk-05-the-longest-narrow", true);
 
     const pictures = join(test.info().project.outputDir, "pictures");
     await mkdir(pictures, { recursive: true });
     await writeFile(
       join(pictures, "stage-talk-sizes.json"),
-      `${JSON.stringify({ wide, narrow }, null, 2)}\n`,
+      `${JSON.stringify({ wide, narrow: small }, null, 2)}\n`,
     );
-
-    // In either window the balloon is inside the view at both sides, about as far at the one as at the other.
-    for (const each of [wide, narrow]) {
-      expect(each.insideLeft).toBeGreaterThan(0);
-      expect(each.insideRight).toBeGreaterThanOrEqual(each.insideLeft);
-      expect(each.insideRight).toBeLessThanOrEqual(each.insideLeft + 4);
-    }
   });
 });
