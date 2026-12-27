@@ -405,7 +405,7 @@ function Drawing({
       </div>
 
       {save.kind === "failed" && <p role="alert">保存できなかった（{save.error.kind}）</p>}
-      <p data-blocked>なまえを入れると、保存できる。</p>
+      {blocked === "bad_name" && <p data-blocked>なまえを入れると、保存できる。</p>}
       {blocked !== null && blocked !== "bad_name" && (
         <p role="alert">このステージは保存できない（{blocked}）</p>
       )}
