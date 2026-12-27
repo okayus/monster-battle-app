@@ -44,7 +44,7 @@ const words: CSSProperties = { margin: "0 0 0.5rem", overflowWrap: "anywhere" };
 
 const answers: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "0.5rem" };
 
-const answer: CSSProperties = { textAlign: "left" };
+const answer: CSSProperties = { textAlign: "left", overflowWrap: "anywhere" };
 
 /** The answer the keys would give. */
 const pickedOut: CSSProperties = {
@@ -70,9 +70,9 @@ export const Balloon = memo(function Balloon({
 }) {
   return (
     // On the page whether or not anybody is talking, so that what is put in it is read out.
-    <div aria-live="polite" style={{ ...place, width: `calc(${rem(across)} - 1rem)` }}>
+    <div aria-live="polite" style={{ ...place, width: `calc(min(100%, ${rem(across)}) - 1rem)` }}>
       {talk !== null && (
-        <div data-balloon style={box}>
+        <div key={talk.at} data-balloon style={box}>
           <p style={words}>
             <span data-speaker style={speaker}>
               {SPEAKERS[talk.who]}
@@ -90,11 +90,12 @@ export const Balloon = memo(function Balloon({
                 <button
                   key={at}
                   type="button"
-                  aria-current={at !== talk.choice ? "true" : undefined}
+                  aria-current={at === 0 ? "true" : undefined}
                   style={at === talk.choice ? pickedOut : answer}
-                  onClick={() => dispatch({ kind: "answered", answer: at })}
-                  dangerouslySetInnerHTML={{ __html: text }}
-                />
+                  onClick={() => dispatch({ kind: "went_on" })}
+                >
+                  {text}
+                </button>
               ))}
             </div>
           )}

@@ -243,7 +243,7 @@ function Figure({
           />
         ) : (
           // Dots have frames and no pose: they play, and slide.
-          <Sprite skin={skin} colours={FRIEND_COLOURS} elapsedMs={nowMs} />
+          <Sprite skin={skin} colours={worn.appearance.colours} elapsedMs={nowMs} />
         )}
       </div>
     </div>
@@ -507,7 +507,7 @@ export function Scene({
             picture={friendSkin}
             sole={friendSole}
             facing={world.player.x < friendPlace(friend).x ? "left" : "right"}
-            within={within && talking}
+            within={within}
           />
         )}
         {world.enemies.map((enemy) => (

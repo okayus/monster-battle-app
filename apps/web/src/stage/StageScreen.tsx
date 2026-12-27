@@ -110,7 +110,7 @@ export function StageScreen({
             </p>
             <p>開くと、いまエディタにあるステージは置きかわる。保存すると新しいステージになる。</p>
             {/* The editor has no way to put a friend on a stage yet (docs/05-roadmap.md, Step 18). */}
-            {kept.enemies.length === 0 && (
+            {kept.friend !== undefined && (
               <p data-no-friend>ともだちは、まだエディタで開けない。開いたステージには、いない。</p>
             )}
           </>
@@ -302,9 +302,7 @@ const Buttons = memo(function Buttons({
           <button
             type="button"
             // One of the stage's own, so that the keys stay the stage's while it has the focus.
-            data-pad="talk"
             aria-disabled={!talk}
-            disabled={!talk}
             style={talk ? pad : dim}
             onClick={() => dispatch({ kind: "talked" })}
           >
@@ -388,10 +386,7 @@ export function StageView({
       // for the stage's own buttons: a key does what they do.
       const on = event.target;
       const presses = event.code === "Space" || event.code === "Enter";
-      if (presses && on instanceof HTMLButtonElement && !("pad" in on.dataset)) {
-        if (event.code === "Space") dispatch({ kind: "held", by: event.code });
-        return;
-      }
+      if (presses && on instanceof HTMLButtonElement && !("pad" in on.dataset)) return;
       if (event.code === "Enter" && on instanceof HTMLAnchorElement) return;
       event.preventDefault(); // otherwise the arrows and the space bar scroll the page
       dispatch({ kind: "held", by: event.code });
@@ -428,7 +423,6 @@ export function StageView({
           enemySkin={enemySkin}
           friendSkin={friendSkin}
           within={within}
-          talking={state.talk !== null}
           nowMs={state.frameMs ?? 0}
           view={view}
           inside={world}
@@ -440,7 +434,7 @@ export function StageView({
       <Buttons
         across={widestView(stage)}
         dispatch={dispatch}
-        talk={stage.friend === undefined ? null : within}
+        talk={stage.friend === undefined ? null : canTalk({ ...state, talk: null })}
       />
 
       <p>
@@ -457,7 +451,7 @@ export function StageView({
         てきに横から当たるか、とげにふれるか、穴に落ちると、ハートが 1
         つ減る。穴からは、落ちる前にいた足場に戻る。ハートが無くなると、やりなおし。
       </p>
-      {stage.width > 0 && (
+      {stage.friend !== undefined && (
         <p data-how-to-talk>
           ともだちの近くで E キーか「はなす」を押すと、話せる。スペースか Enter
           か「つぎへ」で次へ進む。こたえは、左右のキーで選んでスペースで決めるか、ボタンを押す。
