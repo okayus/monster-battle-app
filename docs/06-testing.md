@@ -551,16 +551,42 @@ lint に設定ファイルは無く、oxlint の既定の規則が掛かる。�
 | ふきだしを、読み上げない | 同上 |
 | ともだちのいない面にも、「はなす」がある | `says nothing of a friend where there is none, and has no button to talk with` |
 | ともだちのいない面でも、話し方を言う | 同上 |
-| ともだちのいない面でも、エディタでは開けないと言う | 同上 |
+| ともだちのいない面でも、エディタでは開けないと言う | 同上（いまは `is nothing on a stage that has none, and nothing is said to stay behind`） |
 | せりふを、マークアップとして入れる | `shows what is said as the characters it is, whatever it is made of` |
 | こたえを、マークアップとして入れる | 同上 |
 | 絵が届くまで、ともだちを描かない | `draws the friend as a plain box when their picture cannot be loaded` |
-| ふきだしの幅が、ページの幅になる | `keeps the balloon inside the view from side to side, in a wide window and a narrow one` |
+| ふきだしの幅が、ページの幅になる | `keeps the balloon inside the view, however much is said at once, in a wide window and a narrow one` |
 | 狭いウィンドウでも、ふきだしの幅が変わらない | 同上 |
 | 空白の無いせりふを、折らない | `breaks a line and an answer that have no space in them where the balloon ends` |
 | 空白の無いこたえを、折らない | 同上 |
 | 狭いウィンドウでも、4 つのボタンを 1 段に並べる | `has the word on every button in one piece where the window is too narrow for all four side by side` |
 | 会話が始まっても、走っている姿勢のまま | `has the player stand and breathe, whatever they were doing when it began` |
+| ふきだしが、面の絵の下のはしより下まで伸びる（こたえのボタンを高くする） | `keeps the balloon inside the view, however much is said at once, in a wide window and a narrow one` |
+| かぎの次のせりふで、「つぎへ」を作り直す | `goes on by one line for a key on the button under a line, which keeps the focus` |
+| とびらを、かぎが無くても、開いた絵で描く | `stops a player who has no key: the door is drawn shut, and they come no further` ほか 2 本 |
+| 閉じたとびらを、通れる | 同上 |
+| かぎをもらうときに、別のものの名前が出る | `gives the key in the middle of a talk: it is said in the balloon, and not by anybody` |
+| かぎをもらうことを、ともだちのせりふとして見せる | 同上 |
+| かぎの下の「つぎへ」を押しても、何も起きない | `goes on from the key with the button under it` ほか 1 本 |
+| 札に、いつもかぎがある | `has the key beside the hearts and the stars from when it is given, and not before` ほか 1 本 |
+| 札に、かぎが出ない | 同上 ほか 2 本 |
+| かぎをもらうと、会話が終わる | `draws the door open as the key is given, while the two still talk` ほか 10 本 |
+| 話し終わるまで、とびらを、閉じた絵で描く | 同上 |
+| 開いたとびらを、閉じた絵で描く | 同上 |
+| 開いたとびらが、まだ通れない | `lets a player who has the key through to the flag, and starts over with the door shut and no key` |
+| やりなおしても、かぎが残る | 同上 |
+| かぎを持っている人にも、同じせりふを言う | `has the friend say something else to a player who has the key` |
+| しるしを、かぎとして見せる | `remembers a talk by a mark that nobody is shown, and that opens nothing` |
+| しるしを、かぎとして札に出す | 同上 |
+| しるしが、残らない | 同上 |
+| ステージの説明が、とびらを言わない | `is how many there are and how they open, on a stage that has any` ほか 1 本 |
+| とびらの説明を、とびらの無い面でだけ出す | 同上 |
+| とびらの無い面の説明が、とびらを 0 ますと言う | `is nothing on a stage that has none, and nothing is said to stay behind` ほか 1 本 |
+| とびらの無い面でも、とびらの説明を出す | 同上 |
+| エディタで開けないものがあると、どの面でも言う | 同上 |
+| エディタに来ないものとして、とびらだけを見る | `is what is said of a friend with no door, too: neither can be opened in the editor` |
+| エディタに来ないものとして、ともだちだけを見る | `is that they stay behind when the stage is opened in the editor, and so they do` |
+| エディタで開いても、とびらが残る | 同上 |
 | マップの中のコンポーネントが、見た目のリクエストを始める（Step 13 の途中。下） | `is fetched once, not again for every step` |
 
 最後の行は、わざと壊したのではない。Step 13 で読み込みを React の `<Suspense>` に替えたとき、見た目のリクエストを
@@ -776,6 +802,18 @@ Step 18 の 1 本め（会話）は、51 通りで、コミットは 5 つ（10�
 - **リポジトリの中で掛けた lint は、`e2e` のイメージの lint と違う。** 上の「画面のテストの組み立て」。1 回めの push は、
   手元の lint が何も言わなかった `unicorn(no-thenable)` で落ちた
 
+Step 18 の 2 本め（かぎと、とびら）は、26 通りで、コミットは 4 つ（10・10・4・2 通り。上の表の、「ふきだしが、面の絵の
+下のはしより下まで伸びる」からの 26 行）。足した 12 本の 26 行と、会話のテストの 2 行が、その行を狙った壊し方で落ちた。
+落ちたテストは 16・11・5・12 本で、当て直しは無かった。単体テストは、同じ 4 つのコミットで 15・15・11・12 件落ちる
+（手元の数。CI は、最初に落ちた `@mba/core` で止まって、9・8・5・5 件。そこまでは、手元と同じ）。
+
+- **見る面は、テストが自分で持つ。** 見本の面では、ともだちからとびらまで 52 ますある。テストは、ともだちの隣から始まって、
+  とびらまで 4 ますの面を、サーバの代わりに返す（`page.route()`）。見本の面を最後まで遊ぶのは、前からあるクリアのテスト
+  1 本だけ
+- **2 つの理由で出るものは、片方ずつの面で見る。** 「エディタで開けない」の 1 行は、ともだちか、とびらがあると出る。
+  見本の面には両方あるので、片方を見なくなっても、出たまま。ともだちだけの面と、とびらだけの面を用意した。
+  この穴は、壊し方を並べているときに見つかった
+
 ライブラリの要らない単体テストは、手元でも回せる。形式・ペンのモデル・きがえのモデル・ルートは、95 通りに
 1 つずつ壊した。落ちなかった 5 つに、テストを足した。姿勢の関数・リグのデータ・歩きの規則は、67 通り。
 落ちなかった 12 のうち、テストを足したのは 5 つで、6 つはコードの方が要らなかった（[docs/05](05-roadmap.md) Step 15）。
@@ -876,7 +914,7 @@ gh run download <実行の番号> -n e2e-test-results -D <置き場所>
   跳んでいる絵が、跳んでいるように見えるかどうかを、テストは言えない
 - **撮るだけのテストは、数えない。** `stage.spec.ts` の最後の 2 本は、その瞬間を待って、撮るだけ。壊して落ちる行が無いので、
   上の表にも、守っている行の数にも入れない。瞬間を逃した写真は、別のものの写真で、失敗ではない。
-  `stage-editor.spec.ts` と `stage-talk.spec.ts` の最後の 1 本も、同じ
+  `stage-editor.spec.ts` と `stage-talk.spec.ts` と `stage-door.spec.ts` の最後の 1 本も、同じ
 - **動いているものを、撮る相手にしない。** ページの中の 1 つを撮るときは、止まるのを待ってから撮られる。走っている絵は、
   止まらない。撮るのは、その絵が入っている枠（ステージなら、視点の枠）
 - **守っているテストの中で撮るのは、何も動いていないところだけ。** クリアしたあとの画面は、クリアを見るテストの中で撮る。
