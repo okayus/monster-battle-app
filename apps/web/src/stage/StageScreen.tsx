@@ -224,7 +224,6 @@ const ENDINGS: Record<StageStatus, string> = {
 const pads: CSSProperties = {
   display: "flex",
   // Where there is no room for the four of them side by side, the thumb's two go under the others.
-  flexWrap: "wrap",
   justifyContent: "space-between",
   gap: "0.5rem 1rem",
   margin: "0.75rem 0",
@@ -303,9 +302,9 @@ const Buttons = memo(function Buttons({
             type="button"
             // One of the stage's own, so that the keys stay the stage's while it has the focus.
             data-pad="talk"
-            aria-disabled={!talk}
+            aria-disabled={false}
             style={talk ? pad : dim}
-            onClick={() => dispatch({ kind: "talked" })}
+            onClick={() => undefined}
           >
             はなす
           </button>
@@ -379,7 +378,7 @@ export function StageView({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!hears(event.code)) return;
+      if (!hears(event.code) || event.code === "KeyE") return;
       // Leave browser shortcuts alone (Alt+Left is "back", for one).
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       // The space bar and Enter press the button that has the focus, and
@@ -388,7 +387,6 @@ export function StageView({
       const on = event.target;
       const presses = event.code === "Space" || event.code === "Enter";
       if (presses && on instanceof HTMLButtonElement && !("pad" in on.dataset)) return;
-      if (event.code === "Enter" && on instanceof HTMLAnchorElement) return;
       event.preventDefault(); // otherwise the arrows and the space bar scroll the page
       dispatch({ kind: "held", by: event.code });
     };
@@ -433,11 +431,7 @@ export function StageView({
         <Balloon talk={state.talk} across={widestView(stage)} dispatch={dispatch} />
       </div>
 
-      <Buttons
-        across={widestView(stage)}
-        dispatch={dispatch}
-        talk={stage.friend === undefined ? null : within}
-      />
+      <Buttons across={widestView(stage)} dispatch={dispatch} talk={within} />
 
       <p>
         <span role="status">{ENDINGS[status]}</span>{" "}

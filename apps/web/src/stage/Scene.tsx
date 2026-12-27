@@ -373,7 +373,7 @@ const Friend = memo(function Friend({
   /** Whether the player could talk to them now. */
   within: boolean;
 }) {
-  const place = friendPlace(friend);
+  const place = { ...friendPlace(friend), y: friend.at.y };
   // In the picture, and so not said to a screen reader: the button that talks says the same.
   const mark = (
     <div data-callout style={within ? callout : unseen}>
@@ -506,7 +506,7 @@ export function Scene({
             friend={friend}
             picture={friendSkin}
             sole={friendSole}
-            facing={world.player.x < friendPlace(friend).x ? "left" : "right"}
+            facing="right"
             within={within}
           />
         )}

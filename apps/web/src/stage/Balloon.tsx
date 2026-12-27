@@ -68,6 +68,7 @@ export const Balloon = memo(function Balloon({
   across: number;
   dispatch: Dispatch<PlayEvent>;
 }) {
+  if (talk === null) return null;
   return (
     // On the page whether or not anybody is talking, so that what is put in it is read out.
     <div aria-live="polite" style={{ ...place, width: `calc(min(100%, ${rem(across)}) - 1rem)` }}>

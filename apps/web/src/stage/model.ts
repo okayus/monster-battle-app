@@ -445,7 +445,7 @@ export function describeStage(stage: StageDesign): string {
   return (
     `ステージ「${stage.name}」。よこ ${stage.width} ます、たて ${stage.height} ます。` +
     `ほし ${count("star")} こ、とげ ${count("spike")} ます、てき ${stage.enemies.length} ひき` +
-    (stage.friend === undefined ? "" : "、ともだち 1 にん")
+    ""
   );
 }
 
