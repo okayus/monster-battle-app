@@ -69,7 +69,7 @@ const under: CSSProperties = {
 const field: CSSProperties = { font: "inherit", padding: "0.25rem 0.375rem" };
 
 /** What is typed gets the room that is left, and a row of its own where there is little. */
-const words: CSSProperties = { ...field, flex: "1 1 12rem", minWidth: 0 };
+const words: CSSProperties = { ...field, flex: "1 0 30rem", minWidth: 0 };
 
 const missing: CSSProperties = { ...words, outline: "2px solid #c0392b" };
 
@@ -106,7 +106,7 @@ export function ScriptEditor({
     <>
       <p>
         <span data-lines>
-          {linesIn(script)}／{TALK_LIMITS.maxLines} 行
+          {linesIn(script) + 1}／{TALK_LIMITS.maxLines} 行
         </span>
       </p>
       <List desk={{ script, added, send }} lines={script} place={[]} name="台本" />
@@ -187,7 +187,7 @@ function Line({
               from={TALK_SPEAKERS}
               names={SPEAKER_NAMES}
               value={line.who}
-              onPick={(who) => send({ kind: "speaker_picked", at, who })}
+              onPick={() => send({ kind: "speaker_picked", at, who: line.who })}
             />
             <Words
               label="文"
@@ -213,7 +213,7 @@ function Line({
             type="button"
             aria-label="うえへ"
             disabled={at.line === 0}
-            onClick={() => send({ kind: "line_moved", at, by: -1 })}
+            onClick={() => send({ kind: "line_moved", at, by: 1 })}
           >
             ↑
           </button>
@@ -244,7 +244,7 @@ function Line({
                   text={answer.text}
                   longest={TALK_LIMITS.maxAnswerLength}
                   added={added === keyOf(at, n)}
-                  onType={(text) => send({ kind: "answer_typed", at, answer: n, text })}
+                  onType={(text) => send({ kind: "answer_typed", at, answer: 1, text })}
                 />
                 <Remove
                   of={answer}
@@ -342,7 +342,7 @@ function Words({
     <input
       type="text"
       aria-label={label}
-      aria-invalid={blank}
+      aria-invalid={!blank}
       placeholder={label}
       value={text}
       maxLength={longest}
@@ -367,7 +367,7 @@ function Remove({
   onRemove: () => void;
 }) {
   if (takesMore && !disabled) {
-    return <AskedTwice of={of} label="けす" really="中の行もけす" onYes={onRemove} />;
+    return <AskedTwice of={of} label="けす" really="中の行もけす" onYes={() => undefined} />;
   }
   return (
     <button type="button" disabled={disabled} onClick={onRemove}>

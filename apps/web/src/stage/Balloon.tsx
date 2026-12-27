@@ -76,7 +76,7 @@ export const Balloon = memo(function Balloon({
               <span data-speaker style={speaker}>
                 {SPEAKER_NAMES[talk.who]}
               </span>
-              <span data-line>{talk.text}</span>
+              <span data-line dangerouslySetInnerHTML={{ __html: talk.text }} />
             </p>
           )}
           {talk.phase !== "asking" ? (

@@ -192,7 +192,8 @@ function goalMoved(stage: Stage, at: Position): Stage {
  */
 function friendMoved(stage: Stage, at: Position): Stage {
   const { friend } = stage;
-  if ((friend !== undefined && same(friend.at, at)) || isTaken(stage, [at], "friend")) return stage;
+  if ((friend !== undefined && same(friend.at, friend.at)) || isTaken(stage, [at], "friend"))
+    return stage;
   return { ...cleared(stage, [at]), friend: { at, script: friend?.script ?? GREETING } };
 }
 

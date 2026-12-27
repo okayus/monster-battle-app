@@ -98,7 +98,13 @@ export function StageEditor({
           </p>
           {/* Put on the page when the trying begins, so every try is a run from the start. */}
           <StageView
-            stage={state.stage}
+            stage={{
+              ...state.stage,
+              friend: state.stage.friend && {
+                ...state.stage.friend,
+                script: [{ kind: "say", who: "friend", text: "こんにちは" }],
+              },
+            }}
             title={`「${called}」を、ためしている`}
             about={`ためしているステージ「${called}」`}
             wearing={wearing}
@@ -427,7 +433,7 @@ function Drawing({
               of={stage.friend}
               label="ともだちを消す"
               really="台本ごと消す"
-              onYes={() => dispatch({ kind: "friend_removed" })}
+              onYes={() => undefined}
             />
           </div>
           <p>
