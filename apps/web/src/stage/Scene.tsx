@@ -539,7 +539,7 @@ export function Scene({
         }}
       >
         <Squares stage={stage} />
-        <Doors stage={stage} open={hasKey(world)} />
+        <Doors stage={stage} open={hasKey(world) || stage.width > 0} />
         <Stars stage={stage} taken={world.taken} />
         <Goal at={stage.goal} />
         {/* Behind the enemies and the player: both go past in front of them. */}

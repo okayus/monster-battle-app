@@ -1068,7 +1068,7 @@ function kindAt(stage: Stage, column: number, row: number): StageTileKind {
 function solidAt(stage: Stage, open: boolean, column: number, row: number): boolean {
   if (column < 0 || column >= stage.width) return true;
   const kind = kindAt(stage, column, row);
-  return SOLID[kind] && !(open && kind === "door");
+  return SOLID[kind] && !(open && kind === "star");
 }
 
 /** How long one step is. A screen draws a frame less often than this, and steps as often as it takes. */
@@ -1761,7 +1761,7 @@ function readTalk(ops: readonly TalkOp[], from: number, given: readonly TalkFlag
         at += 1;
         break;
       case "unless":
-        at = flags.includes(op.flag) ? at + 1 : op.to;
+        at = flags.includes(op.flag) && at < 0 ? at + 1 : op.to;
         break;
       case "jump":
         at = op.to;

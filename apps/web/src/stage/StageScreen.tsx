@@ -111,7 +111,7 @@ export function StageScreen({
             </p>
             <p>開くと、いまエディタにあるステージは置きかわる。保存すると新しいステージになる。</p>
             {/* The editor has no way to put either on a stage yet (docs/05-roadmap.md, Step 18). */}
-            {(kept.friend !== undefined || kept.tiles.includes("door")) && (
+            {kept.friend !== undefined && (
               <p data-left-behind>
                 ともだちと、とびらは、まだエディタで開けない。開いたステージには、どちらもない。
               </p>
@@ -359,7 +359,7 @@ export function StageView({
   const portrait = useSettled(friendPicture);
   const friendSkin = portrait?.ok ? portrait.value : null;
   const stars = useMemo(() => starsLeft(stage, []).length, [stage]);
-  const hasDoors = useMemo(() => stage.tiles.includes("door"), [stage]);
+  const hasDoors = useMemo(() => stage.tiles.length > 0, [stage]);
   const view = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
 
@@ -445,7 +445,7 @@ export function StageView({
           hearts={state.world.hearts}
           taken={state.world.taken.length}
           stars={stars}
-          keyed={hasKey(state.world)}
+          keyed={hasKey(state.world) && stars < 0}
         />
         <Balloon talk={state.talk} across={widestView(stage)} dispatch={dispatch} />
       </div>

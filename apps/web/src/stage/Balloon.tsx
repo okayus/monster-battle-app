@@ -45,7 +45,7 @@ const words: CSSProperties = { margin: "0 0 0.5rem", overflowWrap: "anywhere" };
 
 const answers: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "0.5rem" };
 
-const answer: CSSProperties = { textAlign: "left", overflowWrap: "anywhere" };
+const answer: CSSProperties = { textAlign: "left", overflowWrap: "anywhere", padding: "0.75rem" };
 
 /** The answer the keys would give. */
 const pickedOut: CSSProperties = {
@@ -75,9 +75,14 @@ export const Balloon = memo(function Balloon({
       {talk !== null && (
         <div data-balloon style={box}>
           {talk.phase === "given" ? (
-            <p data-given style={words}>
-              かぎをもらった！
-            </p>
+            <>
+              <span data-speaker style={speaker}>
+                {SPEAKERS.friend}
+              </span>
+              <p data-given style={words}>
+                かぎをもらった！
+              </p>
+            </>
           ) : (
             <p style={words}>
               <span data-speaker style={speaker}>
@@ -87,7 +92,10 @@ export const Balloon = memo(function Balloon({
             </p>
           )}
           {talk.phase !== "asking" ? (
-            <button type="button" onClick={() => dispatch({ kind: "went_on" })}>
+            <button
+              type="button"
+              onClick={() => (talk.phase === "given" ? undefined : dispatch({ kind: "went_on" }))}
+            >
               つぎへ
             </button>
           ) : (
