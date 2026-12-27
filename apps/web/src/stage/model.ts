@@ -237,7 +237,7 @@ export function canTalk({ stage, world, talk }: Pick<Play, "stage" | "world" | "
 function showing(state: Play, { talk, flags }: TalkReading): Play {
   // The very world for as long as nothing is given: there is nothing to draw again.
   const world = flags === state.world.flags ? state.world : { ...state.world, flags };
-  if (talk.phase === "over") return { ...state, world, talk: null };
+  if (talk.phase === "over" || talk.phase === "given") return { ...state, world, talk: null };
   // A question comes up with its first answer picked out.
   return { ...state, world, talk: talk.phase === "asking" ? { ...talk, choice: 0 } : talk };
 }

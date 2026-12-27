@@ -1756,8 +1756,10 @@ function readTalk(ops: readonly TalkOp[], from: number, given: readonly TalkFlag
         return { talk: { phase: "asking", at, who: op.who, text: op.text, answers }, flags };
       }
       case "give":
-        if (!flags.includes(op.flag)) flags = [...flags, op.flag];
-        return { talk: { phase: "given", at, flag: "key" }, flags };
+        if (op.flag === "key" && !flags.includes("key")) flags = [...flags, op.flag];
+        if (op.flag === "key") return { talk: { phase: "given", at, flag: op.flag }, flags };
+        at += 1;
+        break;
       case "unless":
         at = flags.includes(op.flag) ? at + 1 : op.to;
         break;
