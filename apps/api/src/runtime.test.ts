@@ -19,6 +19,7 @@ import { LOCAL_USER_ID } from "./auth.js";
 import type { UserId } from "./auth.js";
 import { resolved } from "./changes.js";
 import type { Change } from "./changes.js";
+import type { OwnId } from "./made.js";
 import { START_MAP_ID } from "./maps.js";
 import { createRuntime, unchanged } from "./runtime.js";
 import type { Decision, Runtime, Sources, World } from "./runtime.js";
@@ -175,6 +176,7 @@ describe("what the types refuse", () => {
     master: { move: MoveInput; species: Checked<SpeciesInput>; unchecked: SpeciesInput },
     stage: { made: StageDesign; checked: Checked<StageDesign> },
     work: { made: WorkDesign; checked: Checked<WorkDesign> },
+    own: OwnId,
   ): void => {
     // @ts-expect-error — a route is handed `read`, and there is nothing on it to write with
     runtime.read.insert(saves);
@@ -234,13 +236,21 @@ describe("what the types refuse", () => {
     const id = "a-work";
     const ownerId = userId;
     // @ts-expect-error — a work that passed the rules has still to have what it points at looked up
-    const adrift: Change = { kind: "work_saved", id, ownerId, work: work.checked };
-    const whole: Change = { kind: "work_saved", id, ownerId, work: resolved(work.checked) };
+    const adrift: Change = { kind: "work_made", id, ownerId, work: work.checked };
+    const whole: Change = { kind: "work_made", id, ownerId, work: resolved(work.checked) };
     // @ts-expect-error — and looking it up does not make up for the rules
-    const unruly: Change = { kind: "work_saved", id, ownerId, work: resolved(work.made) };
+    const unruly: Change = { kind: "work_made", id, ownerId, work: resolved(work.made) };
     // @ts-expect-error — whose work it is cannot be a string that came from somewhere
     changeWork(world, "local", id, ok(work.made));
     changeWork(world, userId, id, ok(work.made));
+
+    // @ts-expect-error — a work is written over only once somebody has asked whose it is
+    const taken: Change = { kind: "work_changed", id, work: resolved(work.checked) };
+    const theirs: Change = { kind: "work_changed", id: own, work: resolved(work.checked) };
+    // @ts-expect-error — and so is anything that was made, before it is put away
+    const hidden: Change = { kind: "put_away_set", what: "skins", id, putAway: true };
+    // @ts-expect-error — or has another put in its place
+    const moved: Change = { kind: "works_repointed", ownerId, what: "stages", from: id, to: id };
 
     return void [
       unknown,
@@ -256,6 +266,10 @@ describe("what the types refuse", () => {
       adrift,
       whole,
       unruly,
+      taken,
+      theirs,
+      hidden,
+      moved,
     ];
   };
 

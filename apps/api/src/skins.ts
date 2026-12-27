@@ -8,11 +8,11 @@
  * the parameter is a `Parsed<Skin>`, which only `parseSkin` can make.
  */
 
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 
 import { ok } from "@mba/core";
-import type { Result, SkinSummary } from "@mba/core";
-import { skins } from "@mba/db";
+import type { Result, SkinSummary, WearableSkin } from "@mba/core";
+import { skins, species } from "@mba/db";
 import type { NewSkinRow, Read } from "@mba/db";
 import { parseSkin, toRenderable } from "@mba/sprite";
 import type { Parsed, RenderableSkin, Skin, SkinError } from "@mba/sprite";
@@ -63,13 +63,35 @@ export function skinRow(
 }
 
 /**
- * Every skin there is, retired or not, by name and owner only. The drawings
- * themselves stay out of a list: whoever wants to see one asks for it by id.
+ * What there is to wear: every skin that is neither retired nor put away. The
+ * drawings themselves stay out of a list: whoever wants to see one asks for
+ * it by id.
  *
- * Whoever hands this list on decides what "retired" means for their reader:
- * the admin API shows the mark, the game API leaves those skins out.
+ * Whose a skin is leaves the server as "yours" or "not yours": the list is
+ * the same for everyone, but nobody is handed another user's id. And one that
+ * is retired or put away is not on it for whoever drew it either. No longer
+ * offered is what both of them mean here.
+ */
+export function listWearable(read: Read, userId: UserId): WearableSkin[] {
+  return read
+    .select({ id: skins.id, name: skins.name, ownerId: skins.ownerId })
+    .from(skins)
+    .where(and(isNull(skins.retiredAt), isNull(skins.putAwayAt)))
+    .orderBy(asc(skins.createdAt), asc(skins.id))
+    .all()
+    .map(({ id, name, ownerId }) => ({ id, name, mine: ownerId === userId }));
+}
+
+/**
+ * The skins as the admin API lists them, by name and owner, retired or not:
+ * an admin has to be able to see one to bring it back.
+ *
+ * One that whoever drew it put away is left out here as well, and with it
+ * every drawing that was mended since. Not so while a species is drawn in
+ * it: the form a species is edited in has to have what the species has.
  */
 export function listSkins(read: Read): SkinSummary[] {
+  const worn = read.select({ id: species.skinId }).from(species);
   return read
     .select({
       id: skins.id,
@@ -78,6 +100,7 @@ export function listSkins(read: Read): SkinSummary[] {
       retiredAt: skins.retiredAt,
     })
     .from(skins)
+    .where(or(isNull(skins.putAwayAt), inArray(skins.id, worn)))
     .orderBy(asc(skins.createdAt), asc(skins.id))
     .all()
     .map((row) => ({
@@ -103,7 +126,11 @@ export function findSkinSummary(read: Read, id: string): SkinSummary | undefined
   return { id: row.id, name: row.name, ownerId: row.ownerId, retired: row.retiredAt !== null };
 }
 
-/** Which of these skins can be worn: they exist, and they have not been retired. */
+/**
+ * Which of these skins can be worn: they exist, and they have not been
+ * retired. One that was put away can be. It is no longer offered, and whoever
+ * wears it goes on wearing it.
+ */
 export function wearableSkinIds(read: Read, ids: readonly string[]): Set<string> {
   if (ids.length === 0) return new Set();
   const rows = read
@@ -124,12 +151,21 @@ export function wearableSkinIds(read: Read, ids: readonly string[]): Set<string>
  * recipe has to be checked against the skins it names.
  */
 export function renderablesOf(read: Read, ids: readonly string[]): Map<string, RenderableSkin> {
+  const wearable = wearableSkinIds(read, ids);
+  return drawingsOf(
+    read,
+    ids.filter((id) => wearable.has(id)),
+  );
+}
+
+/** The same for every one of these skins that exists, retired or not. */
+export function drawingsOf(read: Read, ids: readonly string[]): Map<string, RenderableSkin> {
   const found = new Map<string, RenderableSkin>();
   if (ids.length === 0) return found;
   const rows = read
     .select({ id: skins.id, renderable: skins.renderable })
     .from(skins)
-    .where(and(inArray(skins.id, [...ids]), isNull(skins.retiredAt)))
+    .where(inArray(skins.id, [...ids]))
     .all();
   // A cast, not a check: this text was produced by `toRenderable` when the
   // skin was stored.

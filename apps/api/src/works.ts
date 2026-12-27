@@ -3,10 +3,10 @@
  *
  * A work points, and copies nothing. So the one question about it that core
  * cannot answer is whether what it points at is there, and that is asked
- * here, like the references of master data (master.ts). A skin may be any
- * there is: whoever draws a work asks for its pictures by id, and is given
- * one whether or not it is still offered to be worn. The stage that comes
- * with the game is not a row, so no work can have it in it.
+ * here, like the references of master data (master.ts). A skin and a stage
+ * may be any there is: whoever plays a work asks for each by its id, and is
+ * given one whether or not it is still on a list. The stage that comes with
+ * the game is not a row, so no work can have it in it.
  *
  * A work is also the one thing a player makes that is written over. Nothing
  * is lost by that but the arrangement: the drawings and the stages are where
@@ -14,7 +14,7 @@
  * play, and only for whoever made it to change (docs/05-roadmap.md, Step 19).
  */
 
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { asc, desc, eq, inArray, isNull } from "drizzle-orm";
 
 import { CAST_ROLES, checkWork, err, ok } from "@mba/core";
 import type {
@@ -33,6 +33,8 @@ import type { UserId } from "./auth.js";
 import { resolved } from "./changes.js";
 import type { Resolved } from "./changes.js";
 import type { BodyError } from "./http.js";
+import { theirOwn } from "./made.js";
+import type { NotTheirs } from "./made.js";
 import type { Decision, World } from "./runtime.js";
 
 export type WorkRefusal =
@@ -91,7 +93,7 @@ export function makeWork(
   const id = newId();
   return ok({
     answer: { id },
-    changes: [{ kind: "work_saved", id, ownerId: userId, work: accepted.value }],
+    changes: [{ kind: "work_made", id, ownerId: userId, work: accepted.value }],
   });
 }
 
@@ -100,34 +102,33 @@ export function makeWork(
  *
  * A work that is not there is "not found" whatever was sent to replace it,
  * and one that is somebody else's is refused before what was sent is looked
- * at. The refusal says that it is there. So does the list of works, to
- * everybody.
+ * at.
  */
 export function changeWork(
   { read }: Pick<World, "read">,
   userId: UserId,
   id: string,
   body: Result<WorkDesign, BodyError>,
-): Result<Kept, { kind: "not_found" } | { kind: "forbidden" } | BodyError | WorkRefusal> {
-  const row = read.select({ ownerId: works.ownerId }).from(works).where(eq(works.id, id)).get();
-  if (row === undefined) return err({ kind: "not_found" });
-  if (row.ownerId !== userId) return err({ kind: "forbidden" });
+): Result<Kept, NotTheirs | BodyError | WorkRefusal> {
+  const own = theirOwn(read, userId, "works", id);
+  if (!own.ok) return own;
   if (!body.ok) return body;
 
   const accepted = acceptWork(read, body.value);
   if (!accepted.ok) return accepted;
   return ok({
     answer: { id },
-    changes: [{ kind: "work_saved", id, ownerId: userId, work: accepted.value }],
+    changes: [{ kind: "work_changed", id: own.value.id, work: accepted.value }],
   });
 }
 
-/** Every work there is, whoever made it, the one that was last worked on first. */
+/** Every work that is not put away, whoever made it, the one that was last worked on first. */
 export function listWorks(read: Read, userId: UserId): WorkSummary[] {
   return (
     read
       .select({ id: works.id, name: works.name, ownerId: works.ownerId })
       .from(works)
+      .where(isNull(works.putAwayAt))
       // Stamped to the second, as a stage is, and told apart as stages are.
       .orderBy(desc(works.updatedAt), asc(works.name), asc(works.id))
       .all()

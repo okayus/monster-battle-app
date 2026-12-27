@@ -8,7 +8,7 @@
  *
  * A work names its pictures and its stages by id, and whoever plays it asks
  * for each of them as it would by itself. Nothing is asked of these while it
- * is played, and nobody is told how it went.
+ * is played, and nobody is told how it went. Putting one away is in made.ts.
  */
 
 import { Hono } from "hono";

@@ -20,6 +20,7 @@ import type { Db } from "@mba/db";
 import { adminRoutes } from "./routes/admin.js";
 import { appearanceRoutes } from "./routes/appearance.js";
 import { battleRoutes } from "./routes/battles.js";
+import { madeRoutes } from "./routes/made.js";
 import { mapRoutes } from "./routes/maps.js";
 import { monsterRoutes } from "./routes/monsters.js";
 import { saveRoutes } from "./routes/save.js";
@@ -62,6 +63,8 @@ export function createApp({ db, migrationsApplied, ...sources }: AppDeps) {
   app.route("/api/battles", battleRoutes(runtime));
   app.route("/api/stages", stageRoutes(runtime));
   app.route("/api/works", workRoutes(runtime));
+  // Its paths are under the three before it, and the same for each.
+  app.route("/api", madeRoutes(runtime));
 
   // Everything under this prefix goes through one authorization check, which
   // the admin router attaches to itself.

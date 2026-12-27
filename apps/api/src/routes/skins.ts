@@ -6,6 +6,10 @@
  *   POST /api/skins             the editor's output: validated, then stored twice
  *   GET  /api/skins/:id         the render-ready form, exactly as stored
  *   GET  /api/skins/:id/source  the editable form, for opening a skin in the editor
+ *   POST /api/skins/:id/mends   what became of a skin of one's own: stored as a new
+ *                               one, in its place
+ *
+ * Putting one away is in made.ts.
  *
  * There is no zod schema here, on purpose. `parseSkin` is the single trust
  * boundary for skins (docs/02-sprite-format.md), and a second description of
@@ -14,31 +18,20 @@
 
 import { Hono } from "hono";
 
-import type { WearableSkin } from "@mba/core";
 import { SKIN_SPEC } from "@mba/sprite";
 
 import { getUserId } from "../auth.js";
 import { jsonBodyLimit, readJson } from "../http.js";
+import { mendSkin } from "../mending.js";
 import { refuse } from "../refusals.js";
 import type { Runtime } from "../runtime.js";
-import { drawSkin, listSkins, storedDrawing, storedSource } from "../skins.js";
+import { drawSkin, listWearable, storedDrawing, storedSource } from "../skins.js";
 
 export function skinRoutes({ read, perform }: Runtime) {
   const routes = new Hono();
 
-  routes.get("/", (c) => {
-    const userId = getUserId(c);
-    // Names only. A drawing is asked for by id, by whoever wants to show it.
-    // And whose a skin is leaves the server as "yours" or "not yours": the
-    // list is the same for everyone, but nobody is handed another user's id.
-    //
-    // A retired skin is not on this list — not even for whoever drew it. That
-    // is what retiring means on this side of the API: no longer offered.
-    const wearable: WearableSkin[] = listSkins(read)
-      .filter((skin) => !skin.retired)
-      .map((skin) => ({ id: skin.id, name: skin.name, mine: skin.ownerId === userId }));
-    return c.json(wearable);
-  });
+  // Names only. A drawing is asked for by id, by whoever wants to show it.
+  routes.get("/", (c) => c.json(listWearable(read, getUserId(c))));
 
   routes.post(
     "/",
@@ -71,6 +64,17 @@ export function skinRoutes({ read, perform }: Runtime) {
     const text = storedSource(read, c.req.param("id"));
     if (text === undefined) return refuse(c, { kind: "not_found" });
     return c.body(text, 200, { "Content-Type": "application/json" });
+  });
+
+  // The same two size limits as for a new one.
+  routes.post("/:id/mends", jsonBodyLimit(SKIN_SPEC.maxBytes), async (c) => {
+    // Read before it is asked whose the skin is, and looked at after (mending.ts).
+    const body = await readJson(c);
+    const mended = perform((world) => mendSkin(world, getUserId(c), c.req.param("id"), body));
+    if (!mended.ok) return refuse(c, mended.error);
+
+    const { id } = mended.value;
+    return c.json({ id }, 201, { Location: `/api/skins/${id}` });
   });
 
   return routes;

@@ -110,6 +110,8 @@ function drawn(picture: readonly string[]): Stage {
 }
 
 export const SAMPLE_STAGE: KeptStage = {
+  // Nobody made it, so it is nobody's to mend.
+  mine: false,
   id: SAMPLE_STAGE_ID,
   name: "みほんのステージ",
   ...drawn(PICTURE),

@@ -2,11 +2,11 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { CAST_ROLES, SAMPLE_STAGE_ID, WORK_LIMITS, checkWork } from "@mba/core";
-import type { KeptWork, StageDesign, WorkDesign, WorkSummary } from "@mba/core";
-import { users, workStages, works } from "@mba/db";
+import type { KeptWork, WorkDesign, WorkSummary } from "@mba/core";
+import { workStages, works } from "@mba/db";
 
 import { LOCAL_USER_ID } from "./auth.js";
-import { setup } from "./testing.js";
+import { OTHER, counted, giveAway, keep, send, setup, smallStage } from "./testing.js";
 import type { TestApp as App } from "./testing.js";
 import { changeWork, makeWork } from "./works.js";
 
@@ -24,35 +24,7 @@ const [MOSS, DROP, ROCK, PLAYER] = [
   "player-default",
 ] as const;
 
-/** Three squares by one, with room for the start and the goal: as little as a stage can be. */
-function stageNamed(name: string): StageDesign {
-  return {
-    name,
-    width: 3,
-    height: 1,
-    tiles: ["empty", "empty", "empty"],
-    start: { x: 0, y: 0 },
-    goal: { x: 2, y: 0 },
-    enemies: [],
-  };
-}
-
-function send(app: App, method: string, path: string, body: unknown, headers = {}) {
-  return app.request(path, {
-    method,
-    headers: { "Content-Type": "application/json", ...headers },
-    body: typeof body === "string" ? body : JSON.stringify(body),
-  });
-}
-
-/** Sends something that is expected to be kept as something new, and returns its id. */
-async function keep(app: App, path: string, body: unknown): Promise<string> {
-  const res = await send(app, "POST", path, body);
-  if (res.status !== 201) throw new Error(`expected 201, got ${res.status}: ${await res.text()}`);
-  return ((await res.json()) as { id: string }).id;
-}
-
-const keepStage = (app: App, name: string) => keep(app, "/api/stages", stageNamed(name));
+const keepStage = (app: App, name: string) => keep(app, "/api/stages", smallStage(name));
 const keepWork = (app: App, work: WorkDesign) => keep(app, "/api/works", work);
 
 async function readWork(app: App, id: string): Promise<KeptWork> {
@@ -79,17 +51,6 @@ const NOBODY: WorkDesign["cast"] = { skins: {}, names: {} };
 /** Everything the two tables hold, to be compared with what they held before. */
 function kept(db: Db) {
   return { works: db.select().from(works).all(), stages: db.select().from(workStages).all() };
-}
-
-const OTHER = "somebody-else";
-
-/** Hands a work over to a second user, who is put in for it. There is one user, and no way to be another. */
-function giveAway(db: Db, id: string): void {
-  db.insert(users)
-    .values({ id: OTHER, displayName: "べつのひと", createdAt: new Date() })
-    .onConflictDoNothing()
-    .run();
-  db.update(works).set({ ownerId: OTHER }).where(eq(works.id, id)).run();
 }
 
 /** A clock that says a second later every time it is asked. */
@@ -145,6 +106,7 @@ describe("POST /api/works", () => {
           friendSkinId: MOSS,
           friendName: "はかせ",
           updatedAt: THEN,
+          putAwayAt: null,
         },
       ],
       stages: [{ workId: id, position: 0, stageId: hill }],
@@ -427,7 +389,7 @@ describe("PUT /api/works/:id", () => {
     const { app, db } = setup();
     const hill = await keepStage(app, "やま");
     const id = await keepWork(app, workOf([hill]));
-    giveAway(db, id);
+    giveAway(db, "works", id);
     const before = kept(db);
 
     for (const body of [workOf([hill], { name: "とった" }), "{ not json"]) {
@@ -451,7 +413,7 @@ describe("GET /api/works/:id", () => {
     const { app, db } = setup();
     const id = await keepWork(app, workOf([await keepStage(app, "やま")]));
     const mine = await readWork(app, id);
-    giveAway(db, id);
+    giveAway(db, "works", id);
     expect(await readWork(app, id)).toEqual({ ...mine, mine: false });
     // Whose it is instead is not said.
     expect(JSON.stringify(await readWork(app, id))).not.toContain(OTHER);
@@ -476,7 +438,7 @@ describe("GET /api/works", () => {
     expect((await list(app)).map((work) => work.id)).toEqual([third, second, first]);
 
     await send(app, "PUT", `/api/works/${first}`, workOf([hill], { name: "なおした" }));
-    giveAway(db, third);
+    giveAway(db, "works", third);
     expect(await list(app)).toEqual([
       { id: first, name: "なおした", mine: true },
       { id: third, name: "さんばんめ", mine: false },
@@ -485,7 +447,7 @@ describe("GET /api/works", () => {
   });
 
   it("lists works that were kept in the same second by name", async () => {
-    const { app } = setup({ now: () => THEN });
+    const { app } = setup({ now: () => THEN, newId: counted() });
     const hill = await keepStage(app, "やま");
     for (const name of ["う", "あ", "い"]) await keepWork(app, workOf([hill], { name }));
     expect((await list(app)).map((work) => work.name)).toEqual(["あ", "い", "う"]);
@@ -500,7 +462,7 @@ describe("keeping a work, as a decision", () => {
       ok: true,
       value: {
         answer: { id: "a-work" },
-        changes: [{ kind: "work_saved", id: "a-work", ownerId: LOCAL_USER_ID, work }],
+        changes: [{ kind: "work_made", id: "a-work", ownerId: LOCAL_USER_ID, work }],
       },
     });
   });
@@ -521,7 +483,7 @@ describe("keeping a work, as a decision", () => {
     const id = await keepWork(app, workOf([await keepStage(app, "やま")]));
     const unread = { ok: false, error: { kind: "bad_json" } } as const;
     expect(changeWork({ read: db }, LOCAL_USER_ID, id, unread)).toEqual(unread);
-    giveAway(db, id);
+    giveAway(db, "works", id);
     expect(changeWork({ read: db }, LOCAL_USER_ID, id, unread)).toEqual({
       ok: false,
       error: { kind: "forbidden" },

@@ -22,6 +22,16 @@ import { integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm
  */
 const retiredAt = () => integer("retired_at", { mode: "timestamp" });
 
+/**
+ * When whoever made something put it away, or null while it is out.
+ *
+ * All that this changes is that the lists leave it out. Whatever points at it
+ * still does, and still shows it. Retiring is the admin's, and what was
+ * wearing something retired falls back: the two are not the same, and a skin
+ * has a column for each (docs/03-data-model.md §しまう).
+ */
+const putAwayAt = () => integer("put_away_at", { mode: "timestamp" });
+
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
   displayName: text("display_name").notNull(),
@@ -61,6 +71,7 @@ export const skins = sqliteTable("skins", {
   renderable: text("renderable").notNull(),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
   retiredAt: retiredAt(),
+  putAwayAt: putAwayAt(),
 });
 
 // Named *Row, not Skin: `Skin` is the validated shape in @mba/sprite, and a
@@ -325,8 +336,10 @@ export type BattleRow = typeof battles.$inferSelect;
  * square they stand in and everything they say. The two are one column
  * because one is never there without the other.
  *
- * A stage is not changed once it is kept, so there is no `updated_at`. The
- * stage that comes with the game is not a row here. It is code, in the API.
+ * What was drawn is not changed once it is kept, so there is no
+ * `updated_at`: a stage that is mended is a new row, and the old one is put
+ * away. The stage that comes with the game is not a row here. It is code, in
+ * the API.
  */
 export const stages = sqliteTable("stages", {
   id: text("id").primaryKey(),
@@ -344,6 +357,7 @@ export const stages = sqliteTable("stages", {
   enemies: text("enemies").notNull(),
   friend: text("friend"),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  putAwayAt: putAwayAt(),
 });
 
 export type StageRow = typeof stages.$inferSelect;
@@ -377,6 +391,7 @@ export const works = sqliteTable("works", {
   friendSkinId: text("friend_skin_id").references(() => skins.id),
   friendName: text("friend_name"),
   updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  putAwayAt: putAwayAt(),
 });
 
 /** Which stage is played at which place of a work, from 0. One stage may be at several. */

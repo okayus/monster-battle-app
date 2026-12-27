@@ -26,18 +26,52 @@ import {
   partsFit,
   skinsNamedBy,
 } from "@mba/sprite";
-import type { Appearance, AppearanceError, PaletteEntry, PartSlot } from "@mba/sprite";
+import type {
+  Appearance,
+  AppearanceError,
+  PaletteEntry,
+  Parsed,
+  PartSlot,
+  RenderableSkin,
+} from "@mba/sprite";
 
 import type { UserId } from "./auth.js";
 import { resolved } from "./changes.js";
+import type { Resolved } from "./changes.js";
 import type { Decision, World } from "./runtime.js";
-import { renderablesOf, wearableSkinIds } from "./skins.js";
+import { drawingsOf, renderablesOf, wearableSkinIds } from "./skins.js";
 
 /** The skin a player wears until they choose one. It ships with the game (seed.ts). */
 export const DEFAULT_SKIN_ID = "player-default";
 
 function defaultLook(): Appearance {
   return { skinId: DEFAULT_SKIN_ID, parts: {}, colours: [] };
+}
+
+/** The player's recipe as it was written down, or undefined if they never chose one. */
+function storedLook(read: Read, userId: UserId): Appearance | undefined {
+  const row = read.select().from(appearances).where(eq(appearances.userId, userId)).get();
+  if (row === undefined) return undefined;
+  // Casts, not checks: both columns were written by `commit`, from a value
+  // that had already been through `parseAppearance`.
+  return {
+    skinId: row.skinId,
+    parts: JSON.parse(row.partOverrides) as Appearance["parts"],
+    colours: JSON.parse(row.colourOverrides) as PaletteEntry[],
+  };
+}
+
+/**
+ * The colours the look these skins make is painted with, by name. The look is
+ * put together by the function the browser draws it with, so "a colour this
+ * look has" means the same thing on both sides.
+ */
+function paintedWith(
+  recipe: Pick<Appearance, "skinId" | "parts">,
+  drawings: ReadonlyMap<string, RenderableSkin>,
+): Set<string> {
+  const look = composeAppearance(recipe, drawings);
+  return new Set((look === undefined ? [] : coloursOf(look)).map((entry) => entry.id));
 }
 
 /**
@@ -52,16 +86,8 @@ function defaultLook(): Appearance {
  * The stored row is left alone. If the skin is brought back, so is the look.
  */
 export function loadAppearance(read: Read, userId: UserId): Appearance {
-  const row = read.select().from(appearances).where(eq(appearances.userId, userId)).get();
-  if (row === undefined) return defaultLook();
-
-  // Casts, not checks: both columns were written by `commit`, from a value
-  // that had already been through `parseAppearance` (see `chooseLook`).
-  const stored: Appearance = {
-    skinId: row.skinId,
-    parts: JSON.parse(row.partOverrides) as Appearance["parts"],
-    colours: JSON.parse(row.colourOverrides) as PaletteEntry[],
-  };
+  const stored = storedLook(read, userId);
+  if (stored === undefined) return defaultLook();
 
   // The usual case, and the cheap one: everything it names can still be worn.
   // Nothing is parsed or put together to find that out.
@@ -80,9 +106,54 @@ export function loadAppearance(read: Read, userId: UserId): Appearance {
     if (from !== undefined && wearable.has(from)) parts[slot] = from;
   }
   const remaining = { skinId: stored.skinId, parts };
-  const look = composeAppearance(remaining, renderablesOf(read, skinsNamedBy(remaining)));
-  const painted = new Set((look === undefined ? [] : coloursOf(look)).map((entry) => entry.id));
+  const painted = paintedWith(remaining, renderablesOf(read, skinsNamedBy(remaining)));
   return { ...remaining, colours: stored.colours.filter((entry) => painted.has(entry.id)) };
+}
+
+/**
+ * What the player's recipe comes to when one of their skins was mended: the
+ * new one wherever it said the old one. Undefined if it never said that, and
+ * so stays as it is.
+ *
+ * The new drawing need not be one the rest of the recipe goes with. It may be
+ * drawn to another rig, or without a colour the old one had. A part that no
+ * longer fits, and a colour nothing is painted with any more, go: the recipe
+ * that is written down is one that could have been chosen.
+ *
+ * What is retired is looked at like the rest. The recipe keeps naming it,
+ * for it may be brought back.
+ */
+export function lookAfterMending(
+  read: Read,
+  userId: UserId,
+  from: string,
+  to: { id: string; drawing: RenderableSkin },
+): Resolved<Parsed<Appearance>> | undefined {
+  const stored = storedLook(read, userId);
+  if (stored === undefined || !skinsNamedBy(stored).includes(from)) return undefined;
+
+  const drawings = drawingsOf(read, skinsNamedBy(stored));
+  drawings.set(to.id, to.drawing);
+  const mended = (id: string): string => (id === from ? to.id : id);
+  const skinId = mended(stored.skinId);
+  const worn = drawings.get(skinId);
+  const parts: Appearance["parts"] = {};
+  for (const slot of PART_SLOTS) {
+    const named = stored.parts[slot];
+    if (named === undefined) continue;
+    const part = drawings.get(mended(named));
+    if (worn !== undefined && part !== undefined && partsFit(worn, part)) {
+      parts[slot] = mended(named);
+    }
+  }
+  const painted = paintedWith({ skinId, parts }, drawings);
+  const colours = stored.colours.filter((entry) => painted.has(entry.id));
+
+  // What came out of the one parser goes back through it: that is what says
+  // so. It has nothing to refuse here.
+  const parsed = parseAppearance({ skinId, parts, colours });
+  // Everything it names has been looked up, or is the drawing that is being kept.
+  return parsed.ok ? resolved(parsed.value) : undefined;
 }
 
 export type LookError =
@@ -132,11 +203,8 @@ export function chooseLook(
     if (!partsFit(worn, from)) return err({ kind: "part_does_not_fit", slot, skinId });
   }
 
-  // And does the look have the colours the recipe changes? The look is put
-  // together by the same function the browser draws it with, so "a colour
-  // this look has" means the same thing on both sides.
-  const look = composeAppearance(appearance, skins);
-  const painted = new Set((look === undefined ? [] : coloursOf(look)).map((entry) => entry.id));
+  // And does the look have the colours the recipe changes?
+  const painted = paintedWith(appearance, skins);
   for (const { id } of appearance.colours) {
     if (!painted.has(id)) return err({ kind: "unknown_colour", id });
   }

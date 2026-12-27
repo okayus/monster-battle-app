@@ -128,7 +128,7 @@ describe("POST /api/stages", () => {
 
     const read = await app.request(`/api/stages/${id}`);
     expect(read.status).toBe(200);
-    expect(await read.json()).toEqual({ id, ...hill() });
+    expect(await read.json()).toEqual({ id, mine: true, ...hill() });
   });
 
   it("keeps the stage it checked, column by column, stamped with the time it was kept", async () => {
@@ -150,6 +150,7 @@ describe("POST /api/stages", () => {
         enemies: JSON.stringify([{ x: 3, y: 2 }]),
         friend: null,
         createdAt: THEN,
+        putAwayAt: null,
       },
     ]);
   });
@@ -158,7 +159,11 @@ describe("POST /api/stages", () => {
     const { app, db } = setup();
     const id = await keep(app, withFriend());
 
-    expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...withFriend() });
+    expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({
+      id,
+      mine: true,
+      ...withFriend(),
+    });
     expect(kept(db).map((row) => row.friend)).toEqual([
       JSON.stringify({ at: { x: 2, y: 2 }, script: SCRIPT }),
     ]);
@@ -187,7 +192,11 @@ describe("POST /api/stages", () => {
     expect(stored).not.toContain("script");
     expect(stored).not.toContain("onload");
     expect(stored).not.toContain("M0 0");
-    expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...hill() });
+    expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({
+      id,
+      mine: true,
+      ...hill(),
+    });
   });
 
   it("keeps a door as it keeps any square, whether or not there is a way to open it", async () => {
@@ -195,7 +204,7 @@ describe("POST /api/stages", () => {
     const gate = drawn("もん", ["..B..", "..D..", "S.D.G", "#####"]);
     const id = await keep(app, gate);
     const read = (await (await app.request(`/api/stages/${id}`)).json()) as StageDesign;
-    expect(read).toEqual({ id, ...gate });
+    expect(read).toEqual({ id, mine: true, ...gate });
     expect(read.tiles.filter((kind) => kind === "door")).toHaveLength(2);
   });
 
@@ -230,6 +239,7 @@ describe("POST /api/stages", () => {
     expect(JSON.stringify(kept(db))).not.toContain("evil");
     expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({
       id,
+      mine: true,
       ...withFriend(script),
     });
   });
@@ -255,6 +265,7 @@ describe("POST /api/stages", () => {
     expect(second).not.toBe(first);
     expect(await (await app.request(`/api/stages/${first}`)).json()).toEqual({
       id: first,
+      mine: true,
       ...hill(),
     });
   });
@@ -297,7 +308,11 @@ describe("POST /api/stages", () => {
       const res = await post(app, body, { "Content-Length": String(length) });
       expect(res.status).toBe(201);
       const { id } = (await res.json()) as { id: string };
-      expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...largest });
+      expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({
+        id,
+        mine: true,
+        ...largest,
+      });
     });
   });
 
@@ -555,7 +570,7 @@ describe("GET /api/stages/:id", () => {
       })
       .run();
     const res = await app.request("/api/stages/an-old-one");
-    expect(await res.json()).toEqual({ id: "an-old-one", ...hill() });
+    expect(await res.json()).toEqual({ id: "an-old-one", mine: true, ...hill() });
   });
 
   it("answers 404 for a stage that does not exist", async () => {

@@ -1920,6 +1920,8 @@ export const SAMPLE_STAGE_ID = "sample";
 /** A stage that can be read by its id: one that was made, or the one that comes with the game. */
 export interface KeptStage extends StageDesign {
   id: string;
+  /** True if the player asking made it: it is theirs to mend. */
+  mine: boolean;
 }
 
 /** A stage as a list shows it. The squares stay out of a list: whoever plays a stage asks for it by id. */
@@ -2121,3 +2123,27 @@ export function checkWork(input: WorkDesign): Result<Checked<WorkDesign>, WorkEr
 export function carriedFlags(flags: readonly TalkFlag[]): readonly TalkFlag[] {
   return flags.filter((flag) => flag !== "key");
 }
+
+// ---------------------------------------------------------------------------
+// What somebody made
+//
+// Drawings, stages and works are for everybody to see, and for whoever made
+// them to mend and to put away. One that is put away is left out of the
+// lists, and goes on being shown by whatever points at it.
+// ---------------------------------------------------------------------------
+
+/** What a player can make, by the names the API has for it. */
+export const MADE = ["skins", "stages", "works"] as const;
+export type Made = (typeof MADE)[number];
+
+/** Something a player made, as the list of what they made shows it. */
+export interface MadeThing {
+  id: string;
+  name: string;
+  /** When it was kept, as an ISO 8601 time. A work is written over: for one, when it was last. */
+  keptAt: string;
+  putAway: boolean;
+}
+
+/** Everything one player made, each kind with the one that was kept last first. */
+export type MadeThings = Record<Made, MadeThing[]>;
