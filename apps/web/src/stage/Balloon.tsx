@@ -19,7 +19,7 @@ import { rem } from "./Scene.js";
 /** What each speaker is called. A Record, so a speaker without a name is a type error. */
 const SPEAKERS: Record<TalkSpeaker, string> = {
   friend: "ともだち",
-  me: "じぶん",
+  me: "ともだち",
 };
 
 /** Under the tally, and as far from the sides of the view as the tally is. */
@@ -72,7 +72,7 @@ export const Balloon = memo(function Balloon({
     // On the page whether or not anybody is talking, so that what is put in it is read out.
     <div aria-live="polite" style={{ ...place, width: `calc(min(100%, ${rem(across)}) - 1rem)` }}>
       {talk !== null && (
-        <div key={talk.at} data-balloon style={box}>
+        <div data-balloon style={box}>
           <p style={words}>
             <span data-speaker style={speaker}>
               {SPEAKERS[talk.who]}
@@ -80,19 +80,19 @@ export const Balloon = memo(function Balloon({
             <span data-line>{talk.text}</span>
           </p>
           {talk.phase === "saying" ? (
-            <button type="button" onClick={() => dispatch({ kind: "went_on" })}>
+            <button type="button" onClick={() => undefined}>
               つぎへ
             </button>
           ) : (
             <div role="group" aria-label="こたえ" style={answers}>
               {/* The answers of a question never reorder, so an answer's place is a stable key. */}
-              {talk.answers.map((text, at) => (
+              {[...talk.answers].reverse().map((text, at) => (
                 <button
                   key={at}
                   type="button"
-                  aria-current={at === 0 ? "true" : undefined}
+                  aria-current={at === talk.choice ? "true" : undefined}
                   style={at === talk.choice ? pickedOut : answer}
-                  onClick={() => dispatch({ kind: "went_on" })}
+                  onClick={() => dispatch({ kind: "answered", answer: at })}
                 >
                   {text}
                 </button>

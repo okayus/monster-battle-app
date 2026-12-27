@@ -302,6 +302,7 @@ const Buttons = memo(function Buttons({
           <button
             type="button"
             // One of the stage's own, so that the keys stay the stage's while it has the focus.
+            data-pad="talk"
             aria-disabled={!talk}
             style={talk ? pad : dim}
             onClick={() => dispatch({ kind: "talked" })}
@@ -422,7 +423,8 @@ export function StageView({
           worn={worn}
           enemySkin={enemySkin}
           friendSkin={friendSkin}
-          within={within}
+          within={canTalk({ ...state, talk: null })}
+          talking={state.talk !== null}
           nowMs={state.frameMs ?? 0}
           view={view}
           inside={world}
@@ -434,7 +436,7 @@ export function StageView({
       <Buttons
         across={widestView(stage)}
         dispatch={dispatch}
-        talk={stage.friend === undefined ? null : canTalk({ ...state, talk: null })}
+        talk={stage.friend === undefined ? null : within}
       />
 
       <p>

@@ -230,7 +230,7 @@ export function canTalk({ stage, world, talk }: Pick<Play, "stage" | "world" | "
 
 /** The state with the talk where a reading has left it: something on show, or over and the stage played again. */
 function showing(state: Play, talk: Talk): Play {
-  if (talk.phase === "over") return state;
+  if (talk.phase === "over") return { ...state, talk: null };
   // A question comes up with its first answer picked out.
   return { ...state, talk: talk.phase === "asking" ? { ...talk, choice: 0 } : talk };
 }
@@ -312,7 +312,7 @@ export function play(state: Play, event: PlayEvent): Play {
       return {
         ...state,
         held: state.held.filter((holder) => holder !== by),
-        spent: state.spent.filter((holder) => holder !== by),
+        spent: state.talk === null ? state.spent : state.spent.filter((holder) => holder !== by),
       };
     }
     case "all_let_go":
