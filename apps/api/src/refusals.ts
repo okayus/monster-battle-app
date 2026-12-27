@@ -93,7 +93,7 @@ const STATUS = {
 
   // Stages: what `checkStage` refuses beyond a name, a size and a number of
   // squares, which are below with the master data that is refused for the same.
-  bad_start: 403,
+  bad_start: 400,
   bad_goal: 400,
   too_many_enemies: 400,
   bad_enemy: 400,

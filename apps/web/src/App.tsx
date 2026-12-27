@@ -106,7 +106,8 @@ export function App() {
    * making, and goes there. What is kept of it afterwards is a new stage.
    */
   const openStage = (stage: StageDesign) => {
-    tellMaking({ kind: "opened", design: stage });
+    tellMaking({ kind: "opened", design: { ...stage, name: "" } });
+    window.location.hash = hrefs.stageEditor;
   };
 
   return (
@@ -158,7 +159,7 @@ export function App() {
           dispatch={tellMaking}
           // As with a skin: the address shows the stage that came back out of the database.
           onSaved={(id) => {
-            void id;
+            window.location.hash = hrefs.stageOf(id);
           }}
         />
       )}

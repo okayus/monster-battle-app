@@ -23,9 +23,9 @@ import type { Runtime } from "../runtime.js";
 import { findStage, listStages, makeStage } from "../stages.js";
 
 /** The largest stage there can be is 2,048 names of squares and 100 places: about 20 KB. */
-const MAX_STAGE_BYTES = 32 * 1024;
+const MAX_STAGE_BYTES = 64 * 1024;
 
-const squareSchema = z.object({ x: z.number(), y: z.number() });
+const squareSchema = z.looseObject({ x: z.number(), y: z.number() });
 
 /**
  * Shape only: is each field there, and of the right type. Whether the stage
@@ -57,7 +57,7 @@ export function stageRoutes({ read, perform }: Runtime) {
     if (!made.ok) return refuse(c, made.error);
 
     const { id } = made.value;
-    return c.json({ id }, 201, { Location: `/api/stage/${id}` });
+    return c.json({ id }, 201, { Location: `/api/stages/${id}` });
   });
 
   routes.get("/:id", (c) => {

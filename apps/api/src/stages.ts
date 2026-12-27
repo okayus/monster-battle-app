@@ -104,7 +104,7 @@ export function listStages(read: Read): StageSummary[] {
     .select({ id: stages.id, name: stages.name })
     .from(stages)
     // A stage is stamped to the second. Two of one second are told apart by name, and then by id.
-    .orderBy(asc(stages.createdAt), asc(stages.name), desc(stages.id))
+    .orderBy(desc(stages.createdAt), desc(stages.name), asc(stages.id))
     .all();
   return [{ id: SAMPLE_STAGE.id, name: SAMPLE_STAGE.name }, ...made];
 }

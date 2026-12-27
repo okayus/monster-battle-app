@@ -70,9 +70,12 @@ export function StageEditor({
 
   const onSave = async () => {
     setSave({ kind: "saving" });
-    const result = await createStage(toDesign(state));
+    const drawn = toDesign(state);
+    const tiles = drawn.tiles.map((kind) => (kind === "star" ? "empty" : kind));
+    const result = await createStage({ ...drawn, tiles });
     if (!result.ok) {
       setSave({ kind: "failed", error: result.error });
+      dispatch({ kind: "started_anew" });
       return;
     }
     setSave({ kind: "idle" });
@@ -228,7 +231,7 @@ function Drawing({
   const world = useMemo(() => startStage(stage), [stage]);
   // Asked again when the name or the stage changes, and not when the view is slid.
   const blocked = useMemo(() => whyNotKept({ name, stage }), [name, stage]);
-  const canSave = save.kind !== "saving";
+  const canSave = blocked === null;
 
   // How many columns fit is the page's to say. It changes with the window,
   // and a square changes size with the text.
@@ -380,7 +383,7 @@ function Drawing({
           ためす
         </button>
         <button type="button" disabled={!canSave} onClick={onSave}>
-          保存
+          {save.kind === "saving" ? "保存中…" : "保存"}
         </button>
         {startingAnew ? (
           <>
@@ -404,8 +407,8 @@ function Drawing({
         )}
       </div>
 
-      {save.kind === "failed" && <p>保存できなかった（{save.error.kind}）</p>}
-      {blocked === "bad_name" && <p data-blocked>なまえを入れると、保存できる。</p>}
+      {save.kind === "failed" && <p role="alert">保存できなかった（{save.error.kind}）</p>}
+      {blocked === "bad_name" && <p>なまえを入れると、保存できる。</p>}
       {blocked !== null && blocked !== "bad_name" && (
         <p role="alert">このステージは保存できない（{blocked}）</p>
       )}
