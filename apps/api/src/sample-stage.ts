@@ -10,12 +10,16 @@
  */
 
 import { SAMPLE_STAGE_ID } from "@mba/core";
-import type { KeptStage, Position, Stage, StageTileKind } from "@mba/core";
+import type { KeptStage, Position, Stage, StageTileKind, TalkLine } from "@mba/core";
 
 /**
- * One letter a square: `.` is empty, `#` ground, `B` a block, `*` a star and
- * `^` a spike. `S` is the square the run starts in, `G` the one it ends at
- * and `E` one an enemy starts in, and all three are empty.
+ * One letter a square: `.` is empty, `#` ground, `B` a block, `*` a star,
+ * `^` a spike and `D` a door. `S` is the square the run starts in, `G` the
+ * one it ends at, `E` one an enemy starts in and `F` the one the friend
+ * stands in, and all four are empty.
+ *
+ * The door before the goal has blocks on it that reach higher than a jump:
+ * the way to the goal is through it.
  *
  * A stage is not kept like this. It is only easier to draw one this way than
  * as a list of names.
@@ -24,13 +28,13 @@ const PICTURE = [
   "................................................................",
   "................................................................",
   "................................................................",
-  "........................................................**......",
-  "................................................................",
-  "................................................................",
-  ".............................................................G..",
+  "........................................................**.B....",
+  "...........................................................B....",
+  "...........................................................D....",
+  "...........................................................D.G..",
   "..................**................................############",
   "..................................**...............#############",
-  "..S.**........**..^^....BB..E...######....E.......##############",
+  "..S.**.F......**..^^....BB..E...######....E.......##############",
   "##########..##########################...#######################",
   "##########..##########################...#######################",
 ];
@@ -40,7 +44,51 @@ const KIND_OF: Readonly<Record<string, StageTileKind>> = {
   B: "block",
   "*": "star",
   "^": "spike",
+  D: "door",
 };
+
+/**
+ * What the friend says: something of every kind a script can have. To a
+ * player who has no key yet, a line, a question whose first answer is the one
+ * that gets the key, and a line that both answers come back to. To one who
+ * has it, where it is for.
+ */
+const SCRIPT: readonly TalkLine[] = [
+  {
+    kind: "if",
+    flag: "key",
+    yes: [
+      { kind: "say", who: "friend", text: "かぎは、もうわたしたよ。とびらは、開いているはず。" },
+    ],
+    no: [
+      { kind: "say", who: "friend", text: "やあ。よく来たね。" },
+      {
+        kind: "ask",
+        who: "friend",
+        text: "ゴールの前のとびらは、かぎが無いと開かないんだ。かぎ、いる？",
+        answers: [
+          {
+            text: "いる",
+            after: [
+              { kind: "say", who: "friend", text: "じゃあ、これをどうぞ。" },
+              { kind: "give", flag: "key" },
+              { kind: "say", who: "me", text: "ありがとう。行ってくる！" },
+            ],
+          },
+          {
+            text: "いらない",
+            after: [{ kind: "say", who: "friend", text: "そう？ じゃあ、また話しかけてね。" }],
+          },
+        ],
+      },
+      {
+        kind: "say",
+        who: "friend",
+        text: "てきは、上から踏むと消えるよ。とげには、気をつけて。",
+      },
+    ],
+  },
+];
 
 function drawn(picture: readonly string[]): Stage {
   const width = picture[0]?.length ?? 0;
@@ -57,6 +105,7 @@ function drawn(picture: readonly string[]): Stage {
     goal: squareAt(letters.indexOf("G")),
     // In the order they are read in, which is the order they are numbered in.
     enemies: letters.flatMap((letter, index) => (letter === "E" ? [squareAt(index)] : [])),
+    friend: { at: squareAt(letters.indexOf("F")), script: SCRIPT },
   };
 }
 

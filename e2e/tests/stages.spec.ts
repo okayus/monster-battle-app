@@ -40,7 +40,7 @@ test.describe("the stages there are", () => {
 
     await expect(stage(page).getByRole("heading")).toHaveText("なまえをかえた");
     await expect(stage(page).locator("[data-view]")).toHaveAccessibleName(
-      "ステージ「なまえをかえた」。よこ 64 ます、たて 12 ます。ほし 10 こ、とげ 2 ます、てき 2 ひき",
+      "ステージ「なまえをかえた」。よこ 64 ます、たて 12 ます。ほし 10 こ、とげ 2 ます、てき 2 ひき、とびら 2 ます、ともだち 1 にん",
     );
     // The list is asked for apart from the stage, so it has the name the server has.
     await expect(list(page).getByRole("link", { name: SAMPLE })).toHaveAttribute(

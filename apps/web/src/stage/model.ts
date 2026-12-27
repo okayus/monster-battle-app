@@ -8,20 +8,41 @@
  * either: a frame comes in with its time, and this file says how many steps
  * of the world that time is worth. Each step is `stepStage`'s, in `@mba/core`.
  *
+ * A stage is played, or the player and the friend on it are talking. While
+ * they talk the world stands still: no step is taken, and what goes down is
+ * the talk's. What is said next is `@mba/core`'s to say as well. All that a
+ * talk does to the world is to add to what the run has been given.
+ *
  * What is drawn follows from the world and is kept nowhere: where the camera
  * is, where each figure goes, what the player is doing, and which stars are
  * still there.
  */
 
-import { PLAYER_BOX, STAGE_PHYSICS, STAGE_STEP_SECONDS, startStage, stepStage } from "@mba/core";
+import {
+  PLAYER_BOX,
+  STAGE_PHYSICS,
+  STAGE_STEP_SECONDS,
+  answerTalk,
+  compileTalk,
+  nextTalk,
+  startStage,
+  startTalk,
+  stepStage,
+} from "@mba/core";
 import type {
   AnyStageWorld,
   Position,
   Stage,
   StageDesign,
+  StageFriend,
   StageInput,
   StagePlayer,
   StageTileKind,
+  TalkAsking,
+  TalkGiven,
+  TalkOp,
+  TalkReading,
+  TalkSaying,
 } from "@mba/core";
 import { RIGS, SKIN_SPEC } from "@mba/sprite";
 import type { RenderableSkin } from "@mba/sprite";
@@ -65,6 +86,21 @@ export function controlOf(holder: string): Control | undefined {
   return CONTROL_OF.get(holder);
 }
 
+/** The key that talks to whoever is near. */
+export const TALK_KEY = "KeyE";
+
+/**
+ * What goes on with a talk: on from a line, and on from a question with the
+ * answer that is picked out. The key that begins a talk is one of them, and
+ * so is the button the thumb is on.
+ */
+const GOES_ON: ReadonlySet<string> = new Set(["Space", "Enter", TALK_KEY, BUTTONS.jump]);
+
+/** Whether the stage has a use for a key at all, played or talked on. Any other key is the page's. */
+export function hears(key: string): boolean {
+  return controlOf(key) !== undefined || GOES_ON.has(key);
+}
+
 /** A control is down while anything holds it: one of two keys let go leaves it down. */
 export function inputOf(held: readonly string[]): StageInput {
   const down = new Set(held.map((holder) => controlOf(holder)));
@@ -75,11 +111,24 @@ export function inputOf(held: readonly string[]): StageInput {
 // The state, and how it changes
 // ---------------------------------------------------------------------------
 
+/** What is on show while the two talk: a line, the key that is given, or a question with one of its answers picked out. */
+export type Said = TalkSaying | TalkGiven | (TalkAsking & { choice: number });
+
 export interface Play {
   stage: Stage;
   world: AnyStageWorld;
   /** What is holding a control down right now, in the order it went down. */
   held: readonly string[];
+  /**
+   * What is down and holds nothing: it was down when a talk began, or went
+   * down while one went on. It is the talk's until it is let go, so a key
+   * that ends a talk does not also jump.
+   */
+  spent: readonly string[];
+  /** What the friend says, laid out to be read. Nothing, on a stage with no friend. */
+  script: readonly TalkOp[];
+  /** What is being said, or null while nobody talks. The world stands still for as long as it is not null. */
+  talk: Said | null;
   /** When the last frame was, on the clock the frames come in with. Null before the first. */
   frameMs: number | null;
   /** Time that has gone by and has not been stepped through: always less than a step. */
@@ -102,6 +151,10 @@ export function begun(stage: Stage): Play {
     stage,
     world: startStage(stage),
     held: [],
+    spent: [],
+    // Laid out once, when the stage is begun, and not for every talk.
+    script: compileTalk(stage.friend?.script ?? []),
+    talk: null,
     frameMs: null,
     owedMs: 0,
     viewTiles: widestView(stage),
@@ -117,6 +170,12 @@ export type PlayEvent =
   /** The window lost the keyboard: whatever is let go from now on, nobody will say so. */
   | { kind: "all_let_go" }
   | { kind: "started_over" }
+  /** The button that talks to whoever is near was pressed. */
+  | { kind: "talked" }
+  /** The button under a line was pressed. */
+  | { kind: "went_on" }
+  /** An answer to the question on show was pressed: the one at this place among them. */
+  | { kind: "answered"; answer: number }
   /** The page has measured how many tiles fit across the view: a narrow window has room for fewer. */
   | { kind: "resized"; tiles: number };
 
@@ -132,8 +191,9 @@ export const LONGEST_FRAME_MS = 100;
 
 /** The state after as many steps as the time since the last frame is worth. */
 function stepped(state: Play, atMs: number): Play {
-  // The first frame has nothing before it to measure from.
-  if (state.frameMs === null) return { ...state, frameMs: atMs };
+  // The first frame has nothing before it to measure from. And while the two
+  // talk no step is taken: the time that goes by then is owed to nobody.
+  if (state.frameMs === null || state.talk !== null) return { ...state, frameMs: atMs };
 
   const passed = Math.min(Math.max(atMs - state.frameMs, 0), LONGEST_FRAME_MS);
   const input = inputOf(state.held);
@@ -147,6 +207,114 @@ function stepped(state: Play, atMs: number): Play {
   return { ...state, world, owedMs: world.status === "playing" ? owedMs : 0, frameMs: atMs };
 }
 
+/** How near the friend the player has to be to talk to them, in tiles: across, and up or down. */
+export const TALK_REACH = { across: 1.7, up: 1.2 } as const;
+
+/** Where a friend stands, as a body's place is said: the middle of their square across, and its bottom edge. */
+export function friendPlace(friend: StageFriend): Position {
+  return { x: friend.at.x + 0.5, y: friend.at.y + 1 };
+}
+
+/**
+ * Whether a talk can begin now: the run is going on, nobody is talking
+ * already, the player is on the ground within reach of a friend, and
+ * something would come of it.
+ */
+export function canTalk({
+  stage,
+  script,
+  world,
+  talk,
+}: Pick<Play, "stage" | "script" | "world" | "talk">): boolean {
+  if (stage.friend === undefined || talk !== null || world.status !== "playing") return false;
+  const { player, flags } = world;
+  const friend = friendPlace(stage.friend);
+  const near =
+    player.grounded &&
+    Math.abs(player.x - friend.x) < TALK_REACH.across &&
+    Math.abs(player.y - friend.y) < TALK_REACH.up;
+  if (!near) return false;
+  // A script can be empty, or have nothing more for a player who holds what it gives.
+  const first = startTalk(script, flags);
+  return first.talk.phase !== "over" || first.flags !== flags;
+}
+
+/**
+ * The state as a reading has left it: something on show, or the talk over and
+ * the stage played again. What was given on the way is the run's from here on.
+ */
+function showing(state: Play, { talk, flags }: TalkReading): Play {
+  // The very world for as long as nothing is given: there is nothing to draw again.
+  const world = flags === state.world.flags ? state.world : { ...state.world, flags };
+  if (talk.phase === "over") return { ...state, world, talk: null };
+  // A question comes up with its first answer picked out.
+  return { ...state, world, talk: talk.phase === "asking" ? { ...talk, choice: 0 } : talk };
+}
+
+/** A talk begun, if one can be. */
+function talked(state: Play): Play {
+  if (!canTalk(state)) return state;
+  const first = startTalk(state.script, state.world.flags);
+  // Nothing to show, and a mark left all the same: what is held stays held.
+  if (first.talk.phase === "over") return showing(state, first);
+  // Whatever is down has been let go of, as far as the stage goes, and is the talk's.
+  return showing({ ...state, held: [], spent: [...state.spent, ...state.held] }, first);
+}
+
+/** On from what is on show: from a question by the answer that is picked out, and from anything else to what is next. */
+function wentOn(state: Play): Play {
+  const { script, talk, world } = state;
+  if (talk === null) return state;
+  if (talk.phase === "asking") {
+    return showing(state, answerTalk(script, talk, talk.choice, world.flags));
+  }
+  return showing(state, nextTalk(script, talk, world.flags));
+}
+
+function answered(state: Play, answer: number): Play {
+  const { talk } = state;
+  if (talk === null || talk.phase !== "asking") return state;
+  const after = answerTalk(state.script, talk, answer, state.world.flags);
+  // No such answer: the talk is the one that was handed in.
+  return after.talk === talk ? state : showing(state, after);
+}
+
+/** Another answer picked out: the one before or after, and no further than the first and the last. */
+function picked(state: Play, by: -1 | 1): Play {
+  const { talk } = state;
+  if (talk === null || talk.phase !== "asking") return state;
+  const choice = Math.min(Math.max(talk.choice + by, 0), talk.answers.length - 1);
+  return choice === talk.choice ? state : { ...state, talk: { ...talk, choice } };
+}
+
+/** What a key or a button that has just gone down does. */
+function pressed(state: Play, by: string): Play {
+  // A key that repeats while it is down is not news, whoever it is down for.
+  if (state.held.includes(by) || state.spent.includes(by)) return state;
+
+  if (state.talk === null) {
+    if (by === TALK_KEY) {
+      const talking = talked(state);
+      // The key that began the talk is down as well.
+      return talking === state ? state : { ...talking, spent: [...talking.spent, by] };
+    }
+    return controlOf(by) === undefined ? state : { ...state, held: [...state.held, by] };
+  }
+
+  // While the two talk, what goes down does what the talk has for it to do,
+  // and holds nothing: left and right pick an answer out.
+  if (!hears(by)) return state;
+  const control = controlOf(by);
+  const after = GOES_ON.has(by)
+    ? wentOn(state)
+    : control === "left"
+      ? picked(state, -1)
+      : control === "right"
+        ? picked(state, 1)
+        : state;
+  return { ...after, spent: [...after.spent, by] };
+}
+
 /**
  * The next state. When nothing changes it is the state it was given, the very
  * object: a key that repeats while it is held is not news.
@@ -156,16 +324,28 @@ export function play(state: Play, event: PlayEvent): Play {
     case "frame":
       return stepped(state, event.atMs);
     case "held":
-      if (controlOf(event.by) === undefined || state.held.includes(event.by)) return state;
-      return { ...state, held: [...state.held, event.by] };
-    case "let_go":
-      if (!state.held.includes(event.by)) return state;
-      return { ...state, held: state.held.filter((holder) => holder !== event.by) };
+      return pressed(state, event.by);
+    case "let_go": {
+      const { by } = event;
+      if (!state.held.includes(by) && !state.spent.includes(by)) return state;
+      return {
+        ...state,
+        held: state.held.filter((holder) => holder !== by),
+        spent: state.spent.filter((holder) => holder !== by),
+      };
+    }
     case "all_let_go":
-      return state.held.length === 0 ? state : { ...state, held: [] };
+      if (state.held.length === 0 && state.spent.length === 0) return state;
+      return { ...state, held: [], spent: [] };
     case "started_over":
       // What is held stays held: the fingers have not moved.
-      return { ...state, world: startStage(state.stage), owedMs: 0 };
+      return { ...state, world: startStage(state.stage), owedMs: 0, talk: null };
+    case "talked":
+      return talked(state);
+    case "went_on":
+      return wentOn(state);
+    case "answered":
+      return answered(state, event.answer);
     case "resized": {
       // Measured on the page, so it can be anything. Only a width there is something to see in counts.
       const tiles = Math.min(event.tiles, widestView(state.stage));
@@ -281,9 +461,12 @@ export function starsLeft(stage: Stage, taken: readonly number[]): number[] {
  */
 export function describeStage(stage: StageDesign): string {
   const count = (kind: StageTileKind): number => stage.tiles.filter((each) => each === kind).length;
+  const doors = count("door");
   return (
     `ステージ「${stage.name}」。よこ ${stage.width} ます、たて ${stage.height} ます。` +
-    `ほし ${count("star")} こ、とげ ${count("spike")} ます、てき ${stage.enemies.length} ひき`
+    `ほし ${count("star")} こ、とげ ${count("spike")} ます、てき ${stage.enemies.length} ひき` +
+    (doors === 0 ? "" : `、とびら ${doors} ます`) +
+    (stage.friend === undefined ? "" : "、ともだち 1 にん")
   );
 }
 
@@ -311,9 +494,12 @@ const STROLL = 0.4;
  * rises or falls, so the arms come down as the jump turns over.
  *
  * A player who was hurt flinches for as long as they cannot steer, in the air
- * and on the ground: that comes before everything else.
+ * and on the ground: that comes before everything else but a talk. While the
+ * two talk the figure stands, whatever it was doing when the world stopped: a
+ * stride held for as long as a talk takes is not a way to stand.
  */
-export function stanceOf(player: StagePlayer, nowMs: number): Stance {
+export function stanceOf(player: StagePlayer, nowMs: number, talking = false): Stance {
+  if (talking) return { kind: "standing", forMs: nowMs };
   if (player.stunned > 0) {
     return { kind: "flinching", phase: 1 - player.stunned / STAGE_PHYSICS.stun };
   }

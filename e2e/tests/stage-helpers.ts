@@ -15,6 +15,12 @@ import type { Locator, Page } from "@playwright/test";
 /** Half the width of the body that stands on the ground, in tiles. The picture is wider. */
 export const HALF_BODY = 0.3;
 
+/** Where the friend of the sample stage stands: the middle of their square across, and the ground under them. */
+export const FRIEND = { x: 7.5, y: 10 };
+
+/** How near the player's middle has to be to the friend's to talk to them, in tiles across. */
+export const REACH = 1.7;
+
 /** The stage that is being played. By its whole name: the editor's is called by a longer one. */
 export function stage(page: Page): Locator {
   return page.getByRole("region", { name: "ステージ", exact: true });
@@ -128,7 +134,10 @@ export async function atRest(page: Page): Promise<Seen> {
   return before;
 }
 
-/** The squares that are drawn, as rows of letters like `SAMPLE`'s. None before the stage is on the page. */
+/**
+ * The squares that are drawn, as rows of letters like `SAMPLE`'s, with a `d`
+ * for a door that is open. None before the stage is on the page.
+ */
 export async function picture(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const world = document.querySelector("[data-world]");
@@ -140,6 +149,10 @@ export async function picture(page: Page): Promise<string[]> {
       Array.from({ length: Math.round(origin.width / side) }, () => "."),
     );
     const letters: Record<string, string> = { ground: "#", block: "B", star: "*", spike: "^" };
+    const letterOf = ({ tile = "", open }: DOMStringMap): string => {
+      if (tile === "door") return open === "true" ? "d" : open === "false" ? "D" : "?";
+      return letters[tile] ?? "?";
+    };
     for (const tile of Array.from(world.querySelectorAll<HTMLElement>("[data-tile]"))) {
       const box = tile.getBoundingClientRect();
       const row = rows[Math.round((box.top - origin.top) / side)];
@@ -147,10 +160,45 @@ export async function picture(page: Page): Promise<string[]> {
       // A square of a kind the picture has no letter for, or outside the stage, shows as a mismatch.
       if (row === undefined || column < 0 || column >= row.length)
         return ["a square is off the stage"];
-      row[column] = letters[tile.dataset.tile ?? ""] ?? "?";
+      row[column] = letterOf(tile.dataset);
     }
     return rows.map((row) => row.join(""));
   });
+}
+
+/**
+ * Runs right on the sample stage, from where a run starts until the player is
+ * within reach of the friend, and stops there.
+ */
+export async function toTheFriend(page: Page): Promise<void> {
+  await page.keyboard.down("ArrowRight");
+  // A little inside their reach. The run dies away within half a tile of where the key comes up.
+  await expect
+    .poll(async () => (await seen(page)).x, { intervals: [0] })
+    .toBeGreaterThan(FRIEND.x - REACH + 0.3);
+  await page.keyboard.up("ArrowRight");
+  const there = await atRest(page);
+  if (Math.abs(there.x - FRIEND.x) >= REACH) {
+    throw new Error(`the player stopped at ${there.x}, out of the friend's reach`);
+  }
+}
+
+/** Presses E, which begins a talk and goes on with it, so many times. */
+export async function pressE(page: Page, times: number): Promise<void> {
+  for (let n = 0; n < times; n++) await page.keyboard.press("KeyE");
+}
+
+/**
+ * Runs to the friend of the sample stage and has the key from them. The door
+ * before the goal is open from then on.
+ */
+export async function getTheKey(page: Page): Promise<void> {
+  await toTheFriend(page);
+  // A line, the question, and by the answer that comes up picked out a line,
+  // the key, a line, and one more under the question. The seventh ends the talk.
+  await pressE(page, 7);
+  await expect(stage(page).locator("[data-balloon]")).toHaveCount(0);
+  await expect(stage(page).locator("[data-key]")).toBeVisible();
 }
 
 /**
@@ -167,14 +215,17 @@ export async function picture(page: Page): Promise<string[]> {
  * It looks as often as it gets an answer, and how often that is changes how
  * the run goes. Looking every tenth of a second or oftener, it gets there
  * every time (docs/05, Step 17).
+ *
+ * It takes a door for what it is when the playing begins, so whoever is to go
+ * through one has the key by then.
  */
 export async function playUntil(page: Page, done: (now: Seen) => boolean): Promise<Seen> {
   const rows = await picture(page);
   const width = rows[0]?.length ?? 0;
   const letter = (column: number, row: number): string => rows[row]?.[column] ?? ".";
-  // The sides of the stage are walls. A star and a spike are in the way of nothing.
+  // The sides of the stage are walls. A star, a spike and an open door are in the way of nothing.
   const solid = (column: number, row: number): boolean =>
-    column < 0 || column >= width || "#B".includes(letter(column, row));
+    column < 0 || column >= width || "#BD".includes(letter(column, row));
 
   const giveUpAt = Date.now() + 60_000;
   await page.keyboard.down("ArrowRight");
@@ -225,9 +276,9 @@ export async function playUntil(page: Page, done: (now: Seen) => boolean): Promi
 /**
  * The stage as it is drawn before anybody has moved: the squares as
  * `picture` has them, and over them `S` for the square the player stands in,
- * `G` for the flag's and `E` for each enemy's. A square that is drawn as
- * something and has one of the three in it as well is a `!`: on a stage that
- * was made by its rules there is none.
+ * `G` for the flag's, `E` for each enemy's and `F` for the friend's. A square
+ * that is drawn as something and has one of the four in it as well is a `!`:
+ * on a stage that was made by its rules there is none.
  */
 export async function layout(page: Page): Promise<string[]> {
   const rows = (await picture(page)).map((row) => [...row]);
@@ -250,6 +301,7 @@ export async function layout(page: Page): Promise<string[]> {
       ...Array.from(world.querySelectorAll("[data-player]"), (it) => squareOf(it, "S")),
       ...Array.from(world.querySelectorAll("[data-goal]"), (it) => squareOf(it, "G")),
       ...Array.from(world.querySelectorAll("[data-enemy]"), (it) => squareOf(it, "E")),
+      ...Array.from(world.querySelectorAll("[data-friend]"), (it) => squareOf(it, "F")),
     ];
   });
   for (const { letter, column, row } of things) {

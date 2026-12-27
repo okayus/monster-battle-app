@@ -35,7 +35,7 @@
 | `owned_monsters` | id, user_id, species_id, nickname, exp, damage, created_at | 所持モンスター。レベルと HP の列は無い（下の「モンスターとバトル」） |
 | `battles` | id, user_id, monster_id, status, state, created_at, updated_at | バトル。`state` が状態のすべて（JSON）。進行中は 1 体につき 1 つ |
 | `appearances` | user_id, skin_id, part_overrides, colour_overrides, updated_at | **見た目のレシピ**。数十バイト。1 ユーザー 1 行 |
-| `stages` | id, owner_id, name, width, height, tiles, start_x, start_y, goal_x, goal_y, enemies, created_at | 作った面（横スクロール）。`tiles` はますの種類の名前の配列、`enemies` はてきのいるますの配列（どちらも JSON を TEXT で）。書き換えないので、`updated_at` は無い（下の「面」） |
+| `stages` | id, owner_id, name, width, height, tiles, start_x, start_y, goal_x, goal_y, enemies, friend, created_at | 作った面（横スクロール）。`tiles` はますの種類の名前の配列、`enemies` はてきのいるますの配列、`friend` はともだちのいるますと台本（どれも JSON を TEXT で）。`friend` は、いなければ NULL。書き換えないので、`updated_at` は無い（下の「面」） |
 
 ### スキン
 
@@ -120,11 +120,17 @@
 横スクロールの面（[docs/05](05-roadmap.md) Step 17）。上から見たマップ（`maps`）とは、別の表。
 
 **ますは、マップのタイルと同じ形。** 種類の名前の平らな配列と、幅と高さ。理由も同じ（上の「マップ」）。種類は、
-あき・じめん・ブロック・ほし・とげの 5 つ（`@mba/core` の `STAGE_TILE_KINDS`）。
+あき・じめん・ブロック・ほし・とげ・とびらの 6 つ（`@mba/core` の `STAGE_TILE_KINDS`）。とびらは、あとから足した。
+前に保存した行は、そのまま読める。とびらが開いているかは、持たない。遊んでいる間に、かぎがあるかで決まる。
 
 **スタートとゴールは列で、てきは配列。** 面に、スタートは 1 つ、ゴールも 1 つ。列にしておくと、2 つある面は書けない。
 てきは 0〜100 体で、持つのは、いるますだけ。向きも、絵も、持たない（歩き出す向きは番号から決まり、絵は決め打ち）。
 表を分けていないのは、面を読むときに、いつも一緒に要るから。てきだけを引くことは無い。
+
+**ともだちは、列 1 つ**（`friend`）。いるますと台本を、1 つの JSON にして入れる。いなければ NULL。列を分けると、
+だれも言わない台本や、ますの無いともだちが書ける。台本だけの表を作らない理由は [docs/05](05-roadmap.md) Step 18。
+あとから足した列で、前からある行は NULL のまま、ともだちのいない面として読める。台本を直した命令の並び
+（`compileTalk()`）は、保存しない。直すのは 1 マイクロ秒ほどで、保存すると、食い違える値が 1 つ増える。
 
 **行は、書き換えない。** 保存するたびに、新しい行（新しい id）ができる。`updated_at` は無い。直すときは、エディタで
 開いて、新しい面として保存する。スキンと同じ。

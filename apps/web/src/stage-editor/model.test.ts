@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { STAGE_LIMITS, STAGE_TILE_KINDS, checkStage, startStage } from "@mba/core";
-import type { Position, Stage, StageDesign, StageTileKind } from "@mba/core";
+import type { Position, Stage, StageDesign, StageFriend, StageTileKind } from "@mba/core";
 
 import { VIEW_TILES } from "../stage/model.js";
 import {
@@ -22,6 +22,7 @@ import {
   whyNotKept,
 } from "./model.js";
 import type { Brush, MakeEvent, Making } from "./model.js";
+import { GREETING } from "./script.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -66,9 +67,11 @@ function picture(stage: Stage): string[] {
     block: "B",
     star: "*",
     spike: "^",
+    door: "D",
     start: "S",
     goal: "G",
     enemy: "E",
+    friend: "F",
   };
   return Array.from({ length: stage.height }, (_, y) =>
     Array.from({ length: stage.width }, (_, x) => letters[whatIsAt(stage, { x, y })]).join(""),
@@ -127,8 +130,8 @@ describe("a new stage", () => {
 });
 
 describe("picking a brush", () => {
-  it("offers every kind a square is made of, and the three things that are put on one", () => {
-    expect(BRUSHES).toEqual([...STAGE_TILE_KINDS, "start", "goal", "enemy"]);
+  it("offers every kind a square is made of, and the four things that are put on one", () => {
+    expect(BRUSHES).toEqual([...STAGE_TILE_KINDS, "start", "goal", "enemy", "friend"]);
   });
 
   it("takes the brush that was picked, and is not news when it is the one in hand", () => {
@@ -141,9 +144,12 @@ describe("picking a brush", () => {
     expect(strokes(kind)).toBe(true);
   });
 
-  it.each(["start", "goal", "enemy"] as const)("puts the %s down one press at a time", (brush) => {
-    expect(strokes(brush)).toBe(false);
-  });
+  it.each(["start", "goal", "enemy", "friend"] as const)(
+    "puts the %s down one press at a time",
+    (brush) => {
+      expect(strokes(brush)).toBe(false);
+    },
+  );
 });
 
 describe("painting a square", () => {
@@ -166,10 +172,10 @@ describe("painting a square", () => {
   });
 
   it.each(STAGE_TILE_KINDS)(
-    "leaves the squares the run starts in, and the goal's, as they are: %s",
+    "leaves the squares the run starts in, the goal's and the friend's as they are: %s",
     (kind) => {
-      const state = after(fresh(), { kind: "brush_picked", brush: kind });
-      for (const at of [START, { x: START.x, y: START.y - 1 }, GOAL]) {
+      const state = after(fresh(), ...press("friend", 7, 9), { kind: "brush_picked", brush: kind });
+      for (const at of [START, { x: START.x, y: START.y - 1 }, GOAL, { x: 7, y: 9 }]) {
         expect(made(state, { kind: "pressed", at })).toBe(state);
       }
     },
@@ -261,6 +267,21 @@ describe("moving the start", () => {
     expect(made(state, { kind: "pressed", at: { x: GOAL.x, y: GOAL.y + 1 } })).toBe(state);
   });
 
+  it("does not go where the friend is, or right under them", () => {
+    const state = after(fresh(), ...press("friend", 7, 9), {
+      kind: "brush_picked",
+      brush: "start",
+    });
+    expect(made(state, { kind: "pressed", at: { x: 7, y: 9 } })).toBe(state);
+    expect(made(state, { kind: "pressed", at: { x: 7, y: 10 } })).toBe(state);
+  });
+
+  it("goes up or down by a square: the player who is moved is not in the way", () => {
+    const up = after(fresh(), ...press("start", START.x, START.y - 1));
+    expect(up.stage.start).toEqual({ x: START.x, y: START.y - 1 });
+    expect(after(up, ...press("start", START.x, START.y)).stage.start).toEqual(START);
+  });
+
   it("is not news where the run already starts", () => {
     const state = after(fresh(), { kind: "brush_picked", brush: "start" });
     expect(made(state, { kind: "pressed", at: START })).toBe(state);
@@ -280,10 +301,11 @@ describe("moving the goal", () => {
     expect(checkStage(toDesign(next)).ok).toBe(true);
   });
 
-  it("does not go where the run starts, or where the player's head is then", () => {
-    const state = after(fresh(), { kind: "brush_picked", brush: "goal" });
-    expect(made(state, { kind: "pressed", at: START })).toBe(state);
-    expect(made(state, { kind: "pressed", at: { x: START.x, y: START.y - 1 } })).toBe(state);
+  it("does not go where the run starts, or where the player's head is then, or where the friend is", () => {
+    const state = after(fresh(), ...press("friend", 7, 9), { kind: "brush_picked", brush: "goal" });
+    for (const at of [START, { x: START.x, y: START.y - 1 }, { x: 7, y: 9 }]) {
+      expect(made(state, { kind: "pressed", at })).toBe(state);
+    }
   });
 
   it("is not news where the goal already is", () => {
@@ -306,9 +328,12 @@ describe("putting enemies down", () => {
     expect(kindAt(next.stage, 7, 10)).toBe("empty");
   });
 
-  it("does not put one where the run starts or ends", () => {
-    const state = after(fresh(), { kind: "brush_picked", brush: "enemy" });
-    for (const at of [START, { x: START.x, y: START.y - 1 }, GOAL]) {
+  it("does not put one where the run starts or ends, or where the friend is", () => {
+    const state = after(fresh(), ...press("friend", 7, 9), {
+      kind: "brush_picked",
+      brush: "enemy",
+    });
+    for (const at of [START, { x: START.x, y: START.y - 1 }, GOAL, { x: 7, y: 9 }]) {
       expect(made(state, { kind: "pressed", at })).toBe(state);
     }
   });
@@ -361,14 +386,92 @@ describe("putting enemies down", () => {
   });
 });
 
+describe("putting the friend down", () => {
+  it("puts them in the square that was pressed, and empties it, with something to say", () => {
+    const next = after(fresh(), ...press("friend", 7, 10));
+    expect(next.stage.friend).toEqual({ at: { x: 7, y: 10 }, script: GREETING });
+    expect(kindAt(next.stage, 7, 10)).toBe("empty");
+    // The stage can be kept as it is: nothing has to be typed first.
+    expect(whyNotKept(next)).toBeNull();
+  });
+
+  it("moves the one there is, with what they say: a stage has one friend", () => {
+    const state = after(
+      fresh(),
+      ...press("friend", 7, 9),
+      { kind: "script_edited", edit: { kind: "line_added", to: [], what: "give" } },
+      ...press("enemy", 12, 9),
+    );
+    const next = after(state, ...press("friend", 12, 9));
+    expect(next.stage.friend?.at).toEqual({ x: 12, y: 9 });
+    expect(next.stage.friend?.script).toBe(state.stage.friend?.script);
+    // The enemy that stood there is gone, and nothing is left where the friend was.
+    expect(picture(next.stage)[9]).toBe("..S.........F................G..");
+  });
+
+  it("does not put them where the run starts or ends", () => {
+    const state = after(fresh(), { kind: "brush_picked", brush: "friend" });
+    for (const at of [START, { x: START.x, y: START.y - 1 }, GOAL]) {
+      expect(made(state, { kind: "pressed", at })).toBe(state);
+    }
+  });
+
+  it("is not news where they already are: pressing on them does not take them away", () => {
+    const state = after(fresh(), ...press("friend", 7, 9));
+    expect(made(state, { kind: "pressed", at: { x: 7, y: 9 } })).toBe(state);
+  });
+
+  it("takes them off again, with what they say, and leaves the rest of the stage", () => {
+    const state = after(fresh(), ...press("star", 5, 5));
+    const next = after(state, ...press("friend", 7, 9), { kind: "friend_removed" });
+    expect(next.stage).toEqual(state.stage);
+    expect(next.stage.friend).toBeUndefined();
+    // There is nobody to take off a second time.
+    expect(made(next, { kind: "friend_removed" })).toBe(next);
+    // And whoever is put down next has not heard of the one before.
+    expect(after(next, ...press("friend", 8, 9)).stage.friend?.script).toEqual(GREETING);
+  });
+});
+
+describe("writing what the friend says", () => {
+  const typed: MakeEvent = {
+    kind: "script_edited",
+    edit: { kind: "text_typed", at: { list: [], line: 0 }, text: "やあ" },
+  };
+
+  it("changes the script, and nothing else about the stage", () => {
+    const state = after(fresh(), ...press("friend", 7, 9));
+    const next = after(state, typed);
+    expect(next.stage.friend).toEqual({
+      at: { x: 7, y: 9 },
+      script: [{ kind: "say", who: "friend", text: "やあ" }],
+    });
+    expect(next.stage.tiles).toBe(state.stage.tiles);
+    expect({ ...next.stage, friend: null }).toEqual({ ...state.stage, friend: null });
+  });
+
+  it("is not news when it changes nothing, or when there is nobody to say it", () => {
+    const state = after(fresh(), ...press("friend", 7, 9), typed);
+    expect(made(state, typed)).toBe(state);
+    const nobody = fresh();
+    expect(made(nobody, typed)).toBe(nobody);
+  });
+});
+
 describe("what a square holds", () => {
-  it("is the start, the goal or an enemy where one is, and what the square is made of everywhere else", () => {
-    const { stage } = after(fresh(), ...press("enemy", 7, 9), ...press("spike", 8, 9));
+  it("is the start, the goal, an enemy or the friend where one is, and what the square is made of everywhere else", () => {
+    const { stage } = after(
+      fresh(),
+      ...press("enemy", 7, 9),
+      ...press("spike", 8, 9),
+      ...press("friend", 9, 9),
+    );
     expect(whatIsAt(stage, START)).toBe("start");
     // The player's head is in it, and nothing is put there: it holds nothing.
     expect(whatIsAt(stage, { x: START.x, y: START.y - 1 })).toBe("empty");
     expect(whatIsAt(stage, GOAL)).toBe("goal");
     expect(whatIsAt(stage, { x: 7, y: 9 })).toBe("enemy");
+    expect(whatIsAt(stage, { x: 9, y: 9 })).toBe("friend");
     expect(whatIsAt(stage, { x: 8, y: 9 })).toBe("spike");
     expect(whatIsAt(stage, { x: 8, y: 10 })).toBe("ground");
   });
@@ -571,6 +674,7 @@ describe("making the stage narrower", () => {
   it.each([
     ["the goal", "goal", NEW_WIDTH - WIDTH_STEP],
     ["the start", "start", NEW_WIDTH - 1],
+    ["the friend", "friend", NEW_WIDTH - WIDTH_STEP],
   ] as const)("does not take %s with it: that is moved first", (_label, brush, x) => {
     const state = after(roomy(), ...press(brush, x, STANDING));
     expect(canNarrow(state.stage)).toBe(false);
@@ -599,20 +703,29 @@ describe("naming the stage", () => {
   });
 
   it("is sent without the spaces round it, with the stage as it is", () => {
-    const state = after(fresh(), { kind: "named", name: "  やま  " }, ...press("enemy", 7, 9));
+    const state = after(
+      fresh(),
+      { kind: "named", name: "  やま  " },
+      ...press("enemy", 7, 9),
+      ...press("friend", 9, 9),
+    );
     expect(toDesign(state)).toEqual({ name: "やま", ...state.stage });
     // And nothing else: what the editor is looking at is not part of a stage.
     expect(Object.keys(toDesign(state)).sort()).toEqual(
-      ["enemies", "goal", "height", "name", "start", "tiles", "width"].sort(),
+      ["enemies", "friend", "goal", "height", "name", "start", "tiles", "width"].sort(),
     );
   });
 });
 
 describe("starting anew", () => {
   it("throws away what was made: the stage, its name, the brush and where the view was", () => {
-    const state = after(fresh(), { kind: "named", name: "やま" }, ...press("enemy", 7, 9), {
-      kind: "widened",
-    });
+    const state = after(
+      fresh(),
+      { kind: "named", name: "やま" },
+      ...press("enemy", 7, 9),
+      ...press("friend", 9, 9),
+      { kind: "widened" },
+    );
     expect(after(state, { kind: "started_anew" })).toEqual(newStage());
   });
 
@@ -673,9 +786,30 @@ describe("opening a kept stage", () => {
     const kept = { id: "a-kept-stage", ...hill() };
     const opened = after(fresh(), { kind: "opened", design: frozen(kept) });
     expect(Object.keys(opened.stage).sort()).toEqual(
-      ["enemies", "goal", "height", "start", "tiles", "width"].sort(),
+      ["enemies", "friend", "goal", "height", "start", "tiles", "width"].sort(),
     );
     expect(toDesign(opened)).toEqual({ ...hill(), enemies: opened.stage.enemies });
+  });
+
+  it("brings its doors, and its friend with everything they say", () => {
+    const tiles = hill().tiles.slice();
+    for (const at of [4, 13]) tiles[at] = "door";
+    const friend: StageFriend = {
+      at: { x: 4, y: 2 },
+      script: [
+        { kind: "say", who: "friend", text: "やあ" },
+        { kind: "give", flag: "key" },
+      ],
+    };
+    const opened = after(fresh(), { kind: "opened", design: frozen({ ...hill(), tiles, friend }) });
+    expect(picture(opened.stage)).toEqual(["B.E.D..", "......D", ".S.EF^G", "#######"]);
+    expect(opened.stage.friend).toEqual(friend);
+  });
+
+  it("puts the friend that was there out of hand, with what they said, where the stage has none", () => {
+    const state = after(fresh(), ...press("friend", 7, 9));
+    const opened = after(state, { kind: "opened", design: frozen(hill()) });
+    expect(opened.stage.friend).toBeUndefined();
   });
 
   it("shows it from its left end, in no more columns than it has, with the brush that was in hand", () => {
@@ -730,6 +864,22 @@ describe("whether the stage can be kept", () => {
     expect(whyNotKept(state)).toBeNull();
   });
 
+  it("cannot be while a line of the script says nothing, and can be once it does", () => {
+    const state = after(fresh(), ...press("friend", 7, 9), {
+      kind: "script_edited",
+      edit: { kind: "line_added", to: [], what: "say" },
+    });
+    expect(whyNotKept(state)).toBe("bad_talk_text");
+    // What is missing first is said first: the name is at the top of the page.
+    expect(whyNotKept(after(state, { kind: "named", name: "" }))).toBe("bad_name");
+
+    const said = after(state, {
+      kind: "script_edited",
+      edit: { kind: "text_typed", at: { list: [], line: 1 }, text: "また来てね" },
+    });
+    expect(whyNotKept(said)).toBeNull();
+  });
+
   it("says what the server would say of a stage that was not made here", () => {
     const { stage } = newStage();
     expect(whyNotKept({ name: "やま", stage: { ...stage, goal: stage.start } })).toBe("bad_goal");
@@ -753,6 +903,7 @@ describe("whatever is done", () => {
     const upTo = (n: number): number => Math.floor(next() * n);
     let state = fresh();
     let kept = 0;
+    let befriended = 0;
     for (let i = 0; i < 6000; i++) {
       const roll = next();
       const event: MakeEvent =
@@ -765,7 +916,8 @@ describe("whatever is done", () => {
                 at: { x: upTo(state.stage.width + 2) - 1, y: upTo(state.stage.height + 2) - 1 },
               }
             : roll < 0.93
-              ? { kind: "widened" }
+              ? // Now and then there is nobody on the stage.
+                { kind: roll < 0.915 ? "widened" : "friend_removed" }
               : roll < 0.96
                 ? { kind: "narrowed" }
                 : roll < 0.98
@@ -778,6 +930,7 @@ describe("whatever is done", () => {
       const checked = checkStage(toDesign(state));
       if (!checked.ok) throw new Error(`after ${i} events: ${JSON.stringify(checked.error)}`);
       kept++;
+      if (stage.friend !== undefined) befriended++;
       expect(across).toBeGreaterThanOrEqual(1);
       expect(across).toBeLessThanOrEqual(VIEW_TILES);
       expect(Number.isInteger(across)).toBe(true);
@@ -786,8 +939,9 @@ describe("whatever is done", () => {
       expect(stage.width).toBeGreaterThanOrEqual(NARROWEST);
     }
     expect(kept).toBe(6000);
-    // It got somewhere: the walk was not all refusals.
+    // It got somewhere: the walk was not all refusals. There are squares of every kind.
     expect(state.stage.enemies.length).toBeGreaterThan(5);
     expect(new Set(state.stage.tiles).size).toBe(STAGE_TILE_KINDS.length);
+    expect(befriended).toBeGreaterThan(1000);
   });
 });

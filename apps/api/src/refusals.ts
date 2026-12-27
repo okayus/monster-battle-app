@@ -98,6 +98,12 @@ const STATUS = {
   too_many_enemies: 400,
   bad_enemy: 400,
   duplicate_enemy: 400,
+  // … and of the friend on one: where they stand, and what they say.
+  bad_friend: 400,
+  bad_talk_text: 400,
+  too_many_talk_lines: 400,
+  talk_too_deep: 400,
+  bad_talk_answers: 400,
 
   // Master data: the rules it has to satisfy (`checkMove`, `checkSpecies`,
   // `checkMap` in `@mba/core`) …

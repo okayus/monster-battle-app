@@ -7,7 +7,8 @@
  * that the brush in hand is the one that paints, that a stroke paints what it
  * crosses, that the view slides and the stage grows, that what was drawn is
  * what is played when it is tried, and that what is kept is what was drawn.
- * What the server refuses to keep is for the tests of the API to say.
+ * What the server refuses to keep is for the tests of the API to say. The
+ * friend and what they say are in stage-script.spec.ts.
  *
  * The editor draws the stage as a run through it begins, so it is read as the
  * stage screen is: off the picture.
@@ -16,6 +17,7 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
+import { KEPT, brush, editor, keep, put, rows, square, squares } from "./editor-helpers.js";
 import { DEFAULT_LOOK, failOnPageErrors, keepPicture, stroke, wear } from "./helpers.js";
 import { layout, seen, stage } from "./stage-helpers.js";
 
@@ -57,31 +59,6 @@ const STEP = 8;
  */
 const NARROW = 400;
 
-type Brush = "けす" | "じめん" | "ブロック" | "ほし" | "とげ" | "スタート" | "ゴール" | "てき";
-
-function editor(page: Page): Locator {
-  return page.getByRole("region", { name: "ステージエディタ" });
-}
-
-/** The button of a brush. */
-function brush(page: Page, name: Brush): Locator {
-  return editor(page)
-    .getByRole("group", { name: "ふで" })
-    .getByRole("button", { name, exact: true });
-}
-
-/** The squares to press: one over each square of the stage that is in view, row by row. */
-function squares(page: Page): Locator {
-  return editor(page).getByRole("group", { name: "ます" }).getByRole("button");
-}
-
-/** The one over a column and a row of the stage. It is there only while that square is in view. */
-function square(page: Page, x: number, y: number): Locator {
-  return editor(page)
-    .getByRole("group", { name: "ます" })
-    .getByRole("button", { name: new RegExp(`^${x},${y} `) });
-}
-
 /** The slider that says which part of the stage is in view. */
 function slider(page: Page): Locator {
   return editor(page).getByRole("slider", { name: "見るところ" });
@@ -95,17 +72,6 @@ async function placeOf(
   if (box === null) throw new Error("it is not on screen");
   const tenths = (px: number): number => Math.round(px * 10) / 10;
   return [tenths(box.x), tenths(box.y), tenths(box.width), tenths(box.height)];
-}
-
-/** Presses squares with a brush, one after another. */
-async function put(page: Page, name: Brush, ...at: [x: number, y: number][]): Promise<void> {
-  await brush(page, name).click();
-  for (const [x, y] of at) await square(page, x, y).click();
-}
-
-/** The rows of the stage as it is drawn now, from one up to another. */
-async function rows(page: Page, from: number, to: number): Promise<string[]> {
-  return (await layout(page)).slice(from, to);
 }
 
 /** How many columns of squares there are to press. */
@@ -311,14 +277,6 @@ test.describe("the stage editor", () => {
     await expect(really).toHaveCount(0);
   });
 });
-
-/** The address of a stage that was made. The id the server gave it is at its end. */
-const KEPT = /#\/stages\/([0-9a-f-]{36})$/;
-
-/** The button that keeps the stage, whatever it says at the moment. */
-function keep(page: Page): Locator {
-  return editor(page).getByRole("button", { name: /^保存/ });
-}
 
 function nameField(page: Page): Locator {
   return editor(page).getByRole("textbox", { name: "なまえ" });

@@ -999,7 +999,7 @@ export interface WearableSkin {
 // ---------------------------------------------------------------------------
 
 /** What a square of a stage is made of. The names are the stored ids, as a map's are. */
-export const STAGE_TILE_KINDS = ["empty", "ground", "block", "star", "spike"] as const;
+export const STAGE_TILE_KINDS = ["empty", "ground", "block", "star", "spike", "door"] as const;
 export type StageTileKind = (typeof STAGE_TILE_KINDS)[number];
 
 /** Whether each kind stops a body. A Record, for the reason `WALKABLE` is one. */
@@ -1010,6 +1010,8 @@ const SOLID: Record<StageTileKind, boolean> = {
   // A star is taken by going through it, and a spike hurts whoever is in it.
   star: false,
   spike: false,
+  // For as long as it is shut (`solidAt`).
+  door: true,
 };
 
 /**
@@ -1033,6 +1035,20 @@ export interface Stage {
    * enemy is not a kind of square either: it walks away from where it was put.
    */
   enemies: readonly Position[];
+  /**
+   * Who stands on the stage to be talked to, on a stage that has somebody.
+   * Not a kind of square, and nothing a step looks at: a friend does not
+   * walk, is not run into, and does not hurt.
+   */
+  friend?: StageFriend;
+}
+
+/** Somebody on a stage who talks: where they stand, and what they say. */
+export interface StageFriend {
+  /** The square the friend stands in, with their soles on its bottom edge. */
+  at: Position;
+  /** What is said when the player talks to them. It is the friend's: a stage without one has none. */
+  script: readonly TalkLine[];
 }
 
 /** What the square in a column and a row is made of. Outside the stage there is nothing. */
@@ -1042,15 +1058,17 @@ function kindAt(stage: Stage, column: number, row: number): StageTileKind {
 }
 
 /**
- * Whether the square in a column and a row stops a body.
+ * Whether the square in a column and a row stops a body, with the doors of
+ * the stage open or shut. All of them are one or the other.
  *
  * Past the left and the right edge everything does, so a stage has walls at
  * its sides. Above the top and below the bottom nothing does: a jump may
  * leave the picture, and a pit is a way out of the stage.
  */
-function solidAt(stage: Stage, column: number, row: number): boolean {
+function solidAt(stage: Stage, open: boolean, column: number, row: number): boolean {
   if (column < 0 || column >= stage.width) return true;
-  return SOLID[kindAt(stage, column, row)];
+  const kind = kindAt(stage, column, row);
+  return SOLID[kind] && !(open && kind === "door");
 }
 
 /** How long one step is. A screen draws a frame less often than this, and steps as often as it takes. */
@@ -1209,6 +1227,12 @@ export interface StageWorld<S extends StageStatus> {
   taken: readonly number[];
   /** The enemies that are still walking, in the order the stage has them. */
   enemies: readonly StageEnemy[];
+  /**
+   * What the run has been given in talks, in the order it was given. No step
+   * gives anything or takes it away: a run has what it was given until it is
+   * started over.
+   */
+  flags: readonly TalkFlag[];
 }
 
 export type PlayingWorld = StageWorld<"playing">;
@@ -1217,6 +1241,11 @@ export type LostWorld = StageWorld<"lost">;
 
 /** A run at whatever point it is. Look at `status` before stepping it, as with `BattleState`. */
 export type AnyStageWorld = PlayingWorld | ClearedWorld | LostWorld;
+
+/** Whether the run has been given the key. The doors of its stage, all of them, are then open. */
+export function hasKey({ flags }: Pick<AnyStageWorld, "flags">): boolean {
+  return flags.includes("key");
+}
 
 /** What is held down during a step. */
 export interface StageInput {
@@ -1236,7 +1265,7 @@ export function startStage(stage: Stage): PlayingWorld {
       y,
       vx: 0,
       vy: 0,
-      grounded: solidAt(stage, stage.start.x, stage.start.y + 1),
+      grounded: solidAt(stage, false, stage.start.x, stage.start.y + 1),
       facing: "right",
       coyote: 0,
       buffer: 0,
@@ -1256,6 +1285,7 @@ export function startStage(stage: Stage): PlayingWorld {
       // Every other one sets off the other way, so that two put side by side part.
       facing: id % 2 === 0 ? "left" : "right",
     })),
+    flags: [],
   };
 }
 
@@ -1271,7 +1301,7 @@ interface Body {
  * ground first, then up or down. Whether it came to rest on something is
  * worked out here and nowhere else, on every step, by letting it fall.
  */
-function carried(body: Body, box: Box, stage: Stage): Body & { grounded: boolean } {
+function carried(body: Body, box: Box, stage: Stage, open: boolean): Body & { grounded: boolean } {
   const { halfWidth, height } = box;
   let { x, y, vx, vy } = body;
 
@@ -1281,7 +1311,7 @@ function carried(body: Body, box: Box, stage: Stage): Body & { grounded: boolean
     const bottom = Math.floor(y - EDGE);
     const column = Math.floor(vx > 0 ? x + halfWidth : x - halfWidth);
     for (let row = top; row <= bottom; row++) {
-      if (!solidAt(stage, column, row)) continue;
+      if (!solidAt(stage, open, column, row)) continue;
       x = vx > 0 ? column - halfWidth - EDGE : column + 1 + halfWidth + EDGE;
       vx = 0;
       break;
@@ -1294,7 +1324,7 @@ function carried(body: Body, box: Box, stage: Stage): Body & { grounded: boolean
   const right = Math.floor(x + halfWidth - EDGE);
   const row = Math.floor(vy >= 0 ? y : y - height);
   for (let column = left; column <= right; column++) {
-    if (!solidAt(stage, column, row)) continue;
+    if (!solidAt(stage, open, column, row)) continue;
     if (vy >= 0) {
       y = row;
       grounded = true;
@@ -1311,9 +1341,10 @@ function carried(body: Body, box: Box, stage: Stage): Body & { grounded: boolean
 /**
  * An enemy one step later. It walks the way it faces and turns round at
  * whatever would stop it or drop it: something solid, the end of what it
- * stands on, a spike. It knows nothing of the player.
+ * stands on, a spike. A door is solid to it for as long as it is to the
+ * player. It knows nothing of the player.
  */
-function walkedOn(enemy: StageEnemy, stage: Stage): StageEnemy {
+function walkedOn(enemy: StageEnemy, stage: Stage, open: boolean): StageEnemy {
   const P = STAGE_PHYSICS;
   const way = enemy.facing === "right" ? 1 : -1;
   const body = carried(
@@ -1325,6 +1356,7 @@ function walkedOn(enemy: StageEnemy, stage: Stage): StageEnemy {
     },
     ENEMY_BOX,
     stage,
+    open,
   );
 
   // Stopped, it has walked into something. On the ground, it looks at the
@@ -1333,7 +1365,7 @@ function walkedOn(enemy: StageEnemy, stage: Stage): StageEnemy {
   if (!turns && body.grounded) {
     const ahead = Math.floor(body.x + way * (ENEMY_BOX.halfWidth + LOOK_AHEAD));
     const under = Math.floor(body.y + EDGE);
-    turns = !solidAt(stage, ahead, under) || kindAt(stage, ahead, under - 1) === "spike";
+    turns = !solidAt(stage, open, ahead, under) || kindAt(stage, ahead, under - 1) === "spike";
   }
   const back: Facing = enemy.facing === "right" ? "left" : "right";
   return { id: enemy.id, x: body.x, y: body.y, vy: body.vy, facing: turns ? back : enemy.facing };
@@ -1385,6 +1417,7 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
   const P = STAGE_PHYSICS;
   const dt = STAGE_STEP_SECONDS;
   const was = world.player;
+  const open = hasKey(world);
 
   // Thrown by what hurt them, a player steers nothing until it wears off.
   const stunned = was.stunned > 0;
@@ -1412,7 +1445,7 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
   if (!input.jump && !stunned && vy < -P.cut) vy = -P.cut;
   vy = Math.min(P.maxFall, vy + P.gravity * dt);
 
-  const body = carried({ x: was.x, y: was.y, vx, vy }, PLAYER_BOX, stage);
+  const body = carried({ x: was.x, y: was.y, vx, vy }, PLAYER_BOX, stage, open);
   const moved: StagePlayer = {
     ...body,
     facing: want > 0 ? "right" : want < 0 ? "left" : was.facing,
@@ -1429,17 +1462,18 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
   // Somewhere to be put back to is a square with ground right under the
   // middle of the body. On the lip of a ledge the middle is already past it.
   // Not among spikes, and not where they were thrown or put back a moment ago.
+  // Nor on a door, which may be open by the time they are put back.
   const middle = Math.floor(body.x);
   const under = Math.floor(body.y + EDGE);
   const standsOnIt =
     body.grounded &&
     moved.invincible === 0 &&
-    solidAt(stage, middle, under) &&
+    solidAt(stage, true, middle, under) &&
     kindAt(stage, middle, under - 1) !== "spike";
   const safe = standsOnIt ? { x: middle + 0.5, y: body.y } : world.safe;
 
   const enemies = world.enemies
-    .map((enemy) => walkedOn(enemy, stage))
+    .map((enemy) => walkedOn(enemy, stage, open))
     // One that has fallen out of the stage is gone. Nothing puts an enemy back.
     .filter((enemy) => enemy.y - ENEMY_BOX.height <= stage.height + 2);
 
@@ -1463,6 +1497,7 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
     if (kind === "star" && !taken.includes(at)) taken = [...taken, at];
   }
 
+  const { flags } = world;
   const { goal } = stage;
   const touchesGoal =
     body.x + halfWidth > goal.x &&
@@ -1471,7 +1506,8 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
     body.y - height < goal.y + 1;
   // Before anything can hurt: a run that reaches the goal is cleared, whatever else is there.
   if (touchesGoal) {
-    return { status: "cleared", steps, player: moved, safe, hearts: world.hearts, taken, enemies };
+    const { hearts } = world;
+    return { status: "cleared", steps, player: moved, safe, hearts, taken, enemies, flags };
   }
 
   let now: Hurt = { player: moved, hearts: world.hearts };
@@ -1513,7 +1549,8 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
   const fell = body.y - height > stage.height + 1;
   const hearts = fell ? now.hearts - 1 : now.hearts;
   if (hearts <= 0) {
-    return { status: "lost", steps, player: now.player, safe, hearts: 0, taken, enemies: walking };
+    const { player } = now;
+    return { status: "lost", steps, player, safe, hearts: 0, taken, enemies: walking, flags };
   }
   const player: StagePlayer = fell
     ? {
@@ -1528,7 +1565,319 @@ export function stepStage(world: PlayingWorld, input: StageInput, stage: Stage):
         invincible: P.invincible,
       }
     : now.player;
-  return { status: "playing", steps, player, safe, hearts, taken, enemies: walking };
+  return { status: "playing", steps, player, safe, hearts, taken, enemies: walking, flags };
+}
+
+// ---------------------------------------------------------------------------
+// Talk
+//
+// What is said when a player talks to somebody: a script, and how one is read.
+//
+// A script is written as lines within lines. A question holds its answers,
+// and each answer the lines that come after it. To be read, it is laid out
+// flat first: a list in which every entry is something to show, something to
+// give, or a jump to an entry further on. Where the reading has got to is
+// then one number, and what comes next is a function of the list, that
+// number, and what has been given so far.
+//
+// A jump only ever goes forwards. So a reading ends, whatever is answered:
+// a script that goes round and round has no way to be written down.
+//
+// Nothing here knows what a stage is. Whoever reads a script says when a
+// talk begins, and what stands still while it goes on. They keep what was
+// given as well, and hand it back in the next time.
+// ---------------------------------------------------------------------------
+
+/** Who says a line. The names are the stored ids, as a square's kind is. */
+export const TALK_SPEAKERS = ["friend", "me"] as const;
+export type TalkSpeaker = (typeof TALK_SPEAKERS)[number];
+
+/**
+ * What a talk can leave behind it, by the stored id. The key is a thing the
+ * player then has. The other two are marks: all they do is have a script say
+ * something else from then on.
+ */
+export const TALK_FLAGS = ["key", "flag-1", "flag-2"] as const;
+export type TalkFlag = (typeof TALK_FLAGS)[number];
+
+/** One of the things there are to answer to a question, and what is said after it. */
+export interface TalkAnswer {
+  text: string;
+  /** The lines that follow this answer. After them the talk goes on with what is under the question. */
+  after: readonly TalkLine[];
+}
+
+/** A line of a script: something that is said, a question with its answers, something given, or a choice. */
+export type TalkLine =
+  | { kind: "say"; who: TalkSpeaker; text: string }
+  | { kind: "ask"; who: TalkSpeaker; text: string; answers: readonly TalkAnswer[] }
+  | { kind: "give"; flag: TalkFlag }
+  /** `yes` is read where the flag has been given by the time the talk comes to it, and `no` where it has not. */
+  | { kind: "if"; flag: TalkFlag; yes: readonly TalkLine[]; no: readonly TalkLine[] };
+
+/**
+ * An entry of a script that was laid out flat. `to` is a place in the list:
+ * the entry an answer goes on from, or the one a jump lands on.
+ */
+export type TalkOp =
+  | { op: "say"; who: TalkSpeaker; text: string }
+  | {
+      op: "ask";
+      who: TalkSpeaker;
+      text: string;
+      answers: readonly { readonly text: string; readonly to: number }[];
+    }
+  | { op: "give"; flag: TalkFlag }
+  /** A jump that is taken where the flag has not been given. */
+  | { op: "unless"; flag: TalkFlag; to: number }
+  | { op: "jump"; to: number };
+
+/**
+ * A script laid out flat, to be read by `startTalk` and what goes on from it.
+ *
+ * A question is followed by the lines of each of its answers in turn. Each
+ * run of them ends in a jump over the rest, to whatever is under the
+ * question. A choice is followed by its two runs of lines, and the first of
+ * them ends in a jump over the second. The end of the list is the end of the
+ * talk.
+ *
+ * What this returns is kept nowhere. It takes about a microsecond to make,
+ * and a list that was kept would go on being read the old way after this
+ * function had changed (docs/05-roadmap.md, Step 18).
+ */
+export function compileTalk(script: readonly TalkLine[]): readonly TalkOp[] {
+  const ops: TalkOp[] = [];
+  const lay = (lines: readonly TalkLine[]): void => {
+    for (const line of lines) {
+      switch (line.kind) {
+        case "say":
+          ops.push({ op: "say", who: line.who, text: line.text });
+          break;
+        case "give":
+          ops.push({ op: "give", flag: line.flag });
+          break;
+        case "if": {
+          const choice = { op: "unless" as const, flag: line.flag, to: 0 };
+          ops.push(choice);
+          lay(line.yes);
+          const out = { op: "jump" as const, to: 0 };
+          ops.push(out);
+          choice.to = ops.length;
+          lay(line.no);
+          out.to = ops.length;
+          break;
+        }
+        case "ask": {
+          const answers: { text: string; to: number }[] = [];
+          const ways: { op: "jump"; to: number }[] = [];
+          ops.push({ op: "ask", who: line.who, text: line.text, answers });
+          for (const answer of line.answers) {
+            answers.push({ text: answer.text, to: ops.length });
+            lay(answer.after);
+            const out = { op: "jump" as const, to: 0 };
+            ops.push(out);
+            ways.push(out);
+          }
+          // Where they land is known once every answer has been laid out: after the last of them.
+          for (const out of ways) out.to = ops.length;
+          break;
+        }
+      }
+    }
+  };
+  lay(script);
+  return ops;
+}
+
+export type TalkPhase = "saying" | "asking" | "given" | "over";
+
+/** A line is on show. The talk goes on from it when the player is ready. */
+export interface TalkSaying {
+  phase: "saying";
+  /** Where the reading is: the place in the list of what is on show. */
+  at: number;
+  who: TalkSpeaker;
+  text: string;
+}
+
+/** A question is on show, and the talk waits at it for one of its answers. */
+export interface TalkAsking {
+  phase: "asking";
+  at: number;
+  who: TalkSpeaker;
+  text: string;
+  /** What there is to answer, in the order the script has it. An answer is picked by its place here. */
+  answers: readonly string[];
+}
+
+/**
+ * The key has been given, and that is on show. A mark that is given is not
+ * shown: it is between a script and itself.
+ */
+export interface TalkGiven {
+  phase: "given";
+  at: number;
+  flag: "key";
+}
+
+/** Nothing is left to say. */
+export interface TalkOver {
+  phase: "over";
+}
+
+/**
+ * A talk at one point of it. The phase is in the type, as a battle's status
+ * is: only a question can be answered, only what is not one can be gone on
+ * from, and a talk that is over can be neither.
+ */
+export type Talk = TalkSaying | TalkAsking | TalkGiven | TalkOver;
+
+/** What a reading comes to: the talk as it then stands, and all that has been given by then. */
+export interface TalkReading {
+  talk: Talk;
+  /** The very list that was handed in, for as long as nothing is added to it. */
+  flags: readonly TalkFlag[];
+}
+
+/** From one place of the list to the first thing there is to show, and what is given on the way. */
+function readTalk(ops: readonly TalkOp[], from: number, given: readonly TalkFlag[]): TalkReading {
+  let at = from;
+  let flags = given;
+  // Every jump goes forwards, so no reading looks at more entries than there
+  // are. A list that was not made by `compileTalk` is held to that as well.
+  for (let looked = 0; looked < ops.length; looked++) {
+    const op = ops[at];
+    if (op === undefined) break;
+    switch (op.op) {
+      case "say":
+        return { talk: { phase: "saying", at, who: op.who, text: op.text }, flags };
+      case "ask": {
+        const answers = op.answers.map((answer) => answer.text);
+        return { talk: { phase: "asking", at, who: op.who, text: op.text, answers }, flags };
+      }
+      case "give":
+        if (!flags.includes(op.flag)) flags = [...flags, op.flag];
+        if (op.flag === "key") return { talk: { phase: "given", at, flag: op.flag }, flags };
+        at += 1;
+        break;
+      case "unless":
+        at = flags.includes(op.flag) ? at + 1 : op.to;
+        break;
+      case "jump":
+        at = op.to;
+        break;
+    }
+  }
+  return { talk: { phase: "over" }, flags };
+}
+
+/**
+ * The talk at the first thing there is to show. A script with nothing to
+ * show is over as it begins, and may have given something all the same.
+ */
+export function startTalk(ops: readonly TalkOp[], flags: readonly TalkFlag[]): TalkReading {
+  return readTalk(ops, 0, flags);
+}
+
+/** The talk after what is on show, which is not a question: at the next thing there is to show, or over. */
+export function nextTalk(
+  ops: readonly TalkOp[],
+  talk: TalkSaying | TalkGiven,
+  flags: readonly TalkFlag[],
+): TalkReading {
+  return readTalk(ops, talk.at + 1, flags);
+}
+
+/**
+ * The talk after the question on show was answered, by an answer's place
+ * among its answers. For a place with no answer in it the talk is where it
+ * was: the value that was handed in, the very object.
+ */
+export function answerTalk(
+  ops: readonly TalkOp[],
+  talk: TalkAsking,
+  answer: number,
+  flags: readonly TalkFlag[],
+): TalkReading {
+  const op = ops[talk.at];
+  const to = op?.op === "ask" ? op.answers[answer]?.to : undefined;
+  return to === undefined ? { talk, flags } : readTalk(ops, to, flags);
+}
+
+export const TALK_LIMITS = {
+  /** What a line or a question may be long: it is shown whole, in one balloon. */
+  maxTextLength: 60,
+  /**
+   * What an answer may be long. It is a button, and as many as three of them
+   * go under a question. With sixty characters on each, the balloon was taller
+   * than the stage in a window as narrow as a phone's (docs/05-roadmap.md,
+   * Step 18).
+   */
+  maxAnswerLength: 30,
+  /**
+   * How many lines a script may have, counting each answer as a line of its
+   * own. Counted that way, the largest script there can be is about 13 KB;
+   * counting only lines, it would be 34 KB.
+   */
+  maxLines: 60,
+  /** How deep a question or a choice may be among others: one inside two others is the deepest. */
+  maxDepth: 3,
+  minAnswers: 2,
+  maxAnswers: 3,
+} as const;
+
+/** What is wrong with a script. `line` counts lines as the limit does, from 1, in the order they are read. */
+export type TalkError =
+  /** A line or an answer that says nothing, or more than fits. What it is made of is not looked at. */
+  | { kind: "bad_talk_text"; line: number }
+  | { kind: "too_many_talk_lines"; max: number }
+  | { kind: "talk_too_deep"; max: number }
+  | { kind: "bad_talk_answers"; line: number; got: number };
+
+/**
+ * The first thing that is wrong with a script, in the order it is read, or
+ * undefined for a script that may be kept.
+ *
+ * It stops at the first line too many and goes no deeper than the limit, so
+ * what it does is bounded by the limits and not by what it was handed.
+ */
+function checkTalk(script: readonly TalkLine[]): TalkError | undefined {
+  const { maxTextLength, maxAnswerLength, maxLines, maxDepth, minAnswers, maxAnswers } =
+    TALK_LIMITS;
+  let lines = 0;
+  /** Counts a line or an answer. */
+  const counted = (): TalkError | undefined => {
+    lines++;
+    return lines > maxLines ? { kind: "too_many_talk_lines", max: maxLines } : undefined;
+  };
+  /** Counts one that says something, and looks at what it says. */
+  const said = (text: string, longest: number): TalkError | undefined =>
+    counted() ?? (isName(text, longest) ? undefined : { kind: "bad_talk_text", line: lines });
+  const read = (list: readonly TalkLine[], depth: number): TalkError | undefined => {
+    for (const line of list) {
+      const says = line.kind === "say" || line.kind === "ask";
+      const wrong = says ? said(line.text, maxTextLength) : counted();
+      if (wrong !== undefined) return wrong;
+      if (line.kind === "say" || line.kind === "give") continue;
+
+      if (depth >= maxDepth) return { kind: "talk_too_deep", max: maxDepth };
+      if (line.kind === "if") {
+        const inside = read(line.yes, depth + 1) ?? read(line.no, depth + 1);
+        if (inside !== undefined) return inside;
+        continue;
+      }
+      const got = line.answers.length;
+      if (got < minAnswers || got > maxAnswers) {
+        return { kind: "bad_talk_answers", line: lines, got };
+      }
+      for (const answer of line.answers) {
+        const inside = said(answer.text, maxAnswerLength) ?? read(answer.after, depth + 1);
+        if (inside !== undefined) return inside;
+      }
+    }
+    return undefined;
+  };
+  return read(script, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -1587,7 +1936,11 @@ export type StageError =
   /** An enemy has to be in an empty square of the stage, and not where the run starts or ends. */
   | { kind: "bad_enemy"; at: Position }
   /** Two enemies in one square would walk as one. */
-  | { kind: "duplicate_enemy"; at: Position };
+  | { kind: "duplicate_enemy"; at: Position }
+  /** A friend has to be in an empty square of the stage, and not where the run starts or ends or an enemy starts. */
+  | { kind: "bad_friend"; at: Position }
+  /** What the friend says has to be a script that may be kept. */
+  | TalkError;
 
 /**
  * The squares a player is in when a run starts: the one they stand in and,
@@ -1605,9 +1958,10 @@ export function startSquares(start: Position): Position[] {
 /**
  * The rules a stage has to satisfy before it is kept.
  *
- * What is put on a stage (the start, the goal and each enemy) is in an empty
- * square, and no two of them in the same one. So a run does not start inside
- * the ground, or already at the goal, or with an enemy in the player.
+ * What is put on a stage (the start, the goal, each enemy and the friend) is
+ * in an empty square, and no two of them in the same one. So a run does not
+ * start inside the ground, or already at the goal, or with an enemy in the
+ * player.
  */
 export function checkStage(input: StageDesign): Result<Checked<StageDesign>, StageError> {
   if (!isName(input.name, STAGE_LIMITS.maxNameLength)) return err({ kind: "bad_name" });
@@ -1653,6 +2007,22 @@ export function checkStage(input: StageDesign): Result<Checked<StageDesign>, Sta
     const square = at.y * width + at.x;
     if (taken.has(square)) return err({ kind: "duplicate_enemy", at });
     taken.add(square);
+  }
+
+  const { friend } = input;
+  if (friend !== undefined) {
+    const { at } = friend;
+    if (
+      !inside(at) ||
+      !empty(at) ||
+      same(at, goal) ||
+      room.some((square) => same(square, at)) ||
+      taken.has(at.y * width + at.x)
+    ) {
+      return err({ kind: "bad_friend", at });
+    }
+    const wrong = checkTalk(friend.script);
+    if (wrong !== undefined) return err(wrong);
   }
   return ok(input as Checked<StageDesign>);
 }

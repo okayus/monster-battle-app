@@ -5,6 +5,7 @@ import {
   MOVE_LIMITS,
   SPECIES_LIMITS,
   STAGE_LIMITS,
+  TALK_LIMITS,
   calcDamage,
   checkMap,
   checkMove,
@@ -23,6 +24,9 @@ import type {
   SpeciesInput,
   StageDesign,
   StageTileKind,
+  TalkAnswer,
+  TalkFlag,
+  TalkLine,
   TileKind,
 } from "./index.js";
 
@@ -67,11 +71,12 @@ const STAGE_KIND_OF: Record<string, StageTileKind> = {
   B: "block",
   "*": "star",
   "^": "spike",
+  D: "door",
 };
 
 /**
  * A stage from a picture, one letter a square, as the stage tests draw one:
- * `#` is ground, `B` a block, `*` a star, `^` a spike and `.` nothing. Where
+ * `#` is ground, `B` a block, `*` a star, `^` a spike, `D` a door and `.` nothing. Where
  * the run starts and ends and where the enemies are is not in the picture:
  * each test says, so that it can say somewhere the rules do not allow.
  */
@@ -89,10 +94,10 @@ function stageDesign(overrides: Partial<StageDesign> = {}, rows: string[] = STAG
   };
 }
 
-/** Seven squares by four: ground along the bottom, a block over the left end, a star and a spike. */
+/** Seven squares by four: ground along the bottom, a block over the left end and a door over the right, a star and a spike. */
 const STAGE = [
   //0123456
-  "B...*..", // 0
+  "B...*.D", // 0
   ".......", // 1
   "....^..", // 2
   "#######", // 3
@@ -556,6 +561,7 @@ describe("checkStage", () => {
     ["in a block", { x: 0, y: 0 }],
     ["on a star", { x: 4, y: 0 }],
     ["on a spike", { x: 4, y: 2 }],
+    ["in a door", { x: 6, y: 0 }],
     ["with the head in a block", { x: 0, y: 1 }],
     ["with the head in a star", { x: 4, y: 1 }],
   ])("rejects a start %s", (_label, start) => {
@@ -585,6 +591,7 @@ describe("checkStage", () => {
     ["in a block", { x: 0, y: 0 }],
     ["on a star", { x: 4, y: 0 }],
     ["on a spike", { x: 4, y: 2 }],
+    ["in a door", { x: 6, y: 0 }],
     ["where the run starts", { x: 1, y: 2 }],
     ["where the player's head is when the run starts", { x: 1, y: 1 }],
   ])("rejects a goal %s", (_label, goal) => {
@@ -605,6 +612,7 @@ describe("checkStage", () => {
     ["in a block", { x: 0, y: 0 }],
     ["on a star", { x: 4, y: 0 }],
     ["on a spike", { x: 4, y: 2 }],
+    ["in a door", { x: 6, y: 0 }],
     ["where the run starts", { x: 1, y: 2 }],
     ["where the player's head is when the run starts", { x: 1, y: 1 }],
     ["on the goal", { x: 5, y: 2 }],
@@ -661,6 +669,320 @@ describe("checkStage", () => {
     expect(refused({ ...filled, start: { x: 1, y: 2 }, goal: { x: 5, y: 2 } })).toEqual({
       kind: "bad_enemy",
       at: { x: -1, y: 0 },
+    });
+  });
+});
+
+describe("checkStage, of a stage with a friend", () => {
+  const say = (text: string): TalkLine => ({ kind: "say", who: "friend", text });
+  const ask = (text: string, ...answers: TalkAnswer[]): TalkLine => ({
+    kind: "ask",
+    who: "me",
+    text,
+    answers,
+  });
+  const answer = (text: string, ...after: TalkLine[]): TalkAnswer => ({ text, after });
+  const give = (flag: TalkFlag): TalkLine => ({ kind: "give", flag });
+  const choose = (yes: TalkLine[], no: TalkLine[]): TalkLine => ({
+    kind: "if",
+    flag: "key",
+    yes,
+    no,
+  });
+  const says = (count: number, text = "あ"): TalkLine[] =>
+    Array.from({ length: count }, () => say(text));
+
+  /** An empty square of the fixture with nothing else in it: right of the goal. */
+  const FREE = { x: 6, y: 2 };
+
+  const refused = (at: Position, script: readonly TalkLine[] = [say("やあ")]) => {
+    const result = checkStage(stageDesign({ friend: { at, script } }));
+    return result.ok ? "accepted" : result.error;
+  };
+  const refusedScript = (...script: TalkLine[]) => refused(FREE, script);
+
+  /** A line under the first answer of a question, which is under the first answer of another: `questions` deep. */
+  const within = (questions: number, line: TalkLine): TalkLine =>
+    questions === 0 ? line : ask("？", answer("あ", within(questions - 1, line)), answer("い"));
+  const question = ask("？", answer("あ"), answer("い"));
+
+  it("accepts a friend in an empty square, with something to say, and hands the stage back", () => {
+    const input = stageDesign({ friend: { at: FREE, script: [say("やあ")] } });
+    const result = checkStage(input);
+    expect(result).toEqual({ ok: true, value: input });
+    expect(result.ok && result.value).toBe(input);
+  });
+
+  it.each([
+    ["past the right edge", { x: 7, y: 1 }],
+    ["past the left edge", { x: -1, y: 2 }],
+    ["under the stage", { x: 2, y: 4 }],
+    ["above the stage", { x: 2, y: -1 }],
+    ["between two squares", { x: 2.5, y: 2 }],
+    ["in the ground", { x: 2, y: 3 }],
+    ["in a block", { x: 0, y: 0 }],
+    ["on a star", { x: 4, y: 0 }],
+    ["on a spike", { x: 4, y: 2 }],
+    ["in a door", { x: 6, y: 0 }],
+    ["where the run starts", { x: 1, y: 2 }],
+    ["where the player's head is when the run starts", { x: 1, y: 1 }],
+    ["on the goal", { x: 5, y: 2 }],
+    ["where an enemy starts", { x: 3, y: 2 }],
+  ])("rejects a friend %s", (_label, at) => {
+    expect(refused(at)).toEqual({ kind: "bad_friend", at });
+  });
+
+  it("accepts a friend right beside the start, an enemy and the goal, and in the air", () => {
+    expect(refused({ x: 2, y: 2 })).toBe("accepted");
+    expect(refused({ x: 4, y: 1 })).toBe("accepted");
+    expect(refused({ x: 6, y: 2 })).toBe("accepted");
+    expect(refused({ x: 3, y: 0 })).toBe("accepted");
+  });
+
+  it("looks at every enemy for the square the friend is in, not at the first alone", () => {
+    const stage = stageDesign({
+      enemies: [
+        { x: 3, y: 2 },
+        { x: 2, y: 2 },
+      ],
+      friend: { at: { x: 2, y: 2 }, script: [] },
+    });
+    const result = checkStage(stage);
+    expect(result.ok ? "accepted" : result.error).toEqual({
+      kind: "bad_friend",
+      at: { x: 2, y: 2 },
+    });
+  });
+
+  it("accepts a friend with nothing to say", () => {
+    expect(refusedScript()).toBe("accepted");
+  });
+
+  it("accepts the largest script there can be: sixty lines counting the answers, each as long as it may be, three questions deep", () => {
+    const { maxTextLength, maxAnswerLength, maxLines } = TALK_LIMITS;
+    const full = "あ".repeat(maxTextLength);
+    const whole = "い".repeat(maxAnswerLength);
+    const three = (depth: number): TalkLine =>
+      ask(
+        full,
+        answer(whole, ...(depth < 3 ? [three(depth + 1)] : [])),
+        answer(whole),
+        answer(whole),
+      );
+    // Three questions and their nine answers are twelve lines.
+    expect(refusedScript(three(1), ...says(maxLines - 12, full))).toBe("accepted");
+    expect(refusedScript(three(1), ...says(maxLines - 11, full))).toEqual({
+      kind: "too_many_talk_lines",
+      max: maxLines,
+    });
+  });
+
+  it("rejects one line more than there may be, and looks at every line up to it", () => {
+    const { maxLines } = TALK_LIMITS;
+    expect(refusedScript(...says(maxLines))).toBe("accepted");
+    expect(refusedScript(...says(maxLines + 1))).toEqual({
+      kind: "too_many_talk_lines",
+      max: maxLines,
+    });
+    // The last line there may be is looked at as the first is.
+    expect(refusedScript(...says(maxLines - 1), say(""))).toEqual({
+      kind: "bad_talk_text",
+      line: maxLines,
+    });
+  });
+
+  it("counts each answer as a line of its own", () => {
+    const { maxLines } = TALK_LIMITS;
+    const three = ask("？", answer("あ"), answer("い"), answer("う"));
+    expect(refusedScript(...says(maxLines - 4), three)).toBe("accepted");
+    expect(refusedScript(...says(maxLines - 3), three)).toEqual({
+      kind: "too_many_talk_lines",
+      max: maxLines,
+    });
+    // And the lines under an answer with the rest.
+    const under = ask("？", answer("あ", ...says(maxLines - 3)), answer("い"));
+    expect(refusedScript(under)).toBe("accepted");
+    expect(refusedScript(under, say("もう 1 行"))).toEqual({
+      kind: "too_many_talk_lines",
+      max: maxLines,
+    });
+  });
+
+  it.each([
+    ["empty", ""],
+    ["only spaces", "   "],
+    ["too long", "あ".repeat(TALK_LIMITS.maxTextLength + 1)],
+  ])("rejects a line that is %s, and says which line", (_label, text) => {
+    expect(refusedScript(say("やあ"), say(text))).toEqual({ kind: "bad_talk_text", line: 2 });
+    expect(refusedScript(ask(text, answer("あ"), answer("い")))).toEqual({
+      kind: "bad_talk_text",
+      line: 1,
+    });
+  });
+
+  it.each([
+    ["empty", ""],
+    ["only spaces", "   "],
+    ["too long", "あ".repeat(TALK_LIMITS.maxAnswerLength + 1)],
+  ])("rejects an answer that is %s, whichever of the answers it is", (_label, text) => {
+    expect(refusedScript(ask("？", answer(text), answer("い")))).toEqual({
+      kind: "bad_talk_text",
+      line: 2,
+    });
+    expect(refusedScript(ask("？", answer("あ"), answer("い"), answer(text)))).toEqual({
+      kind: "bad_talk_text",
+      line: 4,
+    });
+  });
+
+  it("looks at the lines under every answer, as deep as they go", () => {
+    // 1 a line, 2 the question, 3 its first answer, 4 the line under that, 5 the second answer, 6 the line under it.
+    expect(
+      refusedScript(say("やあ"), ask("？", answer("あ", say("a")), answer("い", say("")))),
+    ).toEqual({ kind: "bad_talk_text", line: 6 });
+    // Three questions, each with its first answer, are six lines before it.
+    expect(refusedScript(within(3, say(" ")))).toEqual({ kind: "bad_talk_text", line: 7 });
+  });
+
+  it("accepts a line as long as a line may be, counted as a name's length is, and whatever it is made of", () => {
+    expect(refusedScript(say("あ".repeat(TALK_LIMITS.maxTextLength)))).toBe("accepted");
+    expect(refusedScript(say("a".repeat(TALK_LIMITS.maxTextLength)))).toBe("accepted");
+    // What a line is made of is not looked at: it is shown as the characters it is.
+    expect(refusedScript(say('<img src="x" onerror="alert(1)">'), say("url(javascript:1)"))).toBe(
+      "accepted",
+    );
+  });
+
+  it("holds an answer to half of what a line may be: there may be three under a question", () => {
+    expect(TALK_LIMITS.maxAnswerLength * 2).toBe(TALK_LIMITS.maxTextLength);
+    const whole = "あ".repeat(TALK_LIMITS.maxAnswerLength);
+    expect(refusedScript(ask("？", answer(whole), answer(whole), answer(whole)))).toBe("accepted");
+    // The question over them may be as long as any line, and so may the lines under them.
+    const full = "あ".repeat(TALK_LIMITS.maxTextLength);
+    expect(refusedScript(ask(full, answer(whole, say(full)), answer("い")))).toBe("accepted");
+  });
+
+  it.each([
+    ["none", 0],
+    ["one", 1],
+    ["four", 4],
+  ])("rejects a question with %s answers", (_label, count) => {
+    const answers = Array.from({ length: count }, (_, i) => answer(`こたえ ${i}`));
+    expect(refusedScript(say("やあ"), ask("？", ...answers))).toEqual({
+      kind: "bad_talk_answers",
+      line: 2,
+      got: count,
+    });
+  });
+
+  it("accepts a question with two answers and with three", () => {
+    expect(refusedScript(ask("？", answer("あ"), answer("い")))).toBe("accepted");
+    expect(refusedScript(ask("？", answer("あ"), answer("い"), answer("う")))).toBe("accepted");
+  });
+
+  it("accepts a question inside the answers of two others, and rejects one inside three", () => {
+    expect(refusedScript(within(2, question))).toBe("accepted");
+    expect(refusedScript(within(3, question))).toEqual({
+      kind: "talk_too_deep",
+      max: TALK_LIMITS.maxDepth,
+    });
+    // A line that is only said may be where a question may not.
+    expect(refusedScript(within(3, say("ここ")))).toBe("accepted");
+  });
+
+  it("counts a choice as deep as a question: accepted inside two of either, and rejected inside three", () => {
+    const tooDeep = { kind: "talk_too_deep", max: TALK_LIMITS.maxDepth };
+    for (const inner of [choose([], []), question]) {
+      // On the one side of a choice and on the other, and in an answer.
+      expect(refusedScript(choose([choose([inner], [])], []))).toBe("accepted");
+      expect(refusedScript(choose([], [choose([], [inner])]))).toBe("accepted");
+      expect(refusedScript(choose([], [ask("？", answer("あ"), answer("い", inner))]))).toBe(
+        "accepted",
+      );
+      expect(refusedScript(choose([choose([], [choose([inner], [])])], []))).toEqual(tooDeep);
+      expect(refusedScript(choose([], [choose([choose([], [inner])], [])]))).toEqual(tooDeep);
+      expect(refusedScript(within(2, choose([inner], [])))).toEqual(tooDeep);
+      expect(refusedScript(within(3, inner))).toEqual(tooDeep);
+    }
+    // Something may be given as deep as a line may be said.
+    expect(refusedScript(within(3, give("key")))).toBe("accepted");
+  });
+
+  it("goes no deeper than that, however deep the script that was handed in goes", () => {
+    // Deep enough to run out of stack, if every level of it were gone into.
+    let asked: TalkLine = say("そこ");
+    let chosen: TalkLine = say("そこ");
+    for (let i = 0; i < 50_000; i++) {
+      asked = ask("？", answer("あ", asked), answer("い"));
+      chosen = choose([], [chosen]);
+    }
+    const tooDeep = { kind: "talk_too_deep", max: TALK_LIMITS.maxDepth };
+    expect(refusedScript(asked)).toEqual(tooDeep);
+    expect(refusedScript(chosen)).toEqual(tooDeep);
+  });
+
+  it("counts a choice, and whatever is given, as a line each, and the lines on both sides of the choice", () => {
+    const { maxLines } = TALK_LIMITS;
+    const tooMany = { kind: "too_many_talk_lines", max: maxLines };
+    // Something given, a choice, a line on one side of it and something given on the other: four lines.
+    const four = [give("key"), choose([say("あ")], [give("flag-1")])];
+    expect(refusedScript(...four, ...says(maxLines - 4))).toBe("accepted");
+    expect(refusedScript(...four, ...says(maxLines - 3))).toEqual(tooMany);
+
+    expect(refusedScript(choose(says(maxLines - 1), []))).toBe("accepted");
+    expect(refusedScript(choose(says(maxLines), []))).toEqual(tooMany);
+    expect(refusedScript(choose([], says(maxLines)))).toEqual(tooMany);
+    // The one too many may be one that says nothing.
+    expect(refusedScript(...says(maxLines), give("flag-2"))).toEqual(tooMany);
+    expect(refusedScript(...says(maxLines), choose([], []))).toEqual(tooMany);
+  });
+
+  it("looks at the lines on both sides of a choice, and says where they are among all the lines", () => {
+    // 1 something given, 2 the choice, 3 its one side, 4 and 5 its other, 6 the line under it.
+    const script = (yes: string, no: string, under: string) => [
+      give("key"),
+      choose([say(yes)], [say("い"), say(no)]),
+      say(under),
+    ];
+    expect(refusedScript(...script("あ", "う", "え"))).toBe("accepted");
+    expect(refusedScript(...script("", "", ""))).toEqual({ kind: "bad_talk_text", line: 3 });
+    expect(refusedScript(...script("あ", "", ""))).toEqual({ kind: "bad_talk_text", line: 5 });
+    expect(refusedScript(...script("あ", "う", ""))).toEqual({ kind: "bad_talk_text", line: 6 });
+  });
+
+  it("says what is wrong with the first thing that is, in the order a script is read", () => {
+    // What a question says comes before how many answers it has, and that before what they say.
+    expect(refusedScript(ask("", answer("")))).toEqual({ kind: "bad_talk_text", line: 1 });
+    expect(refusedScript(ask("？", answer("")))).toEqual({
+      kind: "bad_talk_answers",
+      line: 1,
+      got: 1,
+    });
+    // How deep a question is comes before how many answers it has.
+    expect(refusedScript(within(3, ask("？")))).toEqual({
+      kind: "talk_too_deep",
+      max: TALK_LIMITS.maxDepth,
+    });
+    // A line before the one too many is what is wrong, when it is.
+    expect(refusedScript(say(""), ...says(TALK_LIMITS.maxLines))).toEqual({
+      kind: "bad_talk_text",
+      line: 1,
+    });
+  });
+
+  it("looks at the friend after the rest of the stage, and at where they stand before what they say", () => {
+    const friend = { at: { x: 0, y: 0 }, script: [say("")] };
+    expect(checkStage(stageDesign({ enemies: [{ x: -1, y: 0 }], friend }))).toEqual({
+      ok: false,
+      error: { kind: "bad_enemy", at: { x: -1, y: 0 } },
+    });
+    expect(checkStage(stageDesign({ friend }))).toEqual({
+      ok: false,
+      error: { kind: "bad_friend", at: { x: 0, y: 0 } },
+    });
+    expect(checkStage(stageDesign({ friend: { ...friend, at: FREE } }))).toEqual({
+      ok: false,
+      error: { kind: "bad_talk_text", line: 1 },
     });
   });
 });
