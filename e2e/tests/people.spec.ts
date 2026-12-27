@@ -195,7 +195,7 @@ test("somebody else takes over once it was asked twice, and nothing unsaved goes
   await expect(square(page, 5, 5)).not.toHaveAccessibleName(/ブロック/);
 });
 
-test("each has a drawing in progress, a look and a place on the map of their own", async ({
+test("each has a drawing in progress and a look of their own", async ({
   page,
   browser,
   request,
