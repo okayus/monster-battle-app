@@ -66,6 +66,7 @@ function picture(stage: Stage): string[] {
     block: "B",
     star: "*",
     spike: "^",
+    door: "D",
     start: "S",
     goal: "G",
     enemy: "E",
@@ -127,8 +128,9 @@ describe("a new stage", () => {
 });
 
 describe("picking a brush", () => {
-  it("offers every kind a square is made of, and the three things that are put on one", () => {
-    expect(BRUSHES).toEqual([...STAGE_TILE_KINDS, "start", "goal", "enemy"]);
+  it("offers every kind a square is made of but a door, and the three things that are put on one", () => {
+    const kinds = STAGE_TILE_KINDS.filter((kind) => kind !== "door");
+    expect(BRUSHES).toEqual([...kinds, "start", "goal", "enemy"]);
   });
 
   it("takes the brush that was picked, and is not news when it is the one in hand", () => {
@@ -679,6 +681,13 @@ describe("opening a kept stage", () => {
     expect(toDesign(opened)).toEqual({ ...hill(), enemies: opened.stage.enemies });
   });
 
+  it("leaves its doors behind as well, and nothing where they were: nobody here has the key", () => {
+    const tiles = hill().tiles.slice();
+    for (const at of [4, 13]) tiles[at] = "door";
+    const opened = after(fresh(), { kind: "opened", design: frozen({ ...hill(), tiles }) });
+    expect(picture(opened.stage)).toEqual(["B.E....", ".......", ".S.E.^G", "#######"]);
+  });
+
   it("shows it from its left end, in no more columns than it has, with the brush that was in hand", () => {
     const state = after(
       fresh(),
@@ -787,8 +796,8 @@ describe("whatever is done", () => {
       expect(stage.width).toBeGreaterThanOrEqual(NARROWEST);
     }
     expect(kept).toBe(6000);
-    // It got somewhere: the walk was not all refusals.
+    // It got somewhere: the walk was not all refusals. A square is of every kind but a door.
     expect(state.stage.enemies.length).toBeGreaterThan(5);
-    expect(new Set(state.stage.tiles).size).toBe(STAGE_TILE_KINDS.length);
+    expect(new Set(state.stage.tiles).size).toBe(STAGE_TILE_KINDS.length - 1);
   });
 });

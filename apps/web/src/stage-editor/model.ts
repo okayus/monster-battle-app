@@ -25,7 +25,11 @@ import { VIEW_TILES, widestView } from "../stage/model.js";
 /** What a press on a square does: makes it of a kind, or puts one of the three things there. */
 export type Brush = StageTileKind | "start" | "goal" | "enemy";
 
-/** Every brush, in the order they are offered: the kinds a square is made of, then what is put on one. */
+/**
+ * The brushes that are offered, in this order: the kinds a square is made of,
+ * then what is put on one. A door is not among them yet: nobody on a stage
+ * that is made here has a key to give (docs/05-roadmap.md, Step 18).
+ */
 export const BRUSHES: readonly Brush[] = [
   "empty",
   "ground",
@@ -288,7 +292,8 @@ export function made(state: Making, event: MakeEvent): Making {
       const stage: Stage = {
         width: design.width,
         height: design.height,
-        tiles: design.tiles,
+        // The friend stays behind as well, and with them the key: a door left here could not be opened.
+        tiles: design.tiles.map((kind) => (kind === "door" ? "empty" : kind)),
         start: design.start,
         goal: design.goal,
         // A stage need not have been made here, and its enemies can be in any order.

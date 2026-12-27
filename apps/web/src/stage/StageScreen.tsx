@@ -1,7 +1,8 @@
 /**
  * A stage: squares seen from the side, and a player who runs and jumps on
  * them, in the look they are wearing. Enemies walk on it, and there are stars
- * to take and spikes to keep out of. A friend may stand on it, to be talked to.
+ * to take and spikes to keep out of. A friend may stand on it, to be talked
+ * to, and there may be doors, which open by a key the friend gives.
  *
  * Which stage is the address's to say, and the stage is the server's: the one
  * that comes with the game is read from it like any other. Once it is here,
@@ -23,7 +24,7 @@
 import { memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { CSSProperties, Dispatch } from "react";
 
-import { STAGE_HEARTS } from "@mba/core";
+import { STAGE_HEARTS, hasKey } from "@mba/core";
 import type { KeptStage, Result, Stage, StageStatus, StageSummary } from "@mba/core";
 import type { RenderableSkin } from "@mba/sprite";
 
@@ -109,9 +110,11 @@ export function StageScreen({
               </button>
             </p>
             <p>開くと、いまエディタにあるステージは置きかわる。保存すると新しいステージになる。</p>
-            {/* The editor has no way to put a friend on a stage yet (docs/05-roadmap.md, Step 18). */}
-            {kept.friend !== undefined && (
-              <p data-no-friend>ともだちは、まだエディタで開けない。開いたステージには、いない。</p>
+            {/* The editor has no way to put either on a stage yet (docs/05-roadmap.md, Step 18). */}
+            {(kept.friend !== undefined || kept.tiles.includes("door")) && (
+              <p data-left-behind>
+                ともだちと、とびらは、まだエディタで開けない。開いたステージには、どちらもない。
+              </p>
             )}
           </>
         )}
@@ -181,9 +184,9 @@ const tally: CSSProperties = {
 };
 
 /**
- * The hearts that are left and the stars that were taken, over the top left
- * corner of the view. Remembered, so that it is put together again when one
- * of its numbers changes and not for every frame.
+ * The hearts that are left, the stars that were taken and the key, once there
+ * is one, over the top left corner of the view. Remembered, so that it is put
+ * together again when one of them changes and not for every frame.
  *
  * It is beside the view and not in it: the view is one picture to a screen
  * reader, and these are words.
@@ -192,11 +195,14 @@ const Tally = memo(function Tally({
   hearts,
   taken,
   stars,
+  keyed,
 }: {
   hearts: number;
   taken: number;
   /** How many stars the stage has. */
   stars: number;
+  /** Whether the player has the key. */
+  keyed: boolean;
 }) {
   return (
     <p style={tally}>
@@ -207,6 +213,11 @@ const Tally = memo(function Tally({
       <span data-stars role="img" aria-label={`ほし ${taken}／${stars}`}>
         <span style={{ color: "#ffd84d" }}>★</span> {taken}/{stars}
       </span>
+      {keyed && (
+        <span data-key style={{ color: "#ffd84d" }}>
+          かぎ
+        </span>
+      )}
     </p>
   );
 });
@@ -348,6 +359,7 @@ export function StageView({
   const portrait = useSettled(friendPicture);
   const friendSkin = portrait?.ok ? portrait.value : null;
   const stars = useMemo(() => starsLeft(stage, []).length, [stage]);
+  const hasDoors = useMemo(() => stage.tiles.includes("door"), [stage]);
   const view = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
 
@@ -429,7 +441,12 @@ export function StageView({
           view={view}
           inside={world}
         />
-        <Tally hearts={state.world.hearts} taken={state.world.taken.length} stars={stars} />
+        <Tally
+          hearts={state.world.hearts}
+          taken={state.world.taken.length}
+          stars={stars}
+          keyed={hasKey(state.world)}
+        />
         <Balloon talk={state.talk} across={widestView(stage)} dispatch={dispatch} />
       </div>
 
@@ -459,6 +476,7 @@ export function StageView({
           か「つぎへ」で次へ進む。こたえは、左右のキーで選んでスペースで決めるか、ボタンを押す。
         </p>
       )}
+      {hasDoors && <p data-about-doors>とびらは、通れない。かぎをもらうと、開いて、通れる。</p>}
     </section>
   );
 }

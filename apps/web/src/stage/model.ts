@@ -10,7 +10,8 @@
  *
  * A stage is played, or the player and the friend on it are talking. While
  * they talk the world stands still: no step is taken, and what goes down is
- * the talk's. What is said next is `@mba/core`'s to say as well.
+ * the talk's. What is said next is `@mba/core`'s to say as well. All that a
+ * talk does to the world is to add to what the run has been given.
  *
  * What is drawn follows from the world and is kept nowhere: where the camera
  * is, where each figure goes, what the player is doing, and which stars are
@@ -37,9 +38,10 @@ import type {
   StageInput,
   StagePlayer,
   StageTileKind,
-  Talk,
   TalkAsking,
+  TalkGiven,
   TalkOp,
+  TalkReading,
   TalkSaying,
 } from "@mba/core";
 import { RIGS, SKIN_SPEC } from "@mba/sprite";
@@ -109,8 +111,8 @@ export function inputOf(held: readonly string[]): StageInput {
 // The state, and how it changes
 // ---------------------------------------------------------------------------
 
-/** What is on show while the two talk: a line, or a question with one of its answers picked out. */
-export type Said = TalkSaying | (TalkAsking & { choice: number });
+/** What is on show while the two talk: a line, the key that is given, or a question with one of its answers picked out. */
+export type Said = TalkSaying | TalkGiven | (TalkAsking & { choice: number });
 
 export interface Play {
   stage: Stage;
@@ -228,36 +230,46 @@ export function canTalk({ stage, world, talk }: Pick<Play, "stage" | "world" | "
   );
 }
 
-/** The state with the talk where a reading has left it: something on show, or over and the stage played again. */
-function showing(state: Play, talk: Talk): Play {
-  if (talk.phase === "over") return { ...state, talk: null };
+/**
+ * The state as a reading has left it: something on show, or the talk over and
+ * the stage played again. What was given on the way is the run's from here on.
+ */
+function showing(state: Play, { talk, flags }: TalkReading): Play {
+  // The very world for as long as nothing is given: there is nothing to draw again.
+  const world = flags === state.world.flags ? state.world : { ...state.world, flags };
+  if (talk.phase === "over") return { ...state, world, talk: null };
   // A question comes up with its first answer picked out.
-  return { ...state, talk: talk.phase === "asking" ? { ...talk, choice: 0 } : talk };
+  return { ...state, world, talk: talk.phase === "asking" ? { ...talk, choice: 0 } : talk };
 }
 
 /** A talk begun, if one can be and the friend has anything to say. */
 function talked(state: Play): Play {
   if (!canTalk(state)) return state;
-  const first = startTalk(state.script);
-  if (first.phase === "over") return state;
+  const first = startTalk(state.script, state.world.flags);
+  // Nothing to show. A mark may have been left all the same, and what is held stays held.
+  if (first.talk.phase === "over") {
+    return first.flags === state.world.flags ? state : showing(state, first);
+  }
   // Whatever is down has been let go of, as far as the stage goes, and is the talk's.
   return showing({ ...state, held: [], spent: [...state.spent, ...state.held] }, first);
 }
 
-/** On from what is on show: from a line to what is next, and from a question by the answer that is picked out. */
+/** On from what is on show: from a question by the answer that is picked out, and from anything else to what is next. */
 function wentOn(state: Play): Play {
-  const { talk } = state;
+  const { script, talk, world } = state;
   if (talk === null) return state;
-  if (talk.phase === "saying") return showing(state, nextTalk(state.script, talk));
-  return showing(state, answerTalk(state.script, talk, talk.choice));
+  if (talk.phase === "asking") {
+    return showing(state, answerTalk(script, talk, talk.choice, world.flags));
+  }
+  return showing(state, nextTalk(script, talk, world.flags));
 }
 
 function answered(state: Play, answer: number): Play {
   const { talk } = state;
   if (talk === null || talk.phase !== "asking") return state;
-  const after = answerTalk(state.script, talk, answer);
+  const after = answerTalk(state.script, talk, answer, state.world.flags);
   // No such answer: the talk is the one that was handed in.
-  return after === talk ? state : showing(state, after);
+  return after.talk === talk ? state : showing(state, after);
 }
 
 /** Another answer picked out: the one before or after, and no further than the first and the last. */
@@ -442,9 +454,11 @@ export function starsLeft(stage: Stage, taken: readonly number[]): number[] {
  */
 export function describeStage(stage: StageDesign): string {
   const count = (kind: StageTileKind): number => stage.tiles.filter((each) => each === kind).length;
+  const doors = count("door");
   return (
     `ステージ「${stage.name}」。よこ ${stage.width} ます、たて ${stage.height} ます。` +
     `ほし ${count("star")} こ、とげ ${count("spike")} ます、てき ${stage.enemies.length} ひき` +
+    (doors === 0 ? "" : `、とびら ${doors} ます`) +
     (stage.friend === undefined ? "" : "、ともだち 1 にん")
   );
 }

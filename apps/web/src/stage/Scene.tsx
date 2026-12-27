@@ -1,6 +1,7 @@
 /**
- * A stage as it is drawn: its squares, the stars, the flag, the friend, the
- * enemies and the player, seen through a view that shows a part of it.
+ * A stage as it is drawn: its squares, the doors, the stars, the flag, the
+ * friend, the enemies and the player, seen through a view that shows a part
+ * of it.
  *
  * Two screens draw a stage, and both draw it with this: the one a stage is
  * played on, and the editor one is made in. What the editor shows is then
@@ -13,7 +14,7 @@
 import { memo, useMemo } from "react";
 import type { CSSProperties, Ref } from "react";
 
-import { ENEMY_BOX } from "@mba/core";
+import { ENEMY_BOX, hasKey } from "@mba/core";
 import type {
   AnyStageWorld,
   Facing,
@@ -59,8 +60,8 @@ function placedAt(x: number, y: number): CSSProperties {
 
 /**
  * A Record, so a kind without a look is a type error. Null is a square that
- * is not drawn among the squares: one with nothing in it, and a star, which
- * goes when it is taken (`Stars`).
+ * is not drawn among the squares: one with nothing in it, a star, which goes
+ * when it is taken (`Stars`), and a door, which opens (`Doors`).
  */
 export const SQUARE_LOOKS: Record<StageTileKind, CSSProperties | null> = {
   empty: null,
@@ -73,6 +74,7 @@ export const SQUARE_LOOKS: Record<StageTileKind, CSSProperties | null> = {
     background: "#5b6470",
     clipPath: "polygon(0% 100%, 16.7% 40%, 33.3% 100%, 50% 40%, 66.7% 100%, 83.3% 40%, 100% 100%)",
   },
+  door: null,
 };
 
 /** Grass, on ground that has no ground and no block on top of it. A star or a spike there covers nothing. */
@@ -105,6 +107,45 @@ const Squares = memo(function Squares({ stage }: { stage: Stage }) {
           />
         );
       })}
+    </>
+  );
+});
+
+/** A door that is shut: boards between two posts, and a lock in the middle of them. */
+export const DOOR: CSSProperties = {
+  background: [
+    "radial-gradient(circle at 50% 50%, #3b2413 0 9%, #f0b429 10% 24%, transparent 25%)",
+    "linear-gradient(90deg, #5b3820 0 12%, #a5673a 12% 49%, #5b3820 49% 51%, #a5673a 51% 88%, #5b3820 88%)",
+  ].join(", "),
+};
+
+/** The same door open: the posts still stand, and what is between them can be walked through. */
+const OPEN_DOOR: CSSProperties = {
+  background: "linear-gradient(90deg, #5b3820 0 12%, rgba(59, 36, 19, 0.2) 12% 88%, #5b3820 88%)",
+};
+
+/**
+ * The doors of a stage, all of them open or all of them shut. Remembered:
+ * put together again when they open, and not for a frame.
+ */
+const Doors = memo(function Doors({ stage, open }: { stage: Stage; open: boolean }) {
+  return (
+    <>
+      {stage.tiles.map((kind, i) =>
+        kind === "door" ? (
+          <div
+            key={i}
+            data-tile="door"
+            data-open={open}
+            style={{
+              ...placedAt(i % stage.width, Math.floor(i / stage.width)),
+              width: rem(1),
+              height: rem(1),
+              ...(open ? OPEN_DOOR : DOOR),
+            }}
+          />
+        ) : null,
+      )}
     </>
   );
 });
@@ -444,7 +485,7 @@ export function Scene({
 }: {
   stage: Stage;
   /** Where everything on the stage is right now. */
-  world: Pick<AnyStageWorld, "player" | "taken" | "enemies">;
+  world: Pick<AnyStageWorld, "player" | "taken" | "enemies" | "flags">;
   /** How far the stage has scrolled: the tiles between its left edge and the view's. */
   camera: number;
   /** How wide the view is where there is room for it, in tiles. */
@@ -498,6 +539,7 @@ export function Scene({
         }}
       >
         <Squares stage={stage} />
+        <Doors stage={stage} open={hasKey(world)} />
         <Stars stage={stage} taken={world.taken} />
         <Goal at={stage.goal} />
         {/* Behind the enemies and the player: both go past in front of them. */}

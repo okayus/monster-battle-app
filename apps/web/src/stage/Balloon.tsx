@@ -1,6 +1,7 @@
 /**
  * What is being said, laid over the top of the view: who says it, the words,
- * and under them the button that goes on, or the answers to a question.
+ * and under them the button that goes on, or the answers to a question. What
+ * is given is shown in the same place, and nobody says it.
  *
  * The words are a script's, and a script is something somebody writes. They
  * are put on the page as text and in no other way: not as markup, not in an
@@ -73,13 +74,19 @@ export const Balloon = memo(function Balloon({
     <div aria-live="polite" style={{ ...place, width: `calc(min(100%, ${rem(across)}) - 1rem)` }}>
       {talk !== null && (
         <div data-balloon style={box}>
-          <p style={words}>
-            <span data-speaker style={speaker}>
-              {SPEAKERS[talk.who]}
-            </span>
-            <span data-line>{talk.text}</span>
-          </p>
-          {talk.phase === "saying" ? (
+          {talk.phase === "given" ? (
+            <p data-given style={words}>
+              かぎをもらった！
+            </p>
+          ) : (
+            <p style={words}>
+              <span data-speaker style={speaker}>
+                {SPEAKERS[talk.who]}
+              </span>
+              <span data-line>{talk.text}</span>
+            </p>
+          )}
+          {talk.phase !== "asking" ? (
             <button type="button" onClick={() => dispatch({ kind: "went_on" })}>
               つぎへ
             </button>

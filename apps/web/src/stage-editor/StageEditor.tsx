@@ -26,6 +26,7 @@ import { remember, useSettled } from "../loaded.js";
 import { fetchWornLook } from "../look/load.js";
 import type { WornLook } from "../look/load.js";
 import {
+  DOOR,
   PLAIN_ENEMY,
   PLAIN_PLAYER,
   SQUARE_LOOKS,
@@ -127,6 +128,7 @@ const BRUSH_NAMES: Record<Brush, string> = {
   block: "ブロック",
   star: "ほし",
   spike: "とげ",
+  door: "とびら",
   start: "スタート",
   goal: "ゴール",
   enemy: "てき",
@@ -144,6 +146,7 @@ const SWATCHES: Record<Brush, CSSProperties> = {
   block: { ...SQUARE_LOOKS.block },
   star: STAR,
   spike: { ...SQUARE_LOOKS.spike },
+  door: DOOR,
   start: PLAIN_PLAYER,
   // A flag on its pole, cut out of the square.
   goal: {

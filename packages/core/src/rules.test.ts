@@ -25,6 +25,7 @@ import type {
   StageDesign,
   StageTileKind,
   TalkAnswer,
+  TalkFlag,
   TalkLine,
   TileKind,
 } from "./index.js";
@@ -70,11 +71,12 @@ const STAGE_KIND_OF: Record<string, StageTileKind> = {
   B: "block",
   "*": "star",
   "^": "spike",
+  D: "door",
 };
 
 /**
  * A stage from a picture, one letter a square, as the stage tests draw one:
- * `#` is ground, `B` a block, `*` a star, `^` a spike and `.` nothing. Where
+ * `#` is ground, `B` a block, `*` a star, `^` a spike, `D` a door and `.` nothing. Where
  * the run starts and ends and where the enemies are is not in the picture:
  * each test says, so that it can say somewhere the rules do not allow.
  */
@@ -92,10 +94,10 @@ function stageDesign(overrides: Partial<StageDesign> = {}, rows: string[] = STAG
   };
 }
 
-/** Seven squares by four: ground along the bottom, a block over the left end, a star and a spike. */
+/** Seven squares by four: ground along the bottom, a block over the left end and a door over the right, a star and a spike. */
 const STAGE = [
   //0123456
-  "B...*..", // 0
+  "B...*.D", // 0
   ".......", // 1
   "....^..", // 2
   "#######", // 3
@@ -559,6 +561,7 @@ describe("checkStage", () => {
     ["in a block", { x: 0, y: 0 }],
     ["on a star", { x: 4, y: 0 }],
     ["on a spike", { x: 4, y: 2 }],
+    ["in a door", { x: 6, y: 0 }],
     ["with the head in a block", { x: 0, y: 1 }],
     ["with the head in a star", { x: 4, y: 1 }],
   ])("rejects a start %s", (_label, start) => {
@@ -588,6 +591,7 @@ describe("checkStage", () => {
     ["in a block", { x: 0, y: 0 }],
     ["on a star", { x: 4, y: 0 }],
     ["on a spike", { x: 4, y: 2 }],
+    ["in a door", { x: 6, y: 0 }],
     ["where the run starts", { x: 1, y: 2 }],
     ["where the player's head is when the run starts", { x: 1, y: 1 }],
   ])("rejects a goal %s", (_label, goal) => {
@@ -608,6 +612,7 @@ describe("checkStage", () => {
     ["in a block", { x: 0, y: 0 }],
     ["on a star", { x: 4, y: 0 }],
     ["on a spike", { x: 4, y: 2 }],
+    ["in a door", { x: 6, y: 0 }],
     ["where the run starts", { x: 1, y: 2 }],
     ["where the player's head is when the run starts", { x: 1, y: 1 }],
     ["on the goal", { x: 5, y: 2 }],
@@ -677,6 +682,13 @@ describe("checkStage, of a stage with a friend", () => {
     answers,
   });
   const answer = (text: string, ...after: TalkLine[]): TalkAnswer => ({ text, after });
+  const give = (flag: TalkFlag): TalkLine => ({ kind: "give", flag });
+  const choose = (yes: TalkLine[], no: TalkLine[]): TalkLine => ({
+    kind: "if",
+    flag: "key",
+    yes,
+    no,
+  });
   const says = (count: number, text = "あ"): TalkLine[] =>
     Array.from({ length: count }, () => say(text));
 
@@ -711,6 +723,7 @@ describe("checkStage, of a stage with a friend", () => {
     ["in a block", { x: 0, y: 0 }],
     ["on a star", { x: 4, y: 0 }],
     ["on a spike", { x: 4, y: 2 }],
+    ["in a door", { x: 6, y: 0 }],
     ["where the run starts", { x: 1, y: 2 }],
     ["where the player's head is when the run starts", { x: 1, y: 1 }],
     ["on the goal", { x: 5, y: 2 }],
@@ -877,11 +890,64 @@ describe("checkStage, of a stage with a friend", () => {
     expect(refusedScript(within(3, say("ここ")))).toBe("accepted");
   });
 
-  it("goes no deeper than a question may be, however deep the script that was handed in goes", () => {
+  it("counts a choice as deep as a question: accepted inside two of either, and rejected inside three", () => {
+    const tooDeep = { kind: "talk_too_deep", max: TALK_LIMITS.maxDepth };
+    for (const inner of [choose([], []), question]) {
+      // On the one side of a choice and on the other, and in an answer.
+      expect(refusedScript(choose([choose([inner], [])], []))).toBe("accepted");
+      expect(refusedScript(choose([], [choose([], [inner])]))).toBe("accepted");
+      expect(refusedScript(choose([], [ask("？", answer("あ"), answer("い", inner))]))).toBe(
+        "accepted",
+      );
+      expect(refusedScript(choose([choose([], [choose([inner], [])])], []))).toEqual(tooDeep);
+      expect(refusedScript(choose([], [choose([choose([], [inner])], [])]))).toEqual(tooDeep);
+      expect(refusedScript(within(2, choose([inner], [])))).toEqual(tooDeep);
+      expect(refusedScript(within(3, inner))).toEqual(tooDeep);
+    }
+    // Something may be given as deep as a line may be said.
+    expect(refusedScript(within(3, give("key")))).toBe("accepted");
+  });
+
+  it("goes no deeper than that, however deep the script that was handed in goes", () => {
     // Deep enough to run out of stack, if every level of it were gone into.
-    let deep: TalkLine = say("そこ");
-    for (let i = 0; i < 50_000; i++) deep = ask("？", answer("あ", deep), answer("い"));
-    expect(refusedScript(deep)).toEqual({ kind: "talk_too_deep", max: TALK_LIMITS.maxDepth });
+    let asked: TalkLine = say("そこ");
+    let chosen: TalkLine = say("そこ");
+    for (let i = 0; i < 50_000; i++) {
+      asked = ask("？", answer("あ", asked), answer("い"));
+      chosen = choose([], [chosen]);
+    }
+    const tooDeep = { kind: "talk_too_deep", max: TALK_LIMITS.maxDepth };
+    expect(refusedScript(asked)).toEqual(tooDeep);
+    expect(refusedScript(chosen)).toEqual(tooDeep);
+  });
+
+  it("counts a choice, and whatever is given, as a line each, and the lines on both sides of the choice", () => {
+    const { maxLines } = TALK_LIMITS;
+    const tooMany = { kind: "too_many_talk_lines", max: maxLines };
+    // Something given, a choice, a line on one side of it and something given on the other: four lines.
+    const four = [give("key"), choose([say("あ")], [give("flag-1")])];
+    expect(refusedScript(...four, ...says(maxLines - 4))).toBe("accepted");
+    expect(refusedScript(...four, ...says(maxLines - 3))).toEqual(tooMany);
+
+    expect(refusedScript(choose(says(maxLines - 1), []))).toBe("accepted");
+    expect(refusedScript(choose(says(maxLines), []))).toEqual(tooMany);
+    expect(refusedScript(choose([], says(maxLines)))).toEqual(tooMany);
+    // The one too many may be one that says nothing.
+    expect(refusedScript(...says(maxLines), give("flag-2"))).toEqual(tooMany);
+    expect(refusedScript(...says(maxLines), choose([], []))).toEqual(tooMany);
+  });
+
+  it("looks at the lines on both sides of a choice, and says where they are among all the lines", () => {
+    // 1 something given, 2 the choice, 3 its one side, 4 and 5 its other, 6 the line under it.
+    const script = (yes: string, no: string, under: string) => [
+      give("key"),
+      choose([say(yes)], [say("い"), say(no)]),
+      say(under),
+    ];
+    expect(refusedScript(...script("あ", "う", "え"))).toBe("accepted");
+    expect(refusedScript(...script("", "", ""))).toEqual({ kind: "bad_talk_text", line: 3 });
+    expect(refusedScript(...script("あ", "", ""))).toEqual({ kind: "bad_talk_text", line: 5 });
+    expect(refusedScript(...script("あ", "う", ""))).toEqual({ kind: "bad_talk_text", line: 6 });
   });
 
   it("says what is wrong with the first thing that is, in the order a script is read", () => {

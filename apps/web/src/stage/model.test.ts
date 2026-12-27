@@ -15,6 +15,7 @@ import type {
   StagePlayer,
   StageTileKind,
   TalkAnswer,
+  TalkFlag,
   TalkLine,
   TalkSpeaker,
 } from "@mba/core";
@@ -692,6 +693,19 @@ describe("a stage in words", () => {
       "ステージ「はら」。よこ 8 ます、たて 6 ます。ほし 0 こ、とげ 0 ます、てき 0 ひき、ともだち 1 にん",
     );
   });
+
+  it("says how many squares of door there are, on a stage that has any, before the friend", () => {
+    const stage = flat(8);
+    const tiles = stage.tiles.slice();
+    for (const at of [14, 22]) tiles[at] = "door";
+    expect(describeStage({ ...stage, name: "はら", tiles })).toBe(
+      "ステージ「はら」。よこ 8 ます、たて 6 ます。ほし 0 こ、とげ 0 ます、てき 0 ひき、とびら 2 ます",
+    );
+    const friend = { at: { x: 5, y: 3 }, script: [] };
+    expect(describeStage({ ...stage, name: "はら", tiles, friend })).toMatch(
+      /てき 0 ひき、とびら 2 ます、ともだち 1 にん$/,
+    );
+  });
 });
 
 describe("blinking", () => {
@@ -838,10 +852,11 @@ const SPACE_UP: PlayEvent = { kind: "let_go", by: "Space" };
 /** The space bar pressed and let go: on by one from whatever is on show. */
 const ON: PlayEvent[] = [SPACE, SPACE_UP];
 
-/** What is on show: the words, and for a question the answer that is picked out. */
+/** What is on show: the words, for a question the answer that is picked out, or what is given. */
 function shown(state: Play): string {
   const { talk } = state;
   if (talk === null) return "nobody is talking";
+  if (talk.phase === "given") return `(${talk.flag})`;
   return talk.phase === "saying" ? talk.text : `${talk.text} → ${talk.answers[talk.choice]}`;
 }
 
@@ -1209,5 +1224,145 @@ describe("while the two talk", () => {
     const state = play(talking(), { kind: "started_over" });
     expect(state.talk).toBeNull();
     expect(state.world).toEqual(startStage(NEAR));
+  });
+});
+
+describe("what a talk gives", () => {
+  const give = (flag: TalkFlag): TalkLine => ({ kind: "give", flag });
+
+  /**
+   * The key for whoever says they want it, and something else to say to one
+   * who has it. Each talk leaves the first mark.
+   */
+  const OFFER: readonly TalkLine[] = [
+    {
+      kind: "if",
+      flag: "key",
+      yes: [say("もうわたした")],
+      no: [ask("かぎ、いる？", answer("いる", give("key"), say("どうぞ")), answer("いらない"))],
+    },
+    give("flag-1"),
+    say("またね"),
+  ];
+  const OFFERING = withFriend(3, OFFER);
+
+  /** A talk on `OFFERING`, begun by the key that talks and that key let go of. */
+  const offered = () => through(begun(OFFERING), E, E_UP);
+
+  it("is the run's from when the talk comes to it, while the two go on talking", () => {
+    const question = offered();
+    expect(shown(question)).toBe("かぎ、いる？ → いる");
+    expect(question.world.flags).toEqual([]);
+
+    const given = through(question, ...ON);
+    expect(shown(given)).toBe("(key)");
+    expect(given.world.flags).toEqual(["key"]);
+    // Nothing else in the world has changed, and no step has been taken.
+    expect(given.world).toEqual({ ...question.world, flags: ["key"] });
+
+    // On from the key as from a line, by the keys and by the button under it.
+    expect(shown(through(given, ...ON))).toBe("どうぞ");
+    expect(shown(play(given, { kind: "went_on" }))).toBe("どうぞ");
+  });
+
+  it("is given by the answer that is pressed as by the one that is picked out", () => {
+    expect(play(offered(), { kind: "answered", answer: 0 }).world.flags).toEqual(["key"]);
+    const refused = play(offered(), { kind: "answered", answer: 1 });
+    expect(shown(refused)).toBe("またね");
+    expect(refused.world.flags).toEqual(["flag-1"]);
+  });
+
+  it("shows no mark as it is given, and has the line after it on show", () => {
+    const last = through(offered(), ...ON, ...ON, ...ON);
+    expect(shown(last)).toBe("またね");
+    expect(last.world.flags).toEqual(["key", "flag-1"]);
+  });
+
+  it("leaves the world the very world it was for as long as nothing is given", () => {
+    const before = begun(NEAR);
+    const question = through(before, E, E_UP, ...ON);
+    expect(shown(question)).toBe("ほしい？ → ほしい");
+    expect(question.world).toBe(before.world);
+    // Nor does what the run already has change it, when it is given again.
+    const again = through(
+      { ...before, script: compileTalk([give("key")]), world: { ...before.world, flags: ["key"] } },
+      E,
+    );
+    expect(shown(again)).toBe("(key)");
+    expect(again.world.flags).toEqual(["key"]);
+  });
+
+  it("is still the run's when the talk is over: the friend goes by it the next time", () => {
+    const over = through(offered(), ...ON, ...ON, ...ON, ...ON);
+    expect(over.talk).toBeNull();
+    expect(over.world.flags).toEqual(["key", "flag-1"]);
+    // Steps are taken, and it is still there.
+    const later = frames(over, 1000, 1100);
+    expect(later.world.steps).toBeGreaterThan(0);
+    expect(later.world.flags).toEqual(["key", "flag-1"]);
+
+    const next = through(later, E, E_UP);
+    expect(shown(next)).toBe("もうわたした");
+    expect(shown(through(next, ...ON))).toBe("またね");
+  });
+
+  it("is given by a friend who shows nothing, and no talk begins: what is held stays held", () => {
+    const silent = through(begun(withFriend(3, [give("flag-2")])), {
+      kind: "held",
+      by: "ArrowRight",
+    });
+    const after = play(silent, { kind: "talked" });
+    expect(after.talk).toBeNull();
+    expect(after.world.flags).toEqual(["flag-2"]);
+    expect(after.held).toEqual(["ArrowRight"]);
+    expect(after.spent).toEqual([]);
+    // The second time there is nothing more to give: it is the same state, the very object.
+    expect(play(after, { kind: "talked" })).toBe(after);
+  });
+
+  it("opens the door the player is up against, and they run on through it", () => {
+    // `OFFERING` with a door beside the friend, as tall as the player, and a wall on it.
+    const { width } = WIDE;
+    const gate = OFFERING.tiles.map((kind, at): StageTileKind => {
+      if (at % width !== 5) return kind;
+      const row = Math.floor(at / width);
+      return row < 2 ? "block" : row < 4 ? "door" : kind;
+    });
+    const RIGHT: PlayEvent = { kind: "held", by: "ArrowRight" };
+    const against = frames(
+      play(begun({ ...OFFERING, tiles: gate }), RIGHT),
+      1000,
+      1100,
+      1200,
+      1300,
+      1400,
+      1500,
+      1600,
+    );
+    expect(against.world.player.x).toBeCloseTo(5 - PLAYER_BOX.halfWidth, 2);
+    expect(canTalk(against)).toBe(true);
+
+    const given = through(
+      against,
+      E,
+      E_UP,
+      { kind: "let_go", by: "ArrowRight" },
+      ...ON,
+      ...ON,
+      ...ON,
+      ...ON,
+    );
+    expect(given.talk).toBeNull();
+    const beyond = frames(play(given, RIGHT), 1700, 1800, 1900, 2000);
+    expect(beyond.world.player.x).toBeGreaterThan(6);
+  });
+
+  it("is gone when the run is started over, in a talk or out of one: the friend offers it again", () => {
+    const given = through(offered(), ...ON);
+    expect(given.world.flags).toEqual(["key"]);
+    const again = play(given, { kind: "started_over" });
+    expect(again.talk).toBeNull();
+    expect(again.world.flags).toEqual([]);
+    expect(shown(through(again, E))).toBe("かぎ、いる？ → いる");
   });
 });

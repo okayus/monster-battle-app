@@ -32,6 +32,7 @@ import {
   HALF_BODY,
   atRest,
   figure,
+  getTheKey,
   picture,
   playUntil,
   seen,
@@ -43,9 +44,9 @@ const RUN = Date.now().toString(36);
 
 /**
  * The sample stage as it should be drawn, one letter a square: `#` is ground,
- * `B` a block, `*` a star, `^` a spike and `.` nothing. `S` is the square a
- * run starts in, `G` the one with the flag and `E` one an enemy starts in,
- * and none of the three is drawn as a square.
+ * `B` a block, `*` a star, `^` a spike, `D` a door that is shut and `.`
+ * nothing. `S` is the square a run starts in, `G` the one with the flag and
+ * `E` one an enemy starts in, and none of the three is drawn as a square.
  */
 const SAMPLE = [
   //         1         2         3         4         5         6
@@ -53,10 +54,10 @@ const SAMPLE = [
   "................................................................", //  0
   "................................................................", //  1
   "................................................................", //  2
-  "........................................................**......", //  3
-  "................................................................", //  4
-  "................................................................", //  5
-  ".............................................................G..", //  6
+  "........................................................**.B....", //  3
+  "...........................................................B....", //  4
+  "...........................................................D....", //  5
+  "...........................................................D.G..", //  6
   "..................**................................############", //  7
   "..................................**...............#############", //  8
   "..S.**........**..^^....BB..E...######....E.......##############", //  9
@@ -380,6 +381,8 @@ test.describe("the stage", () => {
     page,
   }) => {
     test.setTimeout(90_000);
+    // The door before the flag is shut to whoever comes without the key.
+    await getTheKey(page);
     const there = await playUntil(page, (now) => now.status === "クリア！");
     await page.keyboard.up("ArrowRight");
     // Nothing moves once the stage is cleared, and getting here again for a

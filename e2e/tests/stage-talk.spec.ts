@@ -25,29 +25,36 @@ import {
   turnIn,
   wear,
 } from "./helpers.js";
-import { atRest, figure, seen, stage, watch } from "./stage-helpers.js";
+import {
+  FRIEND,
+  REACH,
+  atRest,
+  figure,
+  pressE,
+  seen,
+  stage,
+  toTheFriend,
+  watch,
+} from "./stage-helpers.js";
 
 /** Makes this run's names unique, so a run against a server that is still up from the last one works. */
 const RUN = Date.now().toString(36);
 
-/** Where the friend of the sample stage stands: the middle of their square across, and the ground under them. */
-const FRIEND = { x: 7.5, y: 10 };
-
-/** How near the player's middle has to be to the friend's to talk to them, in tiles across. */
-const REACH = 1.7;
-
 /** The shirt a friend wears over the one in the picture. */
 const FRIENDS_SHIRT = "#e07b39";
 
-/** What the friend of the sample stage says, in the order a talk comes to it. */
+/**
+ * What the friend of the sample stage says to whoever has no key, in the
+ * order a talk comes to it. After `HERE` the key is given, and that is shown.
+ */
 const HELLO = "やあ。よく来たね。";
-const QUESTION = "この先へ、行くの？";
-const GO = "行く";
-const STAY = "まだ行かない";
-const AFTER_GO = "てきは、上から踏むと消えるよ。とげには、気をつけて。";
+const QUESTION = "ゴールの前のとびらは、かぎが無いと開かないんだ。かぎ、いる？";
+const YES = "いる";
+const NO = "いらない";
+const HERE = "じゃあ、これをどうぞ。";
 const THANKS = "ありがとう。行ってくる！";
-const AFTER_STAY = "そう？ じゃあ、また話しかけてね。";
-const LAST = "はたのところが、ゴールだよ。";
+const AFTER_NO = "そう？ じゃあ、また話しかけてね。";
+const LAST = "てきは、上から踏むと消えるよ。とげには、気をつけて。";
 
 type Speaker = "ともだち" | "じぶん";
 
@@ -81,14 +88,14 @@ async function said(page: Page, who: Speaker, text: string): Promise<void> {
   await expect(balloon(page).locator("[data-line]")).toHaveText(text);
 }
 
+/** What is shown in the balloon as the key is given. */
+function given(page: Page): Locator {
+  return balloon(page).locator("[data-given]");
+}
+
 /** Waits for the answer that is picked out to be the one that says this. */
 async function pickedOut(page: Page, text: string): Promise<void> {
   await expect(balloon(page).locator('button[aria-current="true"]')).toHaveText(text);
-}
-
-/** Presses E, which begins a talk and goes on with it, so many times. */
-async function pressE(page: Page, times: number): Promise<void> {
-  for (let n = 0; n < times; n++) await page.keyboard.press("KeyE");
 }
 
 /** Opens the sample stage, and waits for the player and the friend to be drawn in their pictures. */
@@ -96,23 +103,6 @@ async function openStage(page: Page): Promise<void> {
   await page.goto("/#/stage");
   await expect(figure(page).locator("svg rect").first()).toBeAttached();
   await expect(stage(page).locator("[data-friend] svg rect").first()).toBeAttached();
-}
-
-/**
- * Runs right from where a run starts until the player is within reach of the
- * friend, and stops there.
- */
-async function toTheFriend(page: Page): Promise<void> {
-  await page.keyboard.down("ArrowRight");
-  // A little inside their reach. The run dies away within half a tile of where the key comes up.
-  await expect
-    .poll(async () => (await seen(page)).x, { intervals: [0] })
-    .toBeGreaterThan(FRIEND.x - REACH + 0.3);
-  await page.keyboard.up("ArrowRight");
-  const there = await atRest(page);
-  if (Math.abs(there.x - FRIEND.x) >= REACH) {
-    throw new Error(`the player stopped at ${there.x}, out of the friend's reach`);
-  }
 }
 
 /** Where something on the stage is drawn, in tiles: its middle across, its bottom edge, and how big it is. */
@@ -274,9 +264,9 @@ test.describe("the friend on the stage", () => {
   }) => {
     await expect(stage(page).locator("[data-view]")).toHaveAccessibleName(/、ともだち 1 にん$/);
     await expect(stage(page).locator("[data-how-to-talk]")).toContainText("E キーか「はなす」");
-    // The editor has no friend to open yet.
-    await expect(page.locator("[data-no-friend]")).toHaveText(
-      "ともだちは、まだエディタで開けない。開いたステージには、いない。",
+    // The editor has no friend to open yet, and no door.
+    await expect(page.locator("[data-left-behind]")).toHaveText(
+      "ともだちと、とびらは、まだエディタで開けない。開いたステージには、どちらもない。",
     );
   });
 });
@@ -294,10 +284,10 @@ test.describe("talking to the friend", () => {
     await said(page, "ともだち", HELLO);
     await page.keyboard.press("Space");
     await said(page, "ともだち", QUESTION);
-    // The first answer is picked out as the question comes up. There are two lines under it.
+    // The first answer is picked out as the question comes up. There are two lines under it, with the key between.
     await page.keyboard.press("KeyE");
-    await said(page, "ともだち", AFTER_GO);
-    await page.keyboard.press("KeyE");
+    await said(page, "ともだち", HERE);
+    await pressE(page, 2);
     await said(page, "じぶん", THANKS);
     // Under the question there is one more, and after it the talk is over.
     await page.keyboard.press("Enter");
@@ -308,12 +298,12 @@ test.describe("talking to the friend", () => {
 
   test("gives the answer that is picked out, and the arrow keys pick another", async ({ page }) => {
     await pressE(page, 2);
-    await expect(answers(page)).toHaveText([GO, STAY]);
-    await pickedOut(page, GO);
+    await expect(answers(page)).toHaveText([YES, NO]);
+    await pickedOut(page, YES);
     await page.keyboard.press("ArrowRight");
-    await pickedOut(page, STAY);
+    await pickedOut(page, NO);
     await pressE(page, 1);
-    await said(page, "ともだち", AFTER_STAY);
+    await said(page, "ともだち", AFTER_NO);
   });
 
   test("is done with the buttons on screen as well", async ({ page }) => {
@@ -322,9 +312,9 @@ test.describe("talking to the friend", () => {
     await onButton(page).click();
     await said(page, "ともだち", QUESTION);
     // Whichever answer is picked out, the one that is pressed is the answer.
-    await pickedOut(page, GO);
-    await answers(page).filter({ hasText: STAY }).click();
-    await said(page, "ともだち", AFTER_STAY);
+    await pickedOut(page, YES);
+    await answers(page).filter({ hasText: NO }).click();
+    await said(page, "ともだち", AFTER_NO);
   });
 
   test("hears the keys while the button that talks has the focus", async ({ page }) => {
@@ -337,10 +327,10 @@ test.describe("talking to the friend", () => {
   test("goes on by one line for a key on the button under a line, which keeps the focus", async ({
     page,
   }) => {
-    // Three lines are left. The space bar and Enter press the button that has
-    // the focus: they go on once, and not once more for the stage.
-    await pressE(page, 3);
-    await said(page, "ともだち", AFTER_GO);
+    // The key, and two lines, are left. The space bar and Enter press the
+    // button that has the focus: they go on once, and not once more for the stage.
+    await pressE(page, 4);
+    await expect(given(page)).toBeVisible();
     await onButton(page).focus();
     await page.keyboard.press("Space");
     await said(page, "じぶん", THANKS);
@@ -353,17 +343,17 @@ test.describe("talking to the friend", () => {
     page,
   }) => {
     await pressE(page, 2);
-    await pickedOut(page, GO);
-    await answers(page).filter({ hasText: STAY }).focus();
+    await pickedOut(page, YES);
+    await answers(page).filter({ hasText: NO }).focus();
     await page.keyboard.press("Enter");
-    await said(page, "ともだち", AFTER_STAY);
+    await said(page, "ともだち", AFTER_NO);
 
     // To the end of this talk, and to the question in another.
     await pressE(page, 4);
-    await pickedOut(page, GO);
-    await answers(page).filter({ hasText: STAY }).focus();
+    await pickedOut(page, YES);
+    await answers(page).filter({ hasText: NO }).focus();
     await page.keyboard.press("Space");
-    await said(page, "ともだち", AFTER_STAY);
+    await said(page, "ともだち", AFTER_NO);
   });
 
   test("leaves Enter to a link that has the focus: the link is followed", async ({ page }) => {
@@ -386,7 +376,7 @@ test.describe("talking to the friend", () => {
     expect(new Set(places).size).toBe(1);
 
     // The first enemy walks its stretch all the time, out of sight to the right.
-    await pressE(page, 5);
+    await pressE(page, 6);
     await expect(balloon(page)).toHaveCount(0);
     const after = await watch(page, 300);
     expect(new Set(after.map(({ enemies }) => enemies[0]?.x)).size).toBeGreaterThan(1);
@@ -395,7 +385,7 @@ test.describe("talking to the friend", () => {
   test("does not jump with the key that ends it, until that is let go and pressed again", async ({
     page,
   }) => {
-    await pressE(page, 5);
+    await pressE(page, 6);
     await said(page, "ともだち", LAST);
 
     // The space bar goes down on the last line, and stays down.
@@ -435,7 +425,6 @@ test.describe("a stage as the server has it, and its friend", () => {
 
     await expect(talkButton(page)).toHaveCount(0);
     await expect(stage(page).locator("[data-how-to-talk]")).toHaveCount(0);
-    await expect(page.locator("[data-no-friend]")).toHaveCount(0);
   });
 
   test("shows what is said as the characters it is, whatever it is made of", async ({ page }) => {
@@ -624,7 +613,7 @@ test.describe("pictures of a talk", () => {
     await pressE(page, 1);
     await said(page, "ともだち", QUESTION);
     await page.keyboard.press("ArrowRight");
-    await pickedOut(page, STAY);
+    await pickedOut(page, NO);
     await keepPicture(stage(page), "stage-talk-03-a-question");
 
     await withScript(page, longest());

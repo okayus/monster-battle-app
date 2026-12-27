@@ -19,6 +19,7 @@ const KIND_OF: Readonly<Record<string, StageTileKind>> = {
   B: "block",
   "*": "star",
   "^": "spike",
+  D: "door",
 };
 
 /**
@@ -132,6 +133,15 @@ describe("POST /api/stages", () => {
     expect(stored).not.toContain("onload");
     expect(stored).not.toContain("M0 0");
     expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...hill() });
+  });
+
+  it("keeps a door as it keeps any square, whether or not there is a way to open it", async () => {
+    const { app } = setup();
+    const gate = drawn("もん", ["..B..", "..D..", "S.D.G", "#####"]);
+    const id = await keep(app, gate);
+    const read = (await (await app.request(`/api/stages/${id}`)).json()) as StageDesign;
+    expect(read).toEqual({ id, ...gate });
+    expect(read.tiles.filter((kind) => kind === "door")).toHaveLength(2);
   });
 
   it("keeps no friend yet: what the body says of one is dropped, and the stage is kept without", async () => {

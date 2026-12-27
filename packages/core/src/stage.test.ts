@@ -6,6 +6,7 @@ import {
   STAGE_HEARTS,
   STAGE_PHYSICS,
   STAGE_STEP_SECONDS,
+  hasKey,
   startStage,
   stepStage,
 } from "./index.js";
@@ -18,6 +19,7 @@ import type {
   StageInput,
   StagePlayer,
   StageTileKind,
+  TalkFlag,
 } from "./index.js";
 
 // ---------------------------------------------------------------------------
@@ -29,13 +31,14 @@ const KIND_OF: Record<string, StageTileKind> = {
   B: "block",
   "*": "star",
   "^": "spike",
+  D: "door",
 };
 
 /**
  * A stage from a picture, one letter a square: `#` is ground, `B` a block,
- * `*` a star and `^` a spike. `S` is the start, `G` the goal and `E` an
- * enemy, in the order they are read, and those squares and any other are
- * empty. Frozen, like what every other test in this package shares.
+ * `*` a star, `^` a spike and `D` a door. `S` is the start, `G` the goal and
+ * `E` an enemy, in the order they are read, and those squares and any other
+ * are empty. Frozen, like what every other test in this package shares.
  */
 function stageOf(...rows: string[]): Stage {
   const width = rows[0]?.length ?? 0;
@@ -191,8 +194,13 @@ describe("startStage", () => {
     expect(world.safe).toEqual({ x: 2.5, y: FLOOR });
   });
 
-  it("starts with every heart, no star and no enemy where the stage has none", () => {
-    expect(startStage(FLAT)).toMatchObject({ hearts: STAGE_HEARTS, taken: [], enemies: [] });
+  it("starts with every heart, with no star and nothing given, and with no enemy where the stage has none", () => {
+    expect(startStage(FLAT)).toMatchObject({
+      hearts: STAGE_HEARTS,
+      taken: [],
+      enemies: [],
+      flags: [],
+    });
     expect(STAGE_HEARTS).toBeGreaterThan(1);
   });
 
@@ -1352,6 +1360,152 @@ describe("stepStage, meeting an enemy", () => {
     expect(on.player).toMatchObject({ vy: -bounce, grounded: false, coyote: 0 });
     const each = STAGE_PHYSICS.gravity * STAGE_STEP_SECONDS;
     expect(after(on, JUMP, 1, ledge).player.vy).toBeCloseTo(-bounce + each, 9);
+  });
+});
+
+describe("stepStage, the doors", () => {
+  /** A door as tall as a player needs, with a wall on it that no jump gets over. */
+  const GATE = stageOf(
+    "........B......G",
+    "........B.......",
+    "........B.......",
+    "........D.......",
+    "..S.....D.......",
+    "################",
+  );
+
+  /** A run that has been given these, at the start of a stage. */
+  function having(stage: Stage, ...flags: TalkFlag[]): PlayingWorld {
+    return { ...startStage(stage), flags };
+  }
+
+  /** The same stage with something else where its doors are. */
+  function instead(stage: Stage, kind: StageTileKind): Stage {
+    return { ...stage, tiles: stage.tiles.map((each) => (each === "door" ? kind : each)) };
+  }
+
+  it("are open for a run that has the key, and for no other", () => {
+    expect(hasKey({ flags: [] })).toBe(false);
+    expect(hasKey({ flags: ["flag-1", "flag-2"] })).toBe(false);
+    expect(hasKey({ flags: ["key"] })).toBe(true);
+    expect(hasKey({ flags: ["flag-2", "key"] })).toBe(true);
+  });
+
+  it.each([
+    ["has been given nothing", []],
+    ["has been given both marks", ["flag-1", "flag-2"]],
+  ] satisfies [string, TalkFlag[]][])(
+    "stop a player who %s, with their side against the door",
+    (_label, flags) => {
+      const against = after(having(GATE, ...flags), RIGHT, 200, GATE);
+      expect(against.player.x).toBeCloseTo(8 - PLAYER_BOX.halfWidth, 3);
+      expect(against.player.vx).toBe(0);
+    },
+  );
+
+  it("are, while they are shut, what blocks are: step for step the same run", () => {
+    const blocks = instead(GATE, "block");
+    let [now, beside] = [having(GATE), having(blocks)];
+    for (let i = 0; i < 600; i++) {
+      const hopping = { ...RIGHT, jump: i % 60 < 30 };
+      now = playing(stepStage(now, hopping, GATE));
+      beside = playing(stepStage(beside, hopping, blocks));
+      expect(now).toEqual(beside);
+    }
+  });
+
+  it("are, once they are open, as if they were not there: step for step the same run", () => {
+    const gone = instead(GATE, "empty");
+    let [now, beside] = [having(GATE, "key"), having(gone, "key")];
+    for (let i = 0; i < 200; i++) {
+      now = playing(stepStage(now, RIGHT, GATE));
+      beside = playing(stepStage(beside, RIGHT, gone));
+      expect(now).toEqual(beside);
+    }
+    expect(now.player.x).toBeGreaterThan(9);
+  });
+
+  it("let a player by who was against one as the key was given", () => {
+    const against = after(having(GATE), RIGHT, 200, GATE);
+    const beyond = after({ ...against, flags: ["key"] }, RIGHT, 100, GATE);
+    expect(beyond.player.x).toBeGreaterThan(9);
+  });
+
+  it("are stood on while they are shut, and drop whoever stands on them as they open", () => {
+    const LID = stageOf("..S....G", "........", "##D#####", "##.#####");
+    const standing = after(startStage(LID), NOTHING, 60, LID);
+    expect(standing.player).toMatchObject({ x: 2.5, y: 2, grounded: true });
+    const falling = after({ ...standing, flags: ["key"] }, NOTHING, 20, LID);
+    expect(falling.player.grounded).toBe(false);
+    expect(falling.player.y).toBeGreaterThan(2.5);
+  });
+
+  it("are nowhere to be put back to: one that was stood on may be open by then", () => {
+    // Flat along the top, with two doors in it and nothing under them.
+    const BRIDGE = stageOf(
+      "...............G",
+      "................",
+      "..S.............",
+      "######DD########",
+    );
+    const onIt = until(startStage(BRIDGE), RIGHT, BRIDGE, (player) => player.x > 7).world;
+    expect(onIt.player.grounded).toBe(true);
+    expect(onIt.safe).toEqual({ x: 5.5, y: 3 });
+
+    // It opens under them. They are put back on the ground before it, and still have the key.
+    const given: PlayingWorld = { ...onIt, flags: ["key"] };
+    const back = until(given, NOTHING, BRIDGE, (player) => player.x < 6).world;
+    expect(back.player).toMatchObject({ x: 5.5, y: 3, grounded: true });
+    expect(back).toMatchObject({ hearts: STAGE_HEARTS - 1, flags: ["key"] });
+    // And there they stay.
+    expect(after(back, NOTHING, 400, BRIDGE).hearts).toBe(STAGE_HEARTS - 1);
+  });
+
+  it("turn an enemy round while they are shut, and let it by once they are open", () => {
+    // The player is on a ledge, out of its way.
+    const HALL = stageOf(
+      "S..............G",
+      "##..............",
+      "................",
+      "..D...E...B.....",
+      "################",
+    );
+    const leftmost = (...flags: TalkFlag[]): number =>
+      Math.min(...worlds(having(HALL, ...flags), NOTHING, 600, HALL).map((each) => only(each).x));
+    // It sets off to the left. Its side comes to the door, or to the side of the stage.
+    expect(leftmost()).toBeCloseTo(3 + ENEMY_BOX.halfWidth, 1);
+    expect(leftmost("key")).toBeCloseTo(ENEMY_BOX.halfWidth, 1);
+  });
+
+  it("are ground to an enemy for as long as they are shut, and then a place to turn round at", () => {
+    const TRAP = stageOf(
+      "S..............G",
+      "##..............",
+      "................",
+      ".......E........",
+      "###DD###########",
+    );
+    const walk = (...flags: TalkFlag[]): StageEnemy[] =>
+      worlds(having(TRAP, ...flags), NOTHING, 600, TRAP).map(only);
+    expect(Math.min(...walk().map((enemy) => enemy.x))).toBeLessThan(1);
+    const open = walk("key");
+    expect(Math.min(...open.map((enemy) => enemy.x))).toBeGreaterThan(5);
+    expect(new Set(open.map((enemy) => enemy.y))).toEqual(new Set([4]));
+  });
+
+  it("keep what the run has been given, the very list, while it is played and once it is over", () => {
+    const flags = Object.freeze<TalkFlag[]>(["flag-2", "key"]);
+    expect(after({ ...startStage(GATE), flags }, RIGHT, 50, GATE).flags).toBe(flags);
+
+    const SHORT = stageOf("....", "S.G.", "####");
+    const cleared = toTheEnd({ ...startStage(SHORT), flags }, RIGHT, SHORT);
+    expect(cleared.status).toBe("cleared");
+    expect(cleared.flags).toBe(flags);
+
+    const PIT = stageOf("...G", "S...", "#...");
+    const lost = toTheEnd({ ...startStage(PIT), flags }, RIGHT, PIT);
+    expect(lost.status).toBe("lost");
+    expect(lost.flags).toBe(flags);
   });
 });
 
