@@ -21,6 +21,7 @@ import type {
   Result,
   StageDesign,
   StageError,
+  StageFriend,
   StageSummary,
   StageTileKind,
 } from "@mba/core";
@@ -72,6 +73,7 @@ export function stageRow(
     goalX: stage.goal.x,
     goalY: stage.goal.y,
     enemies: JSON.stringify(stage.enemies),
+    friend: stage.friend === undefined ? null : JSON.stringify(stage.friend),
     createdAt: now,
   };
 }
@@ -91,6 +93,7 @@ function toKept(row: StageRow): KeptStage {
     start: { x: row.startX, y: row.startY },
     goal: { x: row.goalX, y: row.goalY },
     enemies: JSON.parse(row.enemies) as Position[],
+    ...(row.friend === null ? {} : { friend: JSON.parse(row.friend) as StageFriend }),
   };
 }
 

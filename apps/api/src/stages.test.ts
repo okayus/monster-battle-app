@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { SAMPLE_STAGE_ID, STAGE_LIMITS, checkStage } from "@mba/core";
-import type { Position, StageDesign, StageTileKind } from "@mba/core";
+import { SAMPLE_STAGE_ID, STAGE_LIMITS, TALK_LIMITS, checkStage } from "@mba/core";
+import type { Position, StageDesign, StageTileKind, TalkLine } from "@mba/core";
 import { stages } from "@mba/db";
 
 import { LOCAL_USER_ID } from "./auth.js";
@@ -48,6 +48,42 @@ function drawn(name: string, picture: readonly string[]): StageDesign {
 /** Seven squares by four: a block, a star and a spike over flat ground, with one enemy. */
 function hill(name = "やま"): StageDesign {
   return drawn(name, ["B...*..", ".......", ".S.E^G.", "#######"]);
+}
+
+/** A script with a line of each kind, and lines inside lines. */
+const SCRIPT: readonly TalkLine[] = [
+  {
+    kind: "if",
+    flag: "key",
+    yes: [{ kind: "say", who: "friend", text: "とびらは あいたよ" }],
+    no: [
+      {
+        kind: "ask",
+        who: "friend",
+        text: "かぎが いる？",
+        answers: [
+          { text: "いる", after: [{ kind: "give", flag: "key" }] },
+          { text: "いらない", after: [{ kind: "say", who: "me", text: "またあとで" }] },
+        ],
+      },
+    ],
+  },
+];
+
+/** The hill with a friend on it, between the start and the enemy, who says this. */
+function withFriend(script: readonly TalkLine[] = SCRIPT): StageDesign {
+  return { ...hill(), friend: { at: { x: 2, y: 2 }, script } };
+}
+
+function say(text: string): TalkLine {
+  return { kind: "say", who: "friend", text };
+}
+
+/** Choices inside one another, `levels` of them, with a line in the innermost. */
+function choices(levels: number): TalkLine {
+  let line = say("ここまで");
+  for (let i = 0; i < levels; i++) line = { kind: "if", flag: "key", yes: [line], no: [] };
+  return line;
 }
 
 function post(app: App, body: unknown, headers: Record<string, string> = {}) {
@@ -112,9 +148,28 @@ describe("POST /api/stages", () => {
         goalX: 5,
         goalY: 2,
         enemies: JSON.stringify([{ x: 3, y: 2 }]),
+        friend: null,
         createdAt: THEN,
       },
     ]);
+  });
+
+  it("keeps the friend on a stage with everything they say, and gives them back as they were", async () => {
+    const { app, db } = setup();
+    const id = await keep(app, withFriend());
+
+    expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...withFriend() });
+    expect(kept(db).map((row) => row.friend)).toEqual([
+      JSON.stringify({ at: { x: 2, y: 2 }, script: SCRIPT }),
+    ]);
+  });
+
+  it("keeps what a line says as it was typed, whatever it looks like: it is text, and nothing else", async () => {
+    const { app } = setup();
+    const typed = `  <b onclick="alert(1)">やあ</b> & 'ねえ' \\ </script> `;
+    const id = await keep(app, withFriend([say(typed)]));
+    const read = (await (await app.request(`/api/stages/${id}`)).json()) as StageDesign;
+    expect(read.friend?.script).toEqual([say(typed)]);
   });
 
   it("keeps nothing the body carried beside the stage", async () => {
@@ -144,18 +199,39 @@ describe("POST /api/stages", () => {
     expect(read.tiles.filter((kind) => kind === "door")).toHaveLength(2);
   });
 
-  it("keeps no friend yet: what the body says of one is dropped, and the stage is kept without", async () => {
+  it("keeps nothing the body carried beside the friend, or inside a line", async () => {
     const { app, db } = setup();
-    // One that would pass, and one that stands where nothing may: neither is looked at.
-    for (const at of [
-      { x: 2, y: 2 },
-      { x: -1, y: 99 },
-    ]) {
-      const friend = { at, script: [{ kind: "say", who: "friend", text: "こんにちは" }] };
-      const id = await keep(app, { ...hill(), friend });
-      expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...hill() });
-    }
-    expect(JSON.stringify(kept(db))).not.toContain("こんにちは");
+    const answers = [
+      { text: "はい", after: [] },
+      { text: "いいえ", after: [] },
+    ];
+    const script: TalkLine[] = [
+      say("やあ"),
+      { kind: "ask", who: "me", text: "なに？", answers },
+      { kind: "give", flag: "key" },
+      { kind: "if", flag: "key", yes: [], no: [] },
+    ];
+    const hostile = {
+      ...hill(),
+      friend: {
+        at: { x: 2, y: 2, evil: 1 },
+        skin: "evil",
+        script: script.map((line) => ({
+          ...line,
+          style: "evil",
+          ...(line.kind === "ask"
+            ? { answers: answers.map((each) => ({ ...each, href: "evil" })) }
+            : {}),
+        })),
+      },
+    };
+    const id = await keep(app, hostile);
+
+    expect(JSON.stringify(kept(db))).not.toContain("evil");
+    expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({
+      id,
+      ...withFriend(script),
+    });
   });
 
   it("decides the owner and the id on the server, whatever the body claims", async () => {
@@ -183,7 +259,7 @@ describe("POST /api/stages", () => {
     });
   });
 
-  it("keeps the largest stage there can be: the limit on the body is not what stops a stage", async () => {
+  describe("keeps the largest stage there can be: the limit on the body is not what stops a stage", () => {
     const { maxWidth: width, maxHeight: height, maxEnemies, maxNameLength } = STAGE_LIMITS;
     // Ground wherever nothing has to be empty: its name is the longest a square has.
     const tiles = new Array<StageTileKind>(width * height).fill("ground");
@@ -191,8 +267,11 @@ describe("POST /api/stages", () => {
     for (let x = 0; x < maxEnemies; x++) enemies.push({ x: width - 1 - x, y: height - 1 });
     const start = { x: 0, y: 1 };
     const goal = { x: 2, y: 0 };
-    for (const { x, y } of [...enemies, start, { x: 0, y: 0 }, goal])
+    const at = { x: width - 1, y: height - 2 };
+    for (const { x, y } of [...enemies, start, { x: 0, y: 0 }, goal, at])
       tiles[y * width + x] = "empty";
+    // Every one says something: no other kind of line takes as much room for each that is counted.
+    const line = say("ん".repeat(TALK_LIMITS.maxTextLength));
     const largest = {
       name: "ん".repeat(maxNameLength),
       width,
@@ -201,12 +280,25 @@ describe("POST /api/stages", () => {
       start,
       goal,
       enemies,
+      friend: { at, script: new Array<TalkLine>(TALK_LIMITS.maxLines).fill(line) },
     };
-    expect(checkStage(largest).ok).toBe(true);
 
-    const { app } = setup();
-    const id = await keep(app, largest);
-    expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...largest });
+    it.each<[string, string]>([
+      ["written as it is", JSON.stringify(largest)],
+      // The same characters, as a client may send them: six bytes each.
+      [
+        "with every character of its texts escaped",
+        JSON.stringify(largest).replaceAll("ん", "\\u3093"),
+      ],
+    ])("%s", async (_label, body) => {
+      expect(checkStage(largest).ok).toBe(true);
+      const { app } = setup();
+      const length = new TextEncoder().encode(body).length;
+      const res = await post(app, body, { "Content-Length": String(length) });
+      expect(res.status).toBe(201);
+      const { id } = (await res.json()) as { id: string };
+      expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...largest });
+    });
   });
 
   describe("rejects with 400, and keeps nothing", () => {
@@ -237,6 +329,38 @@ describe("POST /api/stages", () => {
         { enemies: [at(3, 2), at(3, 2)] },
         { kind: "duplicate_enemy", at: at(3, 2) },
       ],
+      [
+        "a friend where an enemy starts",
+        { friend: { at: at(3, 2), script: SCRIPT } },
+        { kind: "bad_friend", at: at(3, 2) },
+      ],
+      [
+        "a line that says nothing",
+        withFriend([say("やあ"), say("  ")]),
+        { kind: "bad_talk_text", line: 2 },
+      ],
+      [
+        "a line more than a script may have",
+        withFriend(new Array<TalkLine>(TALK_LIMITS.maxLines + 1).fill(say("やあ"))),
+        { kind: "too_many_talk_lines", max: TALK_LIMITS.maxLines },
+      ],
+      [
+        "a choice inside as many others as there may be",
+        withFriend([choices(TALK_LIMITS.maxDepth + 1)]),
+        { kind: "talk_too_deep", max: TALK_LIMITS.maxDepth },
+      ],
+      [
+        "a question with one answer",
+        withFriend([
+          {
+            kind: "ask",
+            who: "friend",
+            text: "いいよね？",
+            answers: [{ text: "はい", after: [] }],
+          },
+        ]),
+        { kind: "bad_talk_answers", line: 1, got: 1 },
+      ],
     ])("%s", async (_label, patch, error) => {
       const { app, db } = setup();
       const res = await post(app, { ...hill(), ...patch });
@@ -255,11 +379,63 @@ describe("POST /api/stages", () => {
       ["a start that is not two numbers", { start: { x: "1", y: 2 } }, "$.start.x"],
       ["enemies that are not a list", { enemies: { x: 3, y: 2 } }, "$.enemies"],
       ["a width that is a word", { width: "7" }, "$.width"],
+      ["a friend who is nothing", { friend: null }, "$.friend"],
+      ["a friend without a script", { friend: { at: at(2, 2) } }, "$.friend.script"],
+      [
+        "a line of a kind there is not",
+        { friend: { at: at(2, 2), script: [say("やあ"), { kind: "sing", text: "ら" }] } },
+        "$.friend.script[1].kind",
+      ],
+      [
+        "a line said by somebody there is not",
+        { friend: { at: at(2, 2), script: [{ kind: "say", who: "enemy", text: "やあ" }] } },
+        "$.friend.script[0].who",
+      ],
+      [
+        "a line whose text is not text",
+        { friend: { at: at(2, 2), script: [{ kind: "say", who: "me", text: ["やあ"] }] } },
+        "$.friend.script[0].text",
+      ],
+      [
+        "something given that there is not",
+        { friend: { at: at(2, 2), script: [{ kind: "give", flag: "sword" }] } },
+        "$.friend.script[0].flag",
+      ],
+      [
+        "an answer that does not say what comes after it",
+        {
+          friend: {
+            at: at(2, 2),
+            script: [{ kind: "ask", who: "me", text: "いい？", answers: [{ text: "はい" }] }],
+          },
+        },
+        "$.friend.script[0].answers[0].after",
+      ],
     ])("%s", async (_label, patch, where) => {
       const { app, db } = setup();
       const res = await post(app, { ...hill(), ...patch });
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({ error: { kind: "malformed", at: where } });
+      expect(kept(db)).toEqual([]);
+    });
+
+    it("a script as deep as fits in a body: it is not followed all the way down", async () => {
+      const { app, db } = setup();
+      const [open, close] = [`{"kind":"if","flag":"key","no":[],"yes":[`, "]}"];
+      const nested = (levels: number): string =>
+        JSON.stringify(withFriend([])).replace(
+          `"script":[]`,
+          `"script":[${open.repeat(levels)}${close.repeat(levels)}]`,
+        );
+      // Each level is as long as the next. One more, and the body would be over the limit.
+      const room = 48 * 1024 - nested(0).length;
+      const deepest = nested(Math.floor(room / (open.length + close.length)));
+
+      const res = await post(app, deepest, { "Content-Length": String(deepest.length) });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: { kind: "malformed", at: `$.friend.script[0]${".yes[0]".repeat(4)}.kind` },
+      });
       expect(kept(db)).toEqual([]);
     });
 
@@ -280,7 +456,7 @@ describe("POST /api/stages", () => {
   });
 
   it("answers 413 for a body over the limit, without parsing it", async () => {
-    const max = 32 * 1024;
+    const max = 48 * 1024;
     const oversized = JSON.stringify({ ...hill(), junk: "x".repeat(max) });
 
     const { app, db } = setup();
@@ -356,6 +532,30 @@ describe("GET /api/stages/:id", () => {
     const res = await app.request(`/api/stages/${SAMPLE_STAGE_ID}`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(SAMPLE_STAGE);
+  });
+
+  it("answers with no friend for a stage that was kept before one could be on it", async () => {
+    const { app, db } = setup();
+    const { name, width, height, tiles, start, goal, enemies } = hill();
+    // The row as it was written then, without a word about a friend.
+    db.insert(stages)
+      .values({
+        id: "an-old-one",
+        ownerId: LOCAL_USER_ID,
+        name,
+        width,
+        height,
+        tiles: JSON.stringify(tiles),
+        startX: start.x,
+        startY: start.y,
+        goalX: goal.x,
+        goalY: goal.y,
+        enemies: JSON.stringify(enemies),
+        createdAt: THEN,
+      })
+      .run();
+    const res = await app.request("/api/stages/an-old-one");
+    expect(await res.json()).toEqual({ id: "an-old-one", ...hill() });
   });
 
   it("answers 404 for a stage that does not exist", async () => {

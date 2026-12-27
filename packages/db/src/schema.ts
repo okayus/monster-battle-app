@@ -321,6 +321,10 @@ export type BattleRow = typeof battles.$inferSelect;
  * are columns. As with maps, this package stores the text without knowing
  * its shape: the kinds of square and the rules live in `@mba/core`.
  *
+ * `friend` is a JSON object, or null on a stage with nobody to talk to: the
+ * square they stand in and everything they say. The two are one column
+ * because one is never there without the other.
+ *
  * A stage is not changed once it is kept, so there is no `updated_at`. The
  * stage that comes with the game is not a row here. It is code, in the API.
  */
@@ -338,6 +342,7 @@ export const stages = sqliteTable("stages", {
   goalX: integer("goal_x").notNull(),
   goalY: integer("goal_y").notNull(),
   enemies: text("enemies").notNull(),
+  friend: text("friend"),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
 });
 
