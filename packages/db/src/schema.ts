@@ -348,3 +348,51 @@ export const stages = sqliteTable("stages", {
 
 export type StageRow = typeof stages.$inferSelect;
 export type NewStageRow = typeof stages.$inferInsert;
+
+// ---------------------------------------------------------------------------
+// Works — drawings and stages put together into a game of one's own
+// ---------------------------------------------------------------------------
+
+/**
+ * A work somebody made (docs/03-data-model.md §作品): what it is called, who
+ * plays the three parts, and, in `work_stages`, the stages in order.
+ *
+ * A work points and copies nothing. A part is the id of a skin, and null
+ * where nobody was chosen for it: then the player is in the look they wear,
+ * and an enemy and a friend are drawn as they are on a stage by itself. The
+ * two who speak can have a name, and are called what they always are where
+ * it is null.
+ *
+ * Its owner writes over it, so what it has is the time that was last done.
+ */
+export const works = sqliteTable("works", {
+  id: text("id").primaryKey(),
+  ownerId: text("owner_id")
+    .notNull()
+    .references(() => users.id),
+  name: text("name").notNull(),
+  meSkinId: text("me_skin_id").references(() => skins.id),
+  meName: text("me_name"),
+  enemySkinId: text("enemy_skin_id").references(() => skins.id),
+  friendSkinId: text("friend_skin_id").references(() => skins.id),
+  friendName: text("friend_name"),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+});
+
+/** Which stage is played at which place of a work, from 0. One stage may be at several. */
+export const workStages = sqliteTable(
+  "work_stages",
+  {
+    workId: text("work_id")
+      .notNull()
+      .references(() => works.id),
+    position: integer("position").notNull(),
+    stageId: text("stage_id")
+      .notNull()
+      .references(() => stages.id),
+  },
+  (table) => [primaryKey({ columns: [table.workId, table.position] })],
+);
+
+export type WorkRow = typeof works.$inferSelect;
+export type NewWorkRow = typeof works.$inferInsert;

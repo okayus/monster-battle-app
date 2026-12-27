@@ -28,6 +28,7 @@ import type {
   SaveData,
   SpeciesInput,
   StageDesign,
+  WorkDesign,
 } from "@mba/core";
 import {
   appearances,
@@ -42,6 +43,8 @@ import {
   species,
   speciesMoves,
   stages,
+  workStages,
+  works,
 } from "@mba/db";
 import type { Tx } from "@mba/db";
 import type { Appearance, Parsed, Skin } from "@mba/sprite";
@@ -100,6 +103,8 @@ export type Change =
   | { kind: "skin_drawn"; id: string; ownerId: UserId; skin: Parsed<Skin> }
   /** A player kept a stage they made. It is a new stage: stages are never drawn over. */
   | { kind: "stage_made"; id: string; ownerId: UserId; stage: Checked<StageDesign> }
+  /** A player kept a work they put together, or changed one of theirs, together with its stages. */
+  | { kind: "work_saved"; id: string; ownerId: UserId; work: Resolved<Checked<WorkDesign>> }
   /** A player chose what to wear: the recipe, replacing the one before. */
   | { kind: "look_chosen"; userId: UserId; appearance: Resolved<Parsed<Appearance>> }
   /** An admin created or replaced a move. A move refers to nothing, so "checked" is all it need be. */
@@ -189,6 +194,33 @@ function saveMap(tx: Tx, id: string, input: MapInput): void {
   }
 }
 
+/**
+ * A work and the stages it is made of, in their order, which are edited as
+ * one thing as well. The list is replaced, so a stage that was taken out of
+ * it, or put somewhere else, is so afterwards.
+ */
+function saveWork(tx: Tx, id: string, ownerId: UserId, work: WorkDesign, now: Date): void {
+  const { skins: drawnIn, names } = work.cast;
+  const row = {
+    name: work.name,
+    meSkinId: drawnIn.me ?? null,
+    meName: names.me ?? null,
+    enemySkinId: drawnIn.enemy ?? null,
+    friendSkinId: drawnIn.friend ?? null,
+    friendName: names.friend ?? null,
+    updatedAt: now,
+  };
+  tx.insert(works)
+    .values({ id, ownerId, ...row })
+    // Whose it is was said when it was made, and is not said again.
+    .onConflictDoUpdate({ target: works.id, set: row })
+    .run();
+  tx.delete(workStages).where(eq(workStages.workId, id)).run();
+  work.stageIds.forEach((stageId, position) => {
+    tx.insert(workStages).values({ workId: id, position, stageId }).run();
+  });
+}
+
 function apply(tx: Tx, change: Change, now: Date): void {
   switch (change.kind) {
     case "player_placed": {
@@ -235,6 +267,8 @@ function apply(tx: Tx, change: Change, now: Date): void {
         .values(stageRow(change.id, change.ownerId, change.stage, now))
         .run();
       return;
+    case "work_saved":
+      return saveWork(tx, change.id, change.ownerId, change.work, now);
     case "look_chosen": {
       // One row per user, so choosing again never adds a second.
       const { skinId, parts, colours } = change.appearance;

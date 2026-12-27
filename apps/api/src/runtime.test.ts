@@ -10,6 +10,7 @@ import type {
   SaveData,
   SpeciesInput,
   StageDesign,
+  WorkDesign,
 } from "@mba/core";
 import { saves } from "@mba/db";
 import type { Appearance, Parsed, Skin } from "@mba/sprite";
@@ -25,6 +26,7 @@ import { savePosition } from "./saves.js";
 import { skinRow } from "./skins.js";
 import { makeStage, stageRow } from "./stages.js";
 import { firstTile, setup, starter } from "./testing.js";
+import { changeWork } from "./works.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -172,6 +174,7 @@ describe("what the types refuse", () => {
     recipe: Parsed<Appearance>,
     master: { move: MoveInput; species: Checked<SpeciesInput>; unchecked: SpeciesInput },
     stage: { made: StageDesign; checked: Checked<StageDesign> },
+    work: { made: WorkDesign; checked: Checked<WorkDesign> },
   ): void => {
     // @ts-expect-error — a route is handed `read`, and there is nothing on it to write with
     runtime.read.insert(saves);
@@ -228,6 +231,17 @@ describe("what the types refuse", () => {
     makeStage(world, "local", stage.made);
     makeStage(world, userId, stage.made);
 
+    const id = "a-work";
+    const ownerId = userId;
+    // @ts-expect-error — a work that passed the rules has still to have what it points at looked up
+    const adrift: Change = { kind: "work_saved", id, ownerId, work: work.checked };
+    const whole: Change = { kind: "work_saved", id, ownerId, work: resolved(work.checked) };
+    // @ts-expect-error — and looking it up does not make up for the rules
+    const unruly: Change = { kind: "work_saved", id, ownerId, work: resolved(work.made) };
+    // @ts-expect-error — whose work it is cannot be a string that came from somewhere
+    changeWork(world, "local", id, ok(work.made));
+    changeWork(world, userId, id, ok(work.made));
+
     return void [
       unknown,
       begun,
@@ -239,6 +253,9 @@ describe("what the types refuse", () => {
       kept,
       smuggled,
       unplayable,
+      adrift,
+      whole,
+      unruly,
     ];
   };
 

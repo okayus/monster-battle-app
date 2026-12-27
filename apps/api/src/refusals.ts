@@ -24,6 +24,7 @@ import type { BeginError, TurnError } from "./battles.js";
 import type { BodyError } from "./http.js";
 import type { MapRefusal, SpeciesRefusal } from "./master.js";
 import type { SaveError, TravelError } from "./saves.js";
+import type { WorkRefusal } from "./works.js";
 
 export type Refusal =
   | BodyError
@@ -37,6 +38,7 @@ export type Refusal =
   | SkinError
   | LookError
   | StageError
+  | WorkRefusal
   | MoveError
   | SpeciesRefusal
   | MapRefusal
@@ -104,6 +106,12 @@ const STATUS = {
   too_many_talk_lines: 400,
   talk_too_deep: 400,
   bad_talk_answers: 400,
+
+  // Works: what `checkWork` refuses beyond a name, and a stage that is not
+  // there. A skin that is not is above, with the looks.
+  bad_cast_name: 400,
+  bad_stage_count: 400,
+  unknown_stage: 400,
 
   // Master data: the rules it has to satisfy (`checkMove`, `checkSpecies`,
   // `checkMap` in `@mba/core`) …

@@ -1254,7 +1254,11 @@ export interface StageInput {
   jump: boolean;
 }
 
-export function startStage(stage: Stage): PlayingWorld {
+/**
+ * A run at its beginning. `flags` is what it begins with: nothing, unless
+ * the stage is played after another one, in a work (`carriedFlags`).
+ */
+export function startStage(stage: Stage, flags: readonly TalkFlag[] = []): PlayingWorld {
   const x = stage.start.x + 0.5;
   const y = stage.start.y + 1;
   return {
@@ -1265,7 +1269,7 @@ export function startStage(stage: Stage): PlayingWorld {
       y,
       vx: 0,
       vy: 0,
-      grounded: solidAt(stage, false, stage.start.x, stage.start.y + 1),
+      grounded: solidAt(stage, hasKey({ flags }), stage.start.x, stage.start.y + 1),
       facing: "right",
       coyote: 0,
       buffer: 0,
@@ -1285,7 +1289,7 @@ export function startStage(stage: Stage): PlayingWorld {
       // Every other one sets off the other way, so that two put side by side part.
       facing: id % 2 === 0 ? "left" : "right",
     })),
-    flags: [],
+    flags,
   };
 }
 
@@ -2025,4 +2029,95 @@ export function checkStage(input: StageDesign): Result<Checked<StageDesign>, Sta
     if (wrong !== undefined) return err(wrong);
   }
   return ok(input as Checked<StageDesign>);
+}
+
+// ---------------------------------------------------------------------------
+// Works
+//
+// A work is a game of somebody's own, put together out of drawings and
+// stages: who is drawn in what, and which stages are played, one after
+// another.
+//
+// It holds nothing of what it is made of, only the ids. Whether there is
+// anything behind an id is not something this file can look up. What is
+// checked here is the rest: what the work and those in it are called, and how
+// many stages it has.
+// ---------------------------------------------------------------------------
+
+/** Who a work can have a picture for. Every enemy of every stage is drawn in the one. */
+export const CAST_ROLES = ["me", "enemy", "friend"] as const;
+export type CastRole = (typeof CAST_ROLES)[number];
+
+/**
+ * What the figures of a work are drawn in, and what those of them who talk
+ * are called. Whoever is left out is as they are on a stage played by itself.
+ */
+export interface WorkCast {
+  /** A skin for each, by its id. */
+  skins: Readonly<Partial<Record<CastRole, string>>>;
+  /** What is written over what they say. */
+  names: Readonly<Partial<Record<TalkSpeaker, string>>>;
+}
+
+export const WORK_LIMITS = {
+  maxNameLength: 32,
+  /** A name over a line, in the balloon the line is in: a word or two. */
+  maxCastNameLength: 12,
+  minStages: 1,
+  /** As many as were seen to be read at once in a thirtieth of a second (docs/05-roadmap.md, Step 19). */
+  maxStages: 20,
+} as const;
+
+/** A work as it is made, and as it is sent to be kept. */
+export interface WorkDesign {
+  name: string;
+  cast: WorkCast;
+  /** The stages, by id, in the order they are played. The same one may come up again. */
+  stageIds: readonly string[];
+}
+
+/** A work as a list shows it. */
+export interface WorkSummary {
+  id: string;
+  name: string;
+  /** True if the player asking made it. Nobody else can change it. */
+  mine: boolean;
+}
+
+/** A work that was kept: what it is made of by id, and what each of its stages is called. */
+export interface KeptWork extends WorkSummary {
+  cast: WorkCast;
+  stages: readonly StageSummary[];
+}
+
+export type WorkError =
+  | { kind: "bad_name" }
+  /** One of the two who talk is called nothing, or more than fits. */
+  | { kind: "bad_cast_name"; who: TalkSpeaker }
+  | { kind: "bad_stage_count"; got: number; min: number; max: number };
+
+/** The rules a work has to satisfy before it is kept. What its ids stand for is not among them. */
+export function checkWork(input: WorkDesign): Result<Checked<WorkDesign>, WorkError> {
+  const { maxNameLength, maxCastNameLength, minStages, maxStages } = WORK_LIMITS;
+  if (!isName(input.name, maxNameLength)) return err({ kind: "bad_name" });
+  for (const who of TALK_SPEAKERS) {
+    const name = input.cast.names[who];
+    if (name !== undefined && !isName(name, maxCastNameLength)) {
+      return err({ kind: "bad_cast_name", who });
+    }
+  }
+  const got = input.stageIds.length;
+  if (got < minStages || got > maxStages) {
+    return err({ kind: "bad_stage_count", got, min: minStages, max: maxStages });
+  }
+  return ok(input as Checked<WorkDesign>);
+}
+
+/**
+ * What a run takes along from one stage of a work to the next: the marks, and
+ * not the key. The doors of a stage are opened on that stage. With a key that
+ * went along, the first one given would open every door after it.
+ */
+export function carriedFlags(flags: readonly TalkFlag[]): readonly TalkFlag[] {
+  return flags.filter((flag) => flag !== "key");
 }
