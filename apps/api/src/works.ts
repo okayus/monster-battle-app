@@ -20,13 +20,13 @@ import { CAST_ROLES, checkWork, err, ok } from "@mba/core";
 import type {
   Checked,
   KeptWork,
+  Listed,
   Result,
   StageSummary,
   WorkDesign,
   WorkError,
-  WorkSummary,
 } from "@mba/core";
-import { skins, stages, workStages, works } from "@mba/db";
+import { skins, stages, users, workStages, works } from "@mba/db";
 import type { Read } from "@mba/db";
 
 import type { UserId } from "./auth.js";
@@ -123,16 +123,17 @@ export function changeWork(
 }
 
 /** Every work that is not put away, whoever made it, the one that was last worked on first. */
-export function listWorks(read: Read, userId: UserId): WorkSummary[] {
+export function listWorks(read: Read, userId: UserId): Listed[] {
   return (
     read
-      .select({ id: works.id, name: works.name, ownerId: works.ownerId })
+      .select({ id: works.id, name: works.name, ownerId: works.ownerId, maker: users.displayName })
       .from(works)
+      .innerJoin(users, eq(works.ownerId, users.id))
       .where(isNull(works.putAwayAt))
       // Stamped to the second, as a stage is, and told apart as stages are.
       .orderBy(desc(works.updatedAt), asc(works.name), asc(works.id))
       .all()
-      .map(({ id, name, ownerId }) => ({ id, name, mine: ownerId === userId }))
+      .map(({ id, name, ownerId, maker }) => ({ id, name, mine: ownerId === userId, maker }))
   );
 }
 

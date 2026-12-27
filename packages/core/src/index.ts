@@ -974,16 +974,21 @@ export type RetireError =
   | { kind: "protected" };
 
 /**
- * A skin as a player's wardrobe lists it. Whose it is has been narrowed to the
- * one thing the player asking needs to know: other users' ids stay on the
- * server.
+ * Something somebody made, as the lists that everybody is shown have it.
+ * Whose it is has been narrowed to what a list says of it: other users' ids
+ * stay on the server.
  */
-export interface WearableSkin {
+export interface Listed {
   id: string;
   name: string;
-  /** True if the player asking drew it. */
+  /** True if the player asking made it. Nobody else can change it. */
   mine: boolean;
+  /** What whoever made it is called. Null for what comes with the game. */
+  maker: string | null;
 }
+
+/** A skin as a player's wardrobe lists it. */
+export type WearableSkin = Listed;
 
 // ---------------------------------------------------------------------------
 // Stages
@@ -1924,7 +1929,7 @@ export interface KeptStage extends StageDesign {
   mine: boolean;
 }
 
-/** A stage as a list shows it. The squares stay out of a list: whoever plays a stage asks for it by id. */
+/** A stage by its name. The squares stay out of a list: whoever plays a stage asks for it by id. */
 export interface StageSummary {
   id: string;
   name: string;
@@ -2078,16 +2083,12 @@ export interface WorkDesign {
   stageIds: readonly string[];
 }
 
-/** A work as a list shows it. */
-export interface WorkSummary {
+/** A work that was kept: what it is made of by id, and what each of its stages is called. */
+export interface KeptWork {
   id: string;
   name: string;
   /** True if the player asking made it. Nobody else can change it. */
   mine: boolean;
-}
-
-/** A work that was kept: what it is made of by id, and what each of its stages is called. */
-export interface KeptWork extends WorkSummary {
   cast: WorkCast;
   stages: readonly StageSummary[];
 }
@@ -2147,3 +2148,49 @@ export interface MadeThing {
 
 /** Everything one player made, each kind with the one that was kept last first. */
 export type MadeThings = Record<Made, MadeThing[]>;
+
+// ---------------------------------------------------------------------------
+// Who plays
+//
+// Everybody who plays has a name, and says which of them they are by picking
+// it. There is no password (docs/05-roadmap.md, Step 19).
+// ---------------------------------------------------------------------------
+
+/** Whoever is there from the start. They are meant where nobody was picked. */
+export const FIRST_PERSON_ID = "local";
+
+export const PERSON_LIMITS = {
+  /** A name goes beside the names of what its owner made: a word or two. */
+  maxNameLength: 12,
+} as const;
+
+/** Somebody as they are added, and as they are named again. */
+export interface PersonInput {
+  name: string;
+}
+
+export interface Person {
+  id: string;
+  name: string;
+}
+
+/**
+ * Everybody who plays, and which of them the browser that asks was told it is
+ * used by. This is the one answer that has the ids of people in it.
+ */
+export interface People {
+  /** The one who was there first is first. */
+  people: readonly Person[];
+  /** The id of whoever the server takes this browser to be used by. */
+  me: string;
+  /** False where nobody was picked yet, and the first person is meant for want of another. */
+  picked: boolean;
+}
+
+export type PersonError = { kind: "bad_name" };
+
+/** The rule for a name of somebody who plays. Whether another has it already is not among this file's to say. */
+export function checkPerson(input: PersonInput): Result<Checked<PersonInput>, PersonError> {
+  if (!isName(input.name, PERSON_LIMITS.maxNameLength)) return err({ kind: "bad_name" });
+  return ok(input as Checked<PersonInput>);
+}

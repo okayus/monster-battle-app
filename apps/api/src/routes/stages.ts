@@ -96,13 +96,13 @@ const stageSchema: z.ZodType<StageDesign> = z.object({
 export function stageRoutes({ read, perform }: Runtime) {
   const routes = new Hono();
 
-  routes.get("/", (c) => c.json(listStages(read)));
+  routes.get("/", (c) => c.json(listStages(read, getUserId(read, c))));
 
   routes.post("/", jsonBodyLimit(MAX_STAGE_BYTES), async (c) => {
     const body = await readBody(c, stageSchema);
     if (!body.ok) return refuse(c, body.error);
 
-    const made = perform((world) => makeStage(world, getUserId(c), body.value));
+    const made = perform((world) => makeStage(world, getUserId(read, c), body.value));
     if (!made.ok) return refuse(c, made.error);
 
     const { id } = made.value;
@@ -110,7 +110,7 @@ export function stageRoutes({ read, perform }: Runtime) {
   });
 
   routes.get("/:id", (c) => {
-    const stage = findStage(read, getUserId(c), c.req.param("id"));
+    const stage = findStage(read, getUserId(read, c), c.req.param("id"));
     if (stage === undefined) return refuse(c, { kind: "not_found" });
     return c.json(stage);
   });
@@ -118,7 +118,9 @@ export function stageRoutes({ read, perform }: Runtime) {
   routes.post("/:id/mends", jsonBodyLimit(MAX_STAGE_BYTES), async (c) => {
     // Read before it is asked whose the stage is, and looked at after (mending.ts).
     const body = await readBody(c, stageSchema);
-    const mended = perform((world) => mendStage(world, getUserId(c), c.req.param("id"), body));
+    const mended = perform((world) =>
+      mendStage(world, getUserId(read, c), c.req.param("id"), body),
+    );
     if (!mended.ok) return refuse(c, mended.error);
 
     const { id } = mended.value;

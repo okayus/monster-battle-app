@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { CAST_ROLES, SAMPLE_STAGE_ID, WORK_LIMITS, checkWork } from "@mba/core";
-import type { KeptWork, WorkDesign, WorkSummary } from "@mba/core";
+import type { KeptWork, Listed, WorkDesign } from "@mba/core";
 import { workStages, works } from "@mba/db";
 
 import { LOCAL_USER_ID } from "./auth.js";
@@ -421,15 +421,14 @@ describe("GET /api/works/:id", () => {
 });
 
 describe("GET /api/works", () => {
-  const list = async (app: App) =>
-    (await (await app.request("/api/works")).json()) as WorkSummary[];
+  const list = async (app: App) => (await (await app.request("/api/works")).json()) as Listed[];
 
   it("is empty where nothing was put together: no work comes with the game", async () => {
     const { app } = setup();
     expect(await list(app)).toEqual([]);
   });
 
-  it("lists every work by name, the last one worked on first, and says whose are the asker's", async () => {
+  it("lists every work by name, the last one worked on first, and says who made it", async () => {
     const { app, db } = setup({ now: ticking(THEN) });
     const hill = await keepStage(app, "やま");
     const first = await keepWork(app, workOf([hill], { name: "いちばんめ" }));
@@ -440,9 +439,9 @@ describe("GET /api/works", () => {
     await send(app, "PUT", `/api/works/${first}`, workOf([hill], { name: "なおした" }));
     giveAway(db, "works", third);
     expect(await list(app)).toEqual([
-      { id: first, name: "なおした", mine: true },
-      { id: third, name: "さんばんめ", mine: false },
-      { id: second, name: "にばんめ", mine: true },
+      { id: first, name: "なおした", mine: true, maker: "プレイヤー" },
+      { id: third, name: "さんばんめ", mine: false, maker: "べつのひと" },
+      { id: second, name: "にばんめ", mine: true, maker: "プレイヤー" },
     ]);
   });
 

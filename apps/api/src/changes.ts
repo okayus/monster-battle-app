@@ -26,6 +26,7 @@ import type {
   MapInput,
   MoveInput,
   OngoingBattle,
+  PersonInput,
   SaveData,
   SpeciesInput,
   StageDesign,
@@ -44,6 +45,7 @@ import {
   species,
   speciesMoves,
   stages,
+  users,
   workStages,
   works,
 } from "@mba/db";
@@ -53,6 +55,7 @@ import type { Appearance, Parsed, Skin } from "@mba/sprite";
 import type { UserId } from "./auth.js";
 import { MADE_TABLES } from "./made.js";
 import type { OwnId } from "./made.js";
+import { starterMonsterRow } from "./monsters.js";
 import { RETIRABLE_TABLES } from "./retirement.js";
 import type { Retirable } from "./retirement.js";
 import { skinRow } from "./skins.js";
@@ -125,6 +128,10 @@ export type Change =
   | { kind: "put_away_set"; what: Made; id: OwnId; putAway: boolean }
   /** A player chose what to wear: the recipe, replacing the one before. */
   | { kind: "look_chosen"; userId: UserId; appearance: Resolved<Parsed<Appearance>> }
+  /** Somebody new plays, and has the monster everybody begins with. */
+  | { kind: "person_added"; id: string; person: Checked<PersonInput>; monsterId: string }
+  /** Somebody goes by another name. */
+  | { kind: "person_renamed"; userId: UserId; person: Checked<PersonInput> }
   /** An admin created or replaced a move. A move refers to nothing, so "checked" is all it need be. */
   | { kind: "move_saved"; id: string; input: Checked<MoveInput> }
   /** An admin created or replaced a species, together with the moves it knows. */
@@ -348,6 +355,21 @@ function apply(tx: Tx, change: Change, now: Date): void {
         .run();
       return;
     }
+    case "person_added":
+      // Not an admin: that is whoever was there first (auth.ts).
+      tx.insert(users)
+        .values({ id: change.id, displayName: change.person.name, isAdmin: false, createdAt: now })
+        .run();
+      tx.insert(ownedMonsters)
+        .values(starterMonsterRow(change.monsterId, change.id, now))
+        .run();
+      return;
+    case "person_renamed":
+      tx.update(users)
+        .set({ displayName: change.person.name })
+        .where(eq(users.id, change.userId))
+        .run();
+      return;
     case "move_saved": {
       const row = { name: change.input.name, power: change.input.power };
       tx.insert(moves)

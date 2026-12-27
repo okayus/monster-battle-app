@@ -49,13 +49,13 @@ const workSchema: z.ZodType<WorkDesign> = z.object({
 export function workRoutes({ read, perform }: Runtime) {
   const routes = new Hono();
 
-  routes.get("/", (c) => c.json(listWorks(read, getUserId(c))));
+  routes.get("/", (c) => c.json(listWorks(read, getUserId(read, c))));
 
   routes.post("/", jsonBodyLimit(MAX_WORK_BYTES), async (c) => {
     const body = await readBody(c, workSchema);
     if (!body.ok) return refuse(c, body.error);
 
-    const made = perform((world) => makeWork(world, getUserId(c), body.value));
+    const made = perform((world) => makeWork(world, getUserId(read, c), body.value));
     if (!made.ok) return refuse(c, made.error);
 
     const { id } = made.value;
@@ -63,7 +63,7 @@ export function workRoutes({ read, perform }: Runtime) {
   });
 
   routes.get("/:id", (c) => {
-    const work = findWork(read, getUserId(c), c.req.param("id"));
+    const work = findWork(read, getUserId(read, c), c.req.param("id"));
     if (work === undefined) return refuse(c, { kind: "not_found" });
     return c.json(work);
   });
@@ -71,7 +71,9 @@ export function workRoutes({ read, perform }: Runtime) {
   routes.put("/:id", jsonBodyLimit(MAX_WORK_BYTES), async (c) => {
     // Read before it is asked whose the work is, and looked at after (works.ts).
     const body = await readBody(c, workSchema);
-    const changed = perform((world) => changeWork(world, getUserId(c), c.req.param("id"), body));
+    const changed = perform((world) =>
+      changeWork(world, getUserId(read, c), c.req.param("id"), body),
+    );
     if (!changed.ok) return refuse(c, changed.error);
     return c.json(changed.value);
   });

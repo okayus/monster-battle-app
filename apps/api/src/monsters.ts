@@ -7,7 +7,7 @@ import { asc, eq } from "drizzle-orm";
 
 import type { AdminMove, AdminSpecies, OwnedMonster, Species, Weighted } from "@mba/core";
 import { mapEncounters, moves, ownedMonsters, species, speciesMoves } from "@mba/db";
-import type { Read } from "@mba/db";
+import type { NewOwnedMonsterRow, Read } from "@mba/db";
 
 import type { UserId } from "./auth.js";
 
@@ -90,6 +90,18 @@ export function monstersOf(read: Read, userId: UserId): OwnedMonster[] {
     });
   }
   return owned;
+}
+
+/** The species of the monster everybody begins with. */
+const STARTER_SPECIES_ID = "moss";
+
+/**
+ * The monster everybody who plays begins with. Of the same species whatever
+ * became of that since: one that is retired is no longer met, and somebody
+ * with no monster at all could not play.
+ */
+export function starterMonsterRow(id: string, userId: string, now: Date): NewOwnedMonsterRow {
+  return { id, userId, speciesId: STARTER_SPECIES_ID, nickname: null, createdAt: now };
 }
 
 /** The monster a player sends into battle: the first one they got. */

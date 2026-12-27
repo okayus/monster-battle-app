@@ -17,15 +17,15 @@ import { SAMPLE_STAGE_ID, checkStage, ok } from "@mba/core";
 import type {
   Checked,
   KeptStage,
+  Listed,
   Position,
   Result,
   StageDesign,
   StageError,
   StageFriend,
-  StageSummary,
   StageTileKind,
 } from "@mba/core";
-import { stages } from "@mba/db";
+import { stages, users } from "@mba/db";
 import type { NewStageRow, Read, StageRow } from "@mba/db";
 
 import type { UserId } from "./auth.js";
@@ -103,15 +103,22 @@ function toKept(row: StageRow, userId: UserId): KeptStage {
  * first, and then the ones that were made and are not put away, the newest
  * first: what somebody has just made is what they look for.
  */
-export function listStages(read: Read): StageSummary[] {
+export function listStages(read: Read, userId: UserId): Listed[] {
   const made = read
-    .select({ id: stages.id, name: stages.name })
+    .select({
+      id: stages.id,
+      name: stages.name,
+      ownerId: stages.ownerId,
+      maker: users.displayName,
+    })
     .from(stages)
+    .innerJoin(users, eq(stages.ownerId, users.id))
     .where(isNull(stages.putAwayAt))
     // A stage is stamped to the second. Two of one second are told apart by name, and then by id.
     .orderBy(desc(stages.createdAt), asc(stages.name), asc(stages.id))
-    .all();
-  return [{ id: SAMPLE_STAGE.id, name: SAMPLE_STAGE.name }, ...made];
+    .all()
+    .map(({ id, name, ownerId, maker }) => ({ id, name, mine: ownerId === userId, maker }));
+  return [{ id: SAMPLE_STAGE.id, name: SAMPLE_STAGE.name, mine: false, maker: null }, ...made];
 }
 
 /** A stage by its id, put away or not: a work may still have it in it. */

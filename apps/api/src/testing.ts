@@ -50,6 +50,20 @@ export function setup(options: Partial<Sources> = {}) {
 
 export type TestApp = ReturnType<typeof setup>["app"];
 
+/** All that a helper needs of the app: a way to ask it something. */
+export type Asked = Pick<TestApp, "request">;
+
+/** The app as a browser asks it in which somebody was picked. */
+export function as(app: TestApp, userId: string): Asked {
+  return {
+    request: (path, init = {}) => {
+      const headers = new Headers(init.headers);
+      headers.set("Cookie", `mba-user=${userId}`);
+      return app.request(path, { ...init, headers });
+    },
+  };
+}
+
 /** The starter map, as the seed draws it. */
 export function starter(): GameMap {
   const map = starterMap();
@@ -128,7 +142,7 @@ export async function visit(app: TestApp, mapId: string, position: Position): Pr
 
 /** Sends JSON. A string is sent as it is, for a body that is not. */
 export function send(
-  app: TestApp,
+  app: Asked,
   method: string,
   path: string,
   body: unknown,
@@ -142,7 +156,7 @@ export function send(
 }
 
 /** Sends something that is expected to be kept as something new, and returns its id. */
-export async function keep(app: TestApp, path: string, body: unknown): Promise<string> {
+export async function keep(app: Asked, path: string, body: unknown): Promise<string> {
   const res = await send(app, "POST", path, body);
   if (res.status !== 201) throw new Error(`POST ${path}: ${res.status} ${await res.text()}`);
   return ((await res.json()) as { id: string }).id;

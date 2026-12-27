@@ -5,7 +5,7 @@
  *   PUT /api/appearance   replace the recipe
  *
  * As with /api/save there is no id in either path: whose look it is comes
- * from `getUserId(c)`, never from the request.
+ * from `getUserId(read, c)`, never from the request.
  *
  * And as with skins there is no zod schema. `parseAppearance` is the one
  * description of what a recipe may contain (docs/02-sprite-format.md); a
@@ -30,14 +30,14 @@ export function appearanceRoutes({ read, perform }: Runtime) {
   routes.get("/", (c) => {
     // Always an answer: a player who has not chosen is wearing the default
     // skin (see appearance.ts), so no screen has to handle "no look".
-    return c.json(loadAppearance(read, getUserId(c)));
+    return c.json(loadAppearance(read, getUserId(read, c)));
   });
 
   routes.put("/", jsonBodyLimit(MAX_APPEARANCE_BYTES), async (c) => {
     const body = await readJson(c);
     if (!body.ok) return refuse(c, body.error);
 
-    const chosen = perform((world) => chooseLook(world, getUserId(c), body.value));
+    const chosen = perform((world) => chooseLook(world, getUserId(read, c), body.value));
     return chosen.ok ? c.json(chosen.value) : refuse(c, chosen.error);
   });
 

@@ -441,11 +441,17 @@ describe("GET /api/skins", () => {
     expect(res.status).toBe(200);
     const listed = (await res.json()) as WearableSkin[];
 
-    expect(listed.find((skin) => skin.id === a)).toEqual({ id: a, name: "fixture", mine: true });
+    expect(listed.find((skin) => skin.id === a)).toEqual({
+      id: a,
+      name: "fixture",
+      mine: true,
+      maker: "プレイヤー",
+    });
     expect(listed.find((skin) => skin.id === DEFAULT_SKIN_ID)).toEqual({
       id: DEFAULT_SKIN_ID,
       name: "はじめのすがた",
       mine: false,
+      maker: null,
     });
     expect(
       listed
@@ -457,8 +463,7 @@ describe("GET /api/skins", () => {
 
   it("does not call a skin the caller's because somebody drew it", async () => {
     const { app, db } = setup();
-    // Another player and a skin of theirs. There is no way to become a second
-    // user through the API yet, so the rows are written directly.
+    // Another player and a skin of theirs, written directly.
     db.insert(users)
       .values({ id: "another-player", displayName: "べつの人", createdAt: new Date() })
       .run();
@@ -479,6 +484,7 @@ describe("GET /api/skins", () => {
       id: "theirs",
       name: "べつの人の絵",
       mine: false,
+      maker: "べつの人",
     });
     // Whose it is stays on the server.
     expect(JSON.stringify(listed)).not.toContain("another-player");
@@ -489,7 +495,9 @@ describe("GET /api/skins", () => {
     await draw(app, PALETTE_A, PAINTED_A);
     const listed = (await (await app.request("/api/skins")).json()) as WearableSkin[];
 
-    for (const skin of listed) expect(Object.keys(skin).sort()).toEqual(["id", "mine", "name"]);
+    for (const skin of listed) {
+      expect(Object.keys(skin).sort()).toEqual(["id", "maker", "mine", "name"]);
+    }
     expect(JSON.stringify(listed)).not.toContain(LOCAL_USER_ID);
   });
 });

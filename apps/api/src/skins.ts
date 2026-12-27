@@ -12,7 +12,7 @@ import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 
 import { ok } from "@mba/core";
 import type { Result, SkinSummary, WearableSkin } from "@mba/core";
-import { skins, species } from "@mba/db";
+import { skins, species, users } from "@mba/db";
 import type { NewSkinRow, Read } from "@mba/db";
 import { parseSkin, toRenderable } from "@mba/sprite";
 import type { Parsed, RenderableSkin, Skin, SkinError } from "@mba/sprite";
@@ -67,19 +67,24 @@ export function skinRow(
  * drawings themselves stay out of a list: whoever wants to see one asks for
  * it by id.
  *
- * Whose a skin is leaves the server as "yours" or "not yours": the list is
- * the same for everyone, but nobody is handed another user's id. And one that
- * is retired or put away is not on it for whoever drew it either. No longer
- * offered is what both of them mean here.
+ * Whose a skin is leaves the server as "yours" or "not yours", and as what
+ * whoever drew it is called: the list is the same for everyone, but nobody is
+ * handed another user's id. And one that is retired or put away is not on it
+ * for whoever drew it either. No longer offered is what both of them mean
+ * here.
  */
 export function listWearable(read: Read, userId: UserId): WearableSkin[] {
-  return read
-    .select({ id: skins.id, name: skins.name, ownerId: skins.ownerId })
-    .from(skins)
-    .where(and(isNull(skins.retiredAt), isNull(skins.putAwayAt)))
-    .orderBy(asc(skins.createdAt), asc(skins.id))
-    .all()
-    .map(({ id, name, ownerId }) => ({ id, name, mine: ownerId === userId }));
+  return (
+    read
+      .select({ id: skins.id, name: skins.name, ownerId: skins.ownerId, maker: users.displayName })
+      .from(skins)
+      // What ships with the game is nobody's, and is on the list all the same.
+      .leftJoin(users, eq(skins.ownerId, users.id))
+      .where(and(isNull(skins.retiredAt), isNull(skins.putAwayAt)))
+      .orderBy(asc(skins.createdAt), asc(skins.id))
+      .all()
+      .map(({ id, name, ownerId, maker }) => ({ id, name, mine: ownerId === userId, maker }))
+  );
 }
 
 /**

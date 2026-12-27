@@ -1,3 +1,4 @@
+import type { Context } from "hono";
 import { describe, expect, it } from "vitest";
 
 import { err, ok } from "@mba/core";
@@ -6,6 +7,7 @@ import type {
   FinishedBattle,
   MoveInput,
   OngoingBattle,
+  PersonInput,
   Result,
   SaveData,
   SpeciesInput,
@@ -15,7 +17,7 @@ import type {
 import { saves } from "@mba/db";
 import type { Appearance, Parsed, Skin } from "@mba/sprite";
 
-import { LOCAL_USER_ID } from "./auth.js";
+import { LOCAL_USER_ID, pickUser } from "./auth.js";
 import type { UserId } from "./auth.js";
 import { resolved } from "./changes.js";
 import type { Change } from "./changes.js";
@@ -177,6 +179,8 @@ describe("what the types refuse", () => {
     stage: { made: StageDesign; checked: Checked<StageDesign> },
     work: { made: WorkDesign; checked: Checked<WorkDesign> },
     own: OwnId,
+    person: PersonInput,
+    c: Context,
   ): void => {
     // @ts-expect-error — a route is handed `read`, and there is nothing on it to write with
     runtime.read.insert(saves);
@@ -252,6 +256,12 @@ describe("what the types refuse", () => {
     // @ts-expect-error — or has another put in its place
     const moved: Change = { kind: "works_repointed", ownerId, what: "stages", from: id, to: id };
 
+    // @ts-expect-error — somebody is called by a name only once it passed the rule for one
+    const nameless: Change = { kind: "person_renamed", userId, person };
+    const picked = pickUser(world.read, c, id);
+    // @ts-expect-error — and that a browser picked somebody does not make it theirs that is written
+    if (picked.ok) savePosition(world, picked.value.id, ON_GRASS);
+
     return void [
       unknown,
       begun,
@@ -270,6 +280,7 @@ describe("what the types refuse", () => {
       theirs,
       hidden,
       moved,
+      nameless,
     ];
   };
 

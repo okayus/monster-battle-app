@@ -23,6 +23,7 @@ import type { LookError } from "./appearance.js";
 import type { BeginError, TurnError } from "./battles.js";
 import type { BodyError } from "./http.js";
 import type { MapRefusal, SpeciesRefusal } from "./master.js";
+import type { PersonRefusal } from "./people.js";
 import type { SaveError, TravelError } from "./saves.js";
 import type { WorkRefusal } from "./works.js";
 
@@ -39,6 +40,9 @@ export type Refusal =
   | LookError
   | StageError
   | WorkRefusal
+  | PersonRefusal
+  /** Nobody who plays has the id that was picked. */
+  | { kind: "unknown_person" }
   | MoveError
   | SpeciesRefusal
   | MapRefusal
@@ -112,6 +116,10 @@ const STATUS = {
   bad_cast_name: 400,
   bad_stage_count: 400,
   unknown_stage: 400,
+
+  // Who plays. A name that is none is below, with the others.
+  name_taken: 400,
+  unknown_person: 400,
 
   // Master data: the rules it has to satisfy (`checkMove`, `checkSpecies`,
   // `checkMap` in `@mba/core`) …

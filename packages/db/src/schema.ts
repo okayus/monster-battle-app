@@ -273,6 +273,7 @@ export const ownedMonsters = sqliteTable("owned_monsters", {
 });
 
 export type OwnedMonsterRow = typeof ownedMonsters.$inferSelect;
+export type NewOwnedMonsterRow = typeof ownedMonsters.$inferInsert;
 
 /**
  * A battle in progress, or one that has ended.

@@ -31,7 +31,7 @@ export function skinRoutes({ read, perform }: Runtime) {
   const routes = new Hono();
 
   // Names only. A drawing is asked for by id, by whoever wants to show it.
-  routes.get("/", (c) => c.json(listWearable(read, getUserId(c))));
+  routes.get("/", (c) => c.json(listWearable(read, getUserId(read, c))));
 
   routes.post(
     "/",
@@ -45,7 +45,7 @@ export function skinRoutes({ read, perform }: Runtime) {
       const body = await readJson(c);
       if (!body.ok) return refuse(c, body.error);
 
-      const drawn = perform((world) => drawSkin(world, getUserId(c), body.value));
+      const drawn = perform((world) => drawSkin(world, getUserId(read, c), body.value));
       if (!drawn.ok) return refuse(c, drawn.error);
 
       const { id } = drawn.value;
@@ -70,7 +70,7 @@ export function skinRoutes({ read, perform }: Runtime) {
   routes.post("/:id/mends", jsonBodyLimit(SKIN_SPEC.maxBytes), async (c) => {
     // Read before it is asked whose the skin is, and looked at after (mending.ts).
     const body = await readJson(c);
-    const mended = perform((world) => mendSkin(world, getUserId(c), c.req.param("id"), body));
+    const mended = perform((world) => mendSkin(world, getUserId(read, c), c.req.param("id"), body));
     if (!mended.ok) return refuse(c, mended.error);
 
     const { id } = mended.value;

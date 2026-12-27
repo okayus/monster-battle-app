@@ -7,7 +7,7 @@ import { stages } from "@mba/db";
 import { LOCAL_USER_ID } from "./auth.js";
 import { SAMPLE_STAGE } from "./sample-stage.js";
 import { makeStage } from "./stages.js";
-import { setup } from "./testing.js";
+import { giveAway, setup } from "./testing.js";
 import type { TestApp as App } from "./testing.js";
 
 // ---------------------------------------------------------------------------
@@ -507,24 +507,28 @@ describe("keeping a stage, as a decision", () => {
 });
 
 describe("GET /api/stages", () => {
-  it("lists the stage that comes with the game, by its id and its name alone", async () => {
+  /** As it is on every list, whoever asks: nobody made it. */
+  const SAMPLE = { id: SAMPLE_STAGE_ID, name: "みほんのステージ", mine: false, maker: null };
+
+  it("lists the stage that comes with the game by its name, and says that nobody made it", async () => {
     const { app } = setup();
     const res = await app.request("/api/stages");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual([{ id: SAMPLE_STAGE_ID, name: "みほんのステージ" }]);
+    expect(await res.json()).toEqual([SAMPLE]);
   });
 
-  it("lists the stages that were made after it, the newest first", async () => {
-    const { app } = setup({ now: ticking(THEN) });
+  it("lists the stages that were made after it, the newest first, and says who made each", async () => {
+    const { app, db } = setup({ now: ticking(THEN) });
     const first = await keep(app, hill("いちばんめ"));
     const second = await keep(app, hill("にばんめ"));
     const third = await keep(app, hill("さんばんめ"));
+    giveAway(db, "stages", second);
 
     expect(await (await app.request("/api/stages")).json()).toEqual([
-      { id: SAMPLE_STAGE_ID, name: "みほんのステージ" },
-      { id: third, name: "さんばんめ" },
-      { id: second, name: "にばんめ" },
-      { id: first, name: "いちばんめ" },
+      SAMPLE,
+      { id: third, name: "さんばんめ", mine: true, maker: "プレイヤー" },
+      { id: second, name: "にばんめ", mine: false, maker: "べつのひと" },
+      { id: first, name: "いちばんめ", mine: true, maker: "プレイヤー" },
     ]);
   });
 
@@ -534,9 +538,9 @@ describe("GET /api/stages", () => {
     const earlier = await keep(app, hill("a"));
 
     expect(await (await app.request("/api/stages")).json()).toEqual([
-      { id: SAMPLE_STAGE_ID, name: "みほんのステージ" },
-      { id: earlier, name: "a" },
-      { id: later, name: "b" },
+      SAMPLE,
+      { id: earlier, name: "a", mine: true, maker: "プレイヤー" },
+      { id: later, name: "b", mine: true, maker: "プレイヤー" },
     ]);
   });
 });

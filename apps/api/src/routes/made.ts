@@ -29,7 +29,7 @@ const putAwaySchema = z.object({ putAway: z.boolean() });
 export function madeRoutes({ read, perform }: Runtime) {
   const routes = new Hono();
 
-  routes.get("/made", (c) => c.json(listMade(read, getUserId(c))));
+  routes.get("/made", (c) => c.json(listMade(read, getUserId(read, c))));
 
   for (const what of MADE) {
     // A PUT that says what should be true, as for retiring (admin.ts): it is
@@ -40,7 +40,7 @@ export function madeRoutes({ read, perform }: Runtime) {
       if (!body.ok) return refuse(c, body.error);
 
       const { putAway } = body.value;
-      const done = perform((world) => setPutAway(world, getUserId(c), what, id, putAway));
+      const done = perform((world) => setPutAway(world, getUserId(read, c), what, id, putAway));
       if (!done.ok) return refuse(c, done.error);
       return c.json({ id, putAway });
     });
