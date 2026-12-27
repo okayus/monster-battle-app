@@ -1011,7 +1011,7 @@ const SOLID: Record<StageTileKind, boolean> = {
   star: false,
   spike: false,
   // For as long as it is shut (`solidAt`).
-  door: false,
+  door: true,
 };
 
 /**
@@ -1757,9 +1757,7 @@ function readTalk(ops: readonly TalkOp[], from: number, given: readonly TalkFlag
       }
       case "give":
         if (!flags.includes(op.flag)) flags = [...flags, op.flag];
-        if (op.flag === "key") return { talk: { phase: "given", at, flag: op.flag }, flags };
-        at += 1;
-        break;
+        return { talk: { phase: "given", at, flag: "key" }, flags };
       case "unless":
         at = flags.includes(op.flag) ? at + 1 : op.to;
         break;

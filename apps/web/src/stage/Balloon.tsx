@@ -76,7 +76,7 @@ export const Balloon = memo(function Balloon({
         <div data-balloon style={box}>
           {talk.phase === "given" ? (
             <p data-given style={words}>
-              しるしをもらった！
+              かぎをもらった！
             </p>
           ) : (
             <p style={words}>
@@ -87,7 +87,7 @@ export const Balloon = memo(function Balloon({
             </p>
           )}
           {talk.phase !== "asking" ? (
-            <button key={talk.phase} type="button" onClick={() => dispatch({ kind: "went_on" })}>
+            <button type="button" onClick={() => dispatch({ kind: "went_on" })}>
               つぎへ
             </button>
           ) : (
