@@ -15,6 +15,7 @@
  * one that counts.
  */
 
+import { FIRST_PERSON_ID } from "@mba/core";
 import { LINE_SPEC, RIGS, SKIN_SPEC, brushOutline, parseSkin, toRenderable } from "@mba/sprite";
 import type {
   LinePart,
@@ -907,6 +908,15 @@ export function whyNotSaved(state: PenState): "no_name" | "nothing_drawn" | "too
 // ---------------------------------------------------------------------------
 // Between visits
 // ---------------------------------------------------------------------------
+
+/**
+ * Where the browser keeps a drawing in progress: one for each who draws in this browser, by
+ * their id. The first person's is where it was while there was nobody else,
+ * so what they were drawing then is still there.
+ */
+export function draftKey(me: string): string {
+  return me === FIRST_PERSON_ID ? "mba:pen-draft" : `mba:pen-draft:${me}`;
+}
 
 /**
  * The name a drawing is kept under. A skin has to have a name (`parseSkin`),

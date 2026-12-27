@@ -54,6 +54,7 @@ describe("parseRoute", () => {
 
   it("shows what the player made", () => {
     expect(parseRoute(hrefs.made)).toEqual({ screen: "made" });
+    expect(parseRoute(hrefs.people)).toEqual({ screen: "people" });
     expect(parseRoute("#/made/anything")).toEqual({ screen: "map" });
   });
 

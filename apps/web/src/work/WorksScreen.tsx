@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { fetchWorks } from "../api.js";
+import { called } from "../listed.js";
 import { Loaded } from "../loaded.js";
 import { hrefs } from "../route.js";
 
@@ -23,7 +24,7 @@ export function WorksScreen() {
             <ul>
               {all.map((work) => (
                 <li key={work.id}>
-                  <a href={hrefs.work(work.id)}>{work.name}</a>
+                  <a href={hrefs.work(work.id)}>{called(work)}</a>
                 </li>
               ))}
             </ul>

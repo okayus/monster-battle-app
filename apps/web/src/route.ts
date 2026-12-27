@@ -21,6 +21,7 @@
  *   #/skins/<id>    the skin editor, showing a saved skin
  *   #/pen           the pen editor
  *   #/pen/<id>      the pen editor, showing a saved skin
+ *   #/people        who plays, to be somebody else or to add somebody
  */
 
 import { SAMPLE_STAGE_ID } from "@mba/core";
@@ -37,7 +38,8 @@ export type Route =
   | { screen: "stageEditor" }
   | { screen: "look" }
   | { screen: "editor"; skinId: string | null }
-  | { screen: "pen"; skinId: string | null };
+  | { screen: "pen"; skinId: string | null }
+  | { screen: "people" };
 
 /**
  * Only admits the characters an id is made of, so whatever else someone types
@@ -57,6 +59,7 @@ export function parseRoute(hash: string): Route {
   if (hash === "#/works") return { screen: "works" };
   if (hash === "#/work-editor") return { screen: "workEditor" };
   if (hash === "#/made") return { screen: "made" };
+  if (hash === "#/people") return { screen: "people" };
   // The stage that comes with the game has an address of its own, and an id
   // that none of the others can have.
   if (hash === "#/stage") return { screen: "stage", stageId: SAMPLE_STAGE_ID };
@@ -91,4 +94,5 @@ export const hrefs = {
   pen: "#/pen",
   drawn: (id: string) => `#/pen/${id}`,
   battle: (id: string) => `#/battles/${id}`,
+  people: "#/people",
 } as const;

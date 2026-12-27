@@ -17,17 +17,17 @@ import type {
   GameMap,
   KeptStage,
   KeptWork,
+  Listed,
   Made,
   MadeThings,
   MonsterView,
+  People,
   Result,
   SaveData,
   StageDesign,
-  StageSummary,
   TurnOutcome,
   WearableSkin,
   WorkDesign,
-  WorkSummary,
 } from "@mba/core";
 import type { Appearance, RenderableSkin, Skin } from "@mba/sprite";
 
@@ -73,6 +73,42 @@ async function request<T>(path: string, init?: RequestInit): Promise<Result<T, A
   // one way across this boundary — the server validates what the browser sends,
   // and the browser believes what the server stored.
   return ok(body as T);
+}
+
+/** Everybody who plays, and which of them this browser is used by. */
+export function fetchPeople(): Promise<Result<People, ApiError>> {
+  return request("/api/people");
+}
+
+/** Adds somebody who plays. Nobody else is called what they are, or the server refuses. */
+export function addPerson(name: string): Promise<Result<{ id: string }, ApiError>> {
+  return request("/api/people", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+}
+
+/**
+ * Has the browser say from here on that it is used by this person. It is the
+ * browser that keeps that, in a cookie no script can read, and it goes with
+ * every request made after this one.
+ */
+export function pickPerson(id: string): Promise<Result<{ id: string }, ApiError>> {
+  return request("/api/me", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id }),
+  });
+}
+
+/** Has the player go by another name. */
+export function renameMe(name: string): Promise<Result<{ name: string }, ApiError>> {
+  return request("/api/me/name", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
 }
 
 /**
@@ -153,7 +189,7 @@ export function fetchMap(id: string): Promise<Result<GameMap, ApiError>> {
 }
 
 /** Every stage there is, by name: what there is to play. The squares are fetched one stage at a time. */
-export function fetchStages(): Promise<Result<StageSummary[], ApiError>> {
+export function fetchStages(): Promise<Result<Listed[], ApiError>> {
   return request("/api/stages");
 }
 
@@ -175,7 +211,7 @@ export function keepStage(
 }
 
 /** Every work there is, by name, the last one worked on first. */
-export function fetchWorks(): Promise<Result<WorkSummary[], ApiError>> {
+export function fetchWorks(): Promise<Result<Listed[], ApiError>> {
   return request("/api/works");
 }
 

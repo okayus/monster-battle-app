@@ -31,8 +31,8 @@ function expectSendable(appearance: Appearance): void {
 
 describe("what there is to choose from", () => {
   const LISTED = [
-    { id: "a", name: "いぬ", mine: true },
-    { id: "b", name: "ねこ", mine: false },
+    { id: "a", name: "いぬ", mine: true, maker: "プレイヤー" },
+    { id: "b", name: "ねこ", mine: false, maker: null },
   ];
 
   it("is what is on the list, when everything that is worn is", () => {
@@ -43,8 +43,8 @@ describe("what there is to choose from", () => {
     const worn: Appearance = { ...PLAIN, skinId: "c", parts: { hair: "d", shoes: "d", body: "a" } };
     expect(choices(LISTED, worn)).toEqual([
       ...LISTED,
-      { id: "c", name: UNLISTED, mine: false },
-      { id: "d", name: UNLISTED, mine: false },
+      { id: "c", name: UNLISTED, mine: false, maker: null },
+      { id: "d", name: UNLISTED, mine: false, maker: null },
     ]);
   });
 });

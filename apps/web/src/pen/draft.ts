@@ -10,14 +10,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { keep, readKept } from "../kept.js";
-import { fromDraft, newPen, toDraft } from "./model.js";
+import { draftKey, fromDraft, newPen, toDraft } from "./model.js";
 import type { PenState } from "./model.js";
-
-/**
- * Where the browser keeps it. There is one for a browser: the API has one
- * user so far, so there is nobody to keep another one for.
- */
-const KEY = "mba:pen-draft";
 
 /**
  * Why what is on the sheet would not be there after the page was closed: it
@@ -25,9 +19,9 @@ const KEY = "mba:pen-draft";
  */
 export type Unkept = "too_large" | "refused";
 
-/** The editor as it was left, or a new one if nothing that can be opened was kept. */
-export function startingPen(): PenState {
-  const text = readKept(KEY);
+/** The editor as whoever draws left it, or a new one if nothing that can be opened was kept. */
+export function startingPen(me: string): PenState {
+  const text = readKept(draftKey(me));
   return (text === null ? null : fromDraft(text)) ?? newPen();
 }
 
@@ -38,7 +32,7 @@ export function startingPen(): PenState {
  * A drawing that is too large is not written, and what was kept before it
  * grew too large stays: that one can still be opened.
  */
-export function useDraft(pen: PenState): Unkept | null {
+export function useDraft(pen: PenState, me: string): Unkept | null {
   const draft = useMemo(() => toDraft(pen), [pen]);
   // The state the browser has: the one the page began with, then each one kept.
   const kept = useRef(pen);
@@ -46,10 +40,10 @@ export function useDraft(pen: PenState): Unkept | null {
 
   useEffect(() => {
     if (draft === null || kept.current === pen) return;
-    const written = keep(KEY, draft).ok;
+    const written = keep(draftKey(me), draft).ok;
     if (written) kept.current = pen;
     setRefused(!written);
-  }, [draft, pen]);
+  }, [draft, pen, me]);
 
   if (draft === null) return "too_large";
   return refused ? "refused" : null;

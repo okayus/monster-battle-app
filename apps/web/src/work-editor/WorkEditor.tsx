@@ -15,19 +15,20 @@ import { useMemo, useState } from "react";
 import type { CSSProperties, Dispatch } from "react";
 
 import { CAST_ROLES, SAMPLE_STAGE_ID, WORK_LIMITS } from "@mba/core";
-import type { CastRole, StageSummary, TalkSpeaker } from "@mba/core";
+import type { CastRole, Listed, TalkSpeaker } from "@mba/core";
 import type { PaletteEntry, RenderableSkin } from "@mba/sprite";
 import { Sprite } from "@mba/sprite-react";
 
+import { AskedTwice } from "../AskedTwice.js";
 import { fetchStages, keepWork } from "../api.js";
 import type { ApiError } from "../api.js";
+import { called, nameOf } from "../listed.js";
 import { Loaded } from "../loaded.js";
 import { fetchShelf } from "../look/load.js";
 import type { Shelf } from "../look/load.js";
 import { UNLISTED } from "../look/model.js";
-import { SkinShelf, nameOf } from "../look/SkinShelf.js";
+import { SkinShelf } from "../look/SkinShelf.js";
 import { hrefs } from "../route.js";
-import { AskedTwice } from "../stage-editor/AskedTwice.js";
 import { startCast, usePictures } from "../stage/cast.js";
 import type { Cast, Pictures } from "../stage/cast.js";
 import { SPEAKER_NAMES } from "../stage/names.js";
@@ -371,7 +372,7 @@ function Addable({
 }: {
   state: Arranging;
   dispatch: Dispatch<ArrangeEvent>;
-  stages: readonly StageSummary[];
+  stages: readonly Listed[];
 }) {
   const made = stages.filter((stage) => stage.id !== SAMPLE_STAGE_ID);
   const room = canAddStage(state);
@@ -384,9 +385,11 @@ function Addable({
             <button
               type="button"
               disabled={!room}
-              onClick={() => dispatch({ kind: "stage_added", stage })}
+              onClick={() =>
+                dispatch({ kind: "stage_added", stage: { id: stage.id, name: stage.name } })
+              }
             >
-              ＋{stage.name}
+              ＋{called(stage)}
             </button>
           </li>
         ))}

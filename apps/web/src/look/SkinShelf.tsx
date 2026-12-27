@@ -19,10 +19,7 @@ import type { WearableSkin } from "@mba/core";
 import type { RenderableSkin } from "@mba/sprite";
 import { Sprite } from "@mba/sprite-react";
 
-/** What a skin is called on screen: its name, and whether the player drew it. */
-export function nameOf(skin: WearableSkin): string {
-  return skin.mine ? `${skin.name}（自分で描いた）` : skin.name;
-}
+import { nameOf } from "../listed.js";
 
 const shelf: CSSProperties = {
   listStyle: "none",

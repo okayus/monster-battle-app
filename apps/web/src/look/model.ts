@@ -25,7 +25,7 @@ export const UNLISTED = "いまは一覧に無い絵";
 export function choices(skins: readonly WearableSkin[], appearance: Appearance): WearableSkin[] {
   const listed = new Set(skins.map((skin) => skin.id));
   const others = skinsNamedBy(appearance).filter((id) => !listed.has(id));
-  return [...skins, ...others.map((id) => ({ id, name: UNLISTED, mine: false }))];
+  return [...skins, ...others.map((id) => ({ id, name: UNLISTED, mine: false, maker: null }))];
 }
 
 /**

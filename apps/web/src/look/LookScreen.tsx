@@ -25,6 +25,7 @@ import type { Appearance } from "@mba/sprite";
 import { putAppearance } from "../api.js";
 import type { ApiError } from "../api.js";
 import { PART_NAMES } from "../editor/names.js";
+import { nameOf } from "../listed.js";
 import { Loaded } from "../loaded.js";
 import { Playing } from "../Playing.js";
 import { hrefs } from "../route.js";
@@ -32,7 +33,6 @@ import { fetchCloset } from "./load.js";
 import type { Closet } from "./load.js";
 import { colourWorn, dye, fitting, swappable, takePart, trimmed, undye, wear } from "./model.js";
 import { SkinFinder } from "./SkinFinder.js";
-import { nameOf } from "./SkinShelf.js";
 
 export function LookScreen() {
   const [loading] = useState(fetchCloset);

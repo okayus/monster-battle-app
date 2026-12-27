@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { FIRST_PERSON_ID } from "@mba/core";
 import {
   LINE_SPEC,
   PART_SLOTS,
@@ -19,6 +20,7 @@ import {
   clearPart,
   currentStrokes,
   dotsTo,
+  draftKey,
   draw,
   drawBrush,
   drawn,
@@ -1480,6 +1482,15 @@ describe("which skin is in hand", () => {
 });
 
 describe("the drawing kept while the page is closed", () => {
+  it("is where it was for the first person, who had one before there was anybody else", () => {
+    expect(draftKey(FIRST_PERSON_ID)).toBe("mba:pen-draft");
+  });
+
+  it("is in a place of its own for everybody else", () => {
+    const keys = [FIRST_PERSON_ID, "0a1b", "2c3d"].map(draftKey);
+    expect(new Set(keys).size).toBe(3);
+  });
+
   /** A monster on two parts, in every kind of stroke, with nothing in hand that a new editor has. */
   function busy(): PenState {
     let state = rename(draw(newPen("creature"), ACROSS), "  kept so far ");

@@ -20,6 +20,7 @@ import type { CSSProperties, Dispatch, PointerEvent } from "react";
 import { STAGE_LIMITS, startStage } from "@mba/core";
 import type { Position } from "@mba/core";
 
+import { AskedTwice } from "../AskedTwice.js";
 import { keepStage } from "../api.js";
 import type { ApiError } from "../api.js";
 import type { Saved } from "../keeping.js";
@@ -38,7 +39,6 @@ import {
   rem,
 } from "../stage/Scene.js";
 import { StageView } from "../stage/StageScreen.js";
-import { AskedTwice } from "./AskedTwice.js";
 import {
   BRUSHES,
   canNarrow,

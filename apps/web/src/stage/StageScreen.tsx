@@ -25,10 +25,11 @@ import { memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { CSSProperties, Dispatch } from "react";
 
 import { STAGE_HEARTS, hasKey } from "@mba/core";
-import type { KeptStage, Result, Stage, StageStatus, StageSummary, TalkFlag } from "@mba/core";
+import type { KeptStage, Listed, Result, Stage, StageStatus, TalkFlag } from "@mba/core";
 
 import { fetchStage, fetchStages } from "../api.js";
 import type { ApiError } from "../api.js";
+import { called } from "../listed.js";
 import { Loaded } from "../loaded.js";
 import { hrefs } from "../route.js";
 import { Balloon } from "./Balloon.js";
@@ -107,7 +108,7 @@ function StageList({
   from,
   showing,
 }: {
-  from: Promise<Result<StageSummary[], ApiError>>;
+  from: Promise<Result<Listed[], ApiError>>;
   /** The id of the stage this screen is showing. */
   showing: string;
 }) {
@@ -127,7 +128,7 @@ function StageList({
                   href={hrefs.stageOf(each.id)}
                   aria-current={each.id === showing ? "page" : undefined}
                 >
-                  {each.name}
+                  {called(each)}
                 </a>
               </li>
             ))}
