@@ -331,8 +331,7 @@ function list(page: Page): Locator {
 
 /**
  * A stage that was not drawn in these tests, in the letters above: narrower
- * than a new one, with a block, a star, and an enemy that a spike keeps where
- * it is.
+ * than a new one, with a block, a star, an enemy and a spike.
  */
 const ORIGINAL = [
   //         1         2
@@ -389,7 +388,7 @@ test.describe("keeping a stage", () => {
     await put(page, "ゴール", [8, 9]);
     // An enemy turns round at a spike. This one stays to the right of it while the stage is read.
     await put(page, "とげ", [12, 9]);
-    await put(page, "てき", [20, 9]);
+    await put(page, "てき", [14, 9]);
     await nameField(page).fill("  のはら  ");
     await keep(page).click();
 
