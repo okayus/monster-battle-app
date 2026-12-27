@@ -2,7 +2,7 @@
  * Which stage is played: the one the address names, as the server has it.
  *
  * What a stage does while it is played is in stage.spec.ts, and how one is
- * made in stage-editor.spec.ts.
+ * made and kept in stage-editor.spec.ts.
  */
 
 import { expect, test } from "@playwright/test";
@@ -80,5 +80,12 @@ test.describe("the stages there are", () => {
     await page.goto("/#/stage");
 
     await expect(list(page).getByRole("alert")).toHaveText("一覧を読み込めなかった（broken）");
+  });
+
+  test("leads from the list to where a stage is made", async ({ page }) => {
+    await page.goto("/#/stage");
+    await list(page).getByRole("link", { name: "ステージエディタ" }).click();
+
+    await expect(page.getByRole("region", { name: "ステージエディタ" })).toBeVisible();
   });
 });

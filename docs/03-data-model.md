@@ -35,6 +35,7 @@
 | `owned_monsters` | id, user_id, species_id, nickname, exp, damage, created_at | 所持モンスター。レベルと HP の列は無い（下の「モンスターとバトル」） |
 | `battles` | id, user_id, monster_id, status, state, created_at, updated_at | バトル。`state` が状態のすべて（JSON）。進行中は 1 体につき 1 つ |
 | `appearances` | user_id, skin_id, part_overrides, colour_overrides, updated_at | **見た目のレシピ**。数十バイト。1 ユーザー 1 行 |
+| `stages` | id, owner_id, name, width, height, tiles, start_x, start_y, goal_x, goal_y, enemies, created_at | 作った面（横スクロール）。`tiles` はますの種類の名前の配列、`enemies` はてきのいるますの配列（どちらも JSON を TEXT で）。書き換えないので、`updated_at` は無い（下の「面」） |
 
 ### スキン
 
@@ -113,6 +114,28 @@
 **最初のマップは API の起動時に種まきする**（`apps/api/src/maps.ts` の `ensureStarterMap()`）。
 管理画面（Step 5）ができるまでマップを作る手段が無いため。行が無いときだけ入れ、あれば触らない。
 管理画面で編集した後は DB の行が正本で、コード内の絵は出発点でしかない。
+
+### 面
+
+横スクロールの面（[docs/05](05-roadmap.md) Step 17）。上から見たマップ（`maps`）とは、別の表。
+
+**ますは、マップのタイルと同じ形。** 種類の名前の平らな配列と、幅と高さ。理由も同じ（上の「マップ」）。種類は、
+あき・じめん・ブロック・ほし・とげの 5 つ（`@mba/core` の `STAGE_TILE_KINDS`）。
+
+**スタートとゴールは列で、てきは配列。** 面に、スタートは 1 つ、ゴールも 1 つ。列にしておくと、2 つある面は書けない。
+てきは 0〜100 体で、持つのは、いるますだけ。向きも、絵も、持たない（歩き出す向きは番号から決まり、絵は決め打ち）。
+表を分けていないのは、面を読むときに、いつも一緒に要るから。てきだけを引くことは無い。
+
+**行は、書き換えない。** 保存するたびに、新しい行（新しい id）ができる。`updated_at` は無い。直すときは、エディタで
+開いて、新しい面として保存する。スキンと同じ。
+
+**見本の面は、行ではない。** API のコードにあり（`apps/api/src/sample-stage.ts`）、決まった id（`sample`）で返す。
+作者がデプロイで変えるものなので、コードと一緒に置く。種まきは「無ければ入れる」なので、見本を直しても、もう入っている
+行は古いまま残る。作った面の id は、サーバが振る UUID なので、見本の id とは重ならない。
+
+**`retired_at` は無い。** 面を外すことは、まだできない（Step 19 で、作品の単位と一緒に考える）。行を消す口も無い。
+
+**通ったものしか入らない。** 保存の前に、`@mba/core` の `checkStage()` を通す。行から読んだ面は、検査し直さない。
 
 ### モンスターとバトル
 

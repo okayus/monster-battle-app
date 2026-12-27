@@ -59,7 +59,7 @@ export function createApp({ db, migrationsApplied, ...sources }: AppDeps) {
   app.route("/api/appearance", appearanceRoutes(runtime));
   app.route("/api/monsters", monsterRoutes(runtime.read));
   app.route("/api/battles", battleRoutes(runtime));
-  app.route("/api/stages", stageRoutes());
+  app.route("/api/stages", stageRoutes(runtime));
 
   // Everything under this prefix goes through one authorization check, which
   // the admin router attaches to itself.

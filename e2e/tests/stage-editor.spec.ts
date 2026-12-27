@@ -1,11 +1,13 @@
 /**
- * The stage editor: a stage painted a square at a time, and tried on the spot.
+ * The stage editor: a stage painted a square at a time, tried on the spot,
+ * and kept.
  *
  * What a press on a square does to a stage, and what it may not do, is for
  * the unit tests of the editor's model to say. These go through the screen:
  * that the brush in hand is the one that paints, that a stroke paints what it
- * crosses, that the view slides and the stage grows, and that what was drawn
- * is what is played when it is tried.
+ * crosses, that the view slides and the stage grows, that what was drawn is
+ * what is played when it is tried, and that what is kept is what was drawn.
+ * What the server refuses to keep is for the tests of the API to say.
  *
  * The editor draws the stage as a run through it begins, so it is read as the
  * stage screen is: off the picture.
@@ -307,6 +309,173 @@ test.describe("the stage editor", () => {
     await expect.poll(() => layout(page)).toEqual(NEW);
     // And it will ask again the next time.
     await expect(really).toHaveCount(0);
+  });
+});
+
+/** The address of a stage that was made. The id the server gave it is at its end. */
+const KEPT = /#\/stages\/([0-9a-f-]{36})$/;
+
+/** The button that keeps the stage, whatever it says at the moment. */
+function keep(page: Page): Locator {
+  return editor(page).getByRole("button", { name: /^保存/ });
+}
+
+function nameField(page: Page): Locator {
+  return editor(page).getByRole("textbox", { name: "なまえ" });
+}
+
+/** The list of stages, under the stage that is shown. */
+function list(page: Page): Locator {
+  return page.getByRole("region", { name: "ステージの一覧" });
+}
+
+/**
+ * A stage that was not drawn in these tests, in the letters above: narrower
+ * than a new one, with a block, a star, and an enemy that a spike keeps where
+ * it is.
+ */
+const ORIGINAL = [
+  //         1         2
+  // 012345678901234567890123
+  "........................", //  0
+  "........................", //  1
+  "........................", //  2
+  "........................", //  3
+  "........................", //  4
+  ".....B..................", //  5
+  "........................", //  6
+  "........*...............", //  7
+  "........................", //  8
+  "..S.........E^.......G..", //  9
+  "########################", // 10
+  "########################", // 11
+];
+
+const KIND_OF: Readonly<Record<string, string>> = {
+  "#": "ground",
+  B: "block",
+  "*": "star",
+  "^": "spike",
+};
+
+/** A stage as it is sent to be kept, from a picture of it. */
+function designOf(name: string, picture: readonly string[]): Record<string, unknown> {
+  const width = picture[0]?.length ?? 0;
+  const letters = picture.flatMap((row) => [...row]);
+  const squareAt = (index: number) => ({ x: index % width, y: Math.floor(index / width) });
+  return {
+    name,
+    width,
+    height: picture.length,
+    tiles: letters.map((letter) => KIND_OF[letter] ?? "empty"),
+    start: squareAt(letters.indexOf("S")),
+    goal: squareAt(letters.indexOf("G")),
+    enemies: letters.flatMap((letter, index) => (letter === "E" ? [squareAt(index)] : [])),
+  };
+}
+
+test.describe("keeping a stage", () => {
+  test.beforeEach(async ({ page, request }) => {
+    failOnPageErrors(page);
+    await wear(request, DEFAULT_LOOK);
+    await page.goto("/#/stage-editor");
+    await expect(editor(page).locator("[data-player] svg rect").first()).toBeAttached();
+  });
+
+  test("keeps the stage as it was drawn, and shows it at an address of its own", async ({
+    page,
+  }) => {
+    await put(page, "ほし", [4, 9]);
+    await put(page, "ゴール", [8, 9]);
+    // An enemy turns round at a spike. This one stays to the right of it while the stage is read.
+    await put(page, "とげ", [12, 9]);
+    await put(page, "てき", [20, 9]);
+    await nameField(page).fill("  のはら  ");
+    await keep(page).click();
+
+    // The address is the stage's own, under the id the server gave it.
+    await expect(page).toHaveURL(KEPT);
+    const id = KEPT.exec(page.url())?.[1] ?? "";
+    // What is on screen came back from the server. It has the squares that were drawn,
+    await expect
+      .poll(async () => (await rows(page, 9, 10)).map((row) => row.slice(0, 13)))
+      .toEqual(["..S.*...G...^"]);
+    // the name without the spaces round it, and the enemy that was put down.
+    await expect(stage(page).locator("[data-view]")).toHaveAccessibleName(
+      "ステージ「のはら」。よこ 32 ます、たて 12 ます。ほし 1 こ、とげ 1 ます、てき 1 ひき",
+    );
+    // And it is in the list, as the stage that is shown.
+    await expect(list(page).locator(`a[href="#/stages/${id}"]`)).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  test("does not keep a stage that has no name, and says what is missing", async ({ page }) => {
+    await nameField(page).fill("   ");
+    await expect(keep(page)).toBeDisabled();
+    await expect(editor(page).locator("[data-blocked]")).toHaveText(
+      "なまえを入れると、保存できる。",
+    );
+
+    await nameField(page).fill("やま");
+    await expect(keep(page)).toBeEnabled();
+    await expect(editor(page).locator("[data-blocked]")).toHaveCount(0);
+  });
+
+  test("says so when the stage could not be kept, and leaves it as it was drawn", async ({
+    page,
+  }) => {
+    await page.route("**/api/stages", (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({ status: 500, json: { error: { kind: "broken" } } })
+        : route.continue(),
+    );
+    await put(page, "ブロック", [5, 5]);
+    await keep(page).click();
+
+    await expect(editor(page).getByRole("alert")).toHaveText("保存できなかった（broken）");
+    // Nothing went anywhere and nothing was lost: the stage is in the editor, and can be sent again.
+    await expect.poll(() => rows(page, 5, 6)).toEqual([".....B.........................."]);
+    await expect(keep(page)).toBeEnabled();
+  });
+
+  test("waits for the answer before the stage can be sent again", async ({ page }) => {
+    // The request is held back until the button has been looked at.
+    let letThrough: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      letThrough = resolve;
+    });
+    await page.route("**/api/stages", async (route) => {
+      if (route.request().method() === "POST") await held;
+      await route.continue();
+    });
+    await keep(page).click();
+
+    await expect(keep(page)).toHaveText("保存中…");
+    await expect(keep(page)).toBeDisabled();
+
+    letThrough();
+    await page.waitForURL(KEPT);
+  });
+
+  test("opens a kept stage in the editor, under its name, as it was kept", async ({
+    page,
+    request,
+  }) => {
+    // Kept through the API and not through the editor: what is opened was not made by what opens it.
+    const made = await request.post("/api/stages", { data: designOf("もとのステージ", ORIGINAL) });
+    if (made.status() !== 201) {
+      throw new Error(`the stage was not kept: ${made.status()} ${await made.text()}`);
+    }
+    const { id } = (await made.json()) as { id: string };
+
+    await page.goto(`/#/stages/${id}`);
+    await page.getByRole("button", { name: "このステージをエディタで開く" }).click();
+
+    await expect(page).toHaveURL(/#\/stage-editor$/);
+    await expect(nameField(page)).toHaveValue("もとのステージ");
+    await expect.poll(() => layout(page)).toEqual(ORIGINAL);
   });
 });
 

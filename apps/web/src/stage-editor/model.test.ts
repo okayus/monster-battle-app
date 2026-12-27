@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { STAGE_LIMITS, STAGE_TILE_KINDS, checkStage, startStage } from "@mba/core";
-import type { Position, Stage, StageTileKind } from "@mba/core";
+import type { Position, Stage, StageDesign, StageTileKind } from "@mba/core";
 
 import { VIEW_TILES } from "../stage/model.js";
 import {
@@ -19,6 +19,7 @@ import {
   strokes,
   toDesign,
   whatIsAt,
+  whyNotKept,
 } from "./model.js";
 import type { Brush, MakeEvent, Making } from "./model.js";
 
@@ -618,6 +619,120 @@ describe("starting anew", () => {
   it("keeps to the room the window has: that is not the stage's", () => {
     const state = after(fresh(), { kind: "fitted", columns: 10 }, ...press("enemy", 7, 9));
     expect(after(state, { kind: "started_anew" })).toEqual({ ...newStage(), across: 10 });
+  });
+});
+
+describe("opening a kept stage", () => {
+  const KIND_OF: Readonly<Record<string, StageTileKind>> = {
+    "#": "ground",
+    B: "block",
+    "*": "star",
+    "^": "spike",
+  };
+
+  /**
+   * A stage as one that was not made here can be: seven squares by four,
+   * narrower than the view, with its enemies in no order.
+   */
+  function hill(): StageDesign {
+    const rows = ["B...*..", ".......", ".....^.", "#######"];
+    return {
+      name: "やま",
+      width: 7,
+      height: 4,
+      tiles: rows.flatMap((row) => [...row].map((letter) => KIND_OF[letter] ?? "empty")),
+      start: { x: 1, y: 2 },
+      goal: { x: 6, y: 2 },
+      enemies: [
+        { x: 3, y: 2 },
+        { x: 2, y: 0 },
+      ],
+    };
+  }
+
+  const HILL = ["B.E.*..", ".......", ".S.E.^G", "#######"];
+
+  it("puts the stage and its name in hand, in place of what was made", () => {
+    const state = after(fresh(), { kind: "named", name: "かわ" }, ...press("enemy", 7, 9), {
+      kind: "widened",
+    });
+    const opened = after(state, { kind: "opened", design: frozen(hill()) });
+    expect(opened.name).toBe("やま");
+    expect(picture(opened.stage)).toEqual(HILL);
+  });
+
+  it("numbers its enemies as they are read, as the ones put down here are", () => {
+    const opened = after(fresh(), { kind: "opened", design: frozen(hill()) });
+    expect(opened.stage.enemies).toEqual([
+      { x: 2, y: 0 },
+      { x: 3, y: 2 },
+    ]);
+  });
+
+  it("leaves behind what came with the stage beside it: an id is not part of a stage", () => {
+    const kept = { id: "a-kept-stage", ...hill() };
+    const opened = after(fresh(), { kind: "opened", design: frozen(kept) });
+    expect(Object.keys(opened.stage).sort()).toEqual(
+      ["enemies", "goal", "height", "start", "tiles", "width"].sort(),
+    );
+    expect(toDesign(opened)).toEqual({ ...hill(), enemies: opened.stage.enemies });
+  });
+
+  it("shows it from its left end, in no more columns than it has, with the brush that was in hand", () => {
+    const state = after(
+      fresh(),
+      { kind: "brush_picked", brush: "star" },
+      { kind: "looked_at", from: 10 },
+    );
+    const opened = after(state, { kind: "opened", design: frozen(hill()) });
+    expect(opened).toMatchObject({ brush: "star", from: 0, across: 7 });
+  });
+
+  it("keeps to the room the window has when the stage is wider than that", () => {
+    const wide = toDesign(after(fresh(), { kind: "widened" }));
+    const state = after(fresh(), { kind: "fitted", columns: 10 }, { kind: "looked_at", from: 20 });
+    const opened = after(state, { kind: "opened", design: frozen(wide) });
+    expect(opened).toMatchObject({ from: 0, across: 10 });
+    expect(opened.stage.width).toBe(NEW_WIDTH + WIDTH_STEP);
+  });
+
+  it("is drawn on like any other, and what comes of it would be kept", () => {
+    const opened = after(
+      fresh(),
+      { kind: "opened", design: frozen(hill()) },
+      ...press("star", 6, 0),
+      ...press("goal", 4, 2),
+      ...press("enemy", 0, 2),
+      { kind: "widened" },
+    );
+    expect(picture(opened.stage).map((row) => row.slice(0, 7))).toEqual([
+      "B.E.*.*",
+      ".......",
+      "ES.EG^.",
+      "#######",
+    ]);
+    expect(opened.stage.width).toBe(7 + WIDTH_STEP);
+    expect(checkStage(toDesign(opened))).toMatchObject({ ok: true });
+  });
+});
+
+describe("whether the stage can be kept", () => {
+  it("can be as soon as it is begun: a new stage has a name, and can be played", () => {
+    expect(whyNotKept(fresh())).toBeNull();
+  });
+
+  it.each(["", "   ", "　"])("cannot be under the name %j: a name has to say something", (name) => {
+    expect(whyNotKept(after(fresh(), { kind: "named", name }))).toBe("bad_name");
+  });
+
+  it("can be again once a name is typed, with spaces round it or not", () => {
+    const state = after(fresh(), { kind: "named", name: "" }, { kind: "named", name: " やま " });
+    expect(whyNotKept(state)).toBeNull();
+  });
+
+  it("says what the server would say of a stage that was not made here", () => {
+    const { stage } = newStage();
+    expect(whyNotKept({ name: "やま", stage: { ...stage, goal: stage.start } })).toBe("bad_goal");
   });
 });
 

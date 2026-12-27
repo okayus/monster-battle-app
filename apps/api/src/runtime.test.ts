@@ -9,6 +9,7 @@ import type {
   Result,
   SaveData,
   SpeciesInput,
+  StageDesign,
 } from "@mba/core";
 import { saves } from "@mba/db";
 import type { Appearance, Parsed, Skin } from "@mba/sprite";
@@ -22,6 +23,7 @@ import { createRuntime, unchanged } from "./runtime.js";
 import type { Decision, Runtime, Sources, World } from "./runtime.js";
 import { savePosition } from "./saves.js";
 import { skinRow } from "./skins.js";
+import { makeStage, stageRow } from "./stages.js";
 import { firstTile, setup, starter } from "./testing.js";
 
 // ---------------------------------------------------------------------------
@@ -169,6 +171,7 @@ describe("what the types refuse", () => {
     drawn: { byHand: Skin; parsed: Parsed<Skin> },
     recipe: Parsed<Appearance>,
     master: { move: MoveInput; species: Checked<SpeciesInput>; unchecked: SpeciesInput },
+    stage: { made: StageDesign; checked: Checked<StageDesign> },
   ): void => {
     // @ts-expect-error — a route is handed `read`, and there is nothing on it to write with
     runtime.read.insert(saves);
@@ -211,7 +214,32 @@ describe("what the types refuse", () => {
     // @ts-expect-error — and looking things up does not make up for a check that was skipped
     const smuggled: Change = { kind: "species_saved", id: "k", input: resolved(master.unchecked) };
 
-    return void [unknown, begun, ended, unparsed, unresolved, unchecked, dangling, kept, smuggled];
+    // @ts-expect-error — a stage becomes a row only if it came out of checkStage
+    stageRow("a-stage", userId, stage.made, THEN);
+    stageRow("a-stage", userId, stage.checked, THEN);
+    const unplayable: Change = {
+      kind: "stage_made",
+      id: "a-stage",
+      ownerId: userId,
+      // @ts-expect-error — and only as a change if it did
+      stage: stage.made,
+    };
+    // @ts-expect-error — whose stage it is cannot be a string that came from somewhere
+    makeStage(world, "local", stage.made);
+    makeStage(world, userId, stage.made);
+
+    return void [
+      unknown,
+      begun,
+      ended,
+      unparsed,
+      unresolved,
+      unchecked,
+      dangling,
+      kept,
+      smuggled,
+      unplayable,
+    ];
   };
 
   it("is checked by tsc, where a directive with nothing to suppress is an error", () => {

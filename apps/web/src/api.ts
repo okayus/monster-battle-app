@@ -19,6 +19,7 @@ import type {
   MonsterView,
   Result,
   SaveData,
+  StageDesign,
   StageSummary,
   TurnOutcome,
   WearableSkin,
@@ -146,6 +147,15 @@ export function fetchStages(): Promise<Result<StageSummary[], ApiError>> {
 /** A stage: its squares, and what is put on it. */
 export function fetchStage(id: string): Promise<Result<KeptStage, ApiError>> {
   return request(`/api/stages/${encodeURIComponent(id)}`);
+}
+
+/** Keeps a stage that was made, as a new stage, and returns the id the server gave it. */
+export function createStage(stage: StageDesign): Promise<Result<{ id: string }, ApiError>> {
+  return request("/api/stages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(stage),
+  });
 }
 
 /**

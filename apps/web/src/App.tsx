@@ -16,6 +16,7 @@
 import { useReducer, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 
+import type { StageDesign } from "@mba/core";
 import type { Skin } from "@mba/sprite";
 
 import { BattleScreen } from "./battle/BattleScreen.js";
@@ -100,6 +101,15 @@ export function App() {
     }
   };
 
+  /**
+   * Opens a kept stage in the stage editor, in place of the one in the
+   * making, and goes there. What is kept of it afterwards is a new stage.
+   */
+  const openStage = (stage: StageDesign) => {
+    tellMaking({ kind: "opened", design: stage });
+    window.location.hash = hrefs.stageEditor;
+  };
+
   return (
     <main style={page}>
       <h1>Monster Battle</h1>
@@ -139,9 +149,20 @@ export function App() {
 
       {route.screen === "monsters" && <MonstersScreen />}
 
-      {route.screen === "stage" && <StageScreen key={route.stageId} id={route.stageId} />}
+      {route.screen === "stage" && (
+        <StageScreen key={route.stageId} id={route.stageId} onOpen={openStage} />
+      )}
 
-      {route.screen === "stageEditor" && <StageEditor state={making} dispatch={tellMaking} />}
+      {route.screen === "stageEditor" && (
+        <StageEditor
+          state={making}
+          dispatch={tellMaking}
+          // As with a skin: the address shows the stage that came back out of the database.
+          onSaved={(id) => {
+            window.location.hash = hrefs.stageOf(id);
+          }}
+        />
+      )}
 
       {route.screen === "look" && <LookScreen />}
 

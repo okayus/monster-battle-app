@@ -16,7 +16,7 @@
 
 import type { Context } from "hono";
 
-import type { MoveError, RetireError } from "@mba/core";
+import type { MoveError, RetireError, StageError } from "@mba/core";
 import type { SkinError } from "@mba/sprite";
 
 import type { LookError } from "./appearance.js";
@@ -36,6 +36,7 @@ export type Refusal =
   | TurnError
   | SkinError
   | LookError
+  | StageError
   | MoveError
   | SpeciesRefusal
   | MapRefusal
@@ -89,6 +90,14 @@ const STATUS = {
   unknown_skin: 400,
   part_does_not_fit: 400,
   unknown_colour: 400,
+
+  // Stages: what `checkStage` refuses beyond a name, a size and a number of
+  // squares, which are below with the master data that is refused for the same.
+  bad_start: 400,
+  bad_goal: 400,
+  too_many_enemies: 400,
+  bad_enemy: 400,
+  duplicate_enemy: 400,
 
   // Master data: the rules it has to satisfy (`checkMove`, `checkSpecies`,
   // `checkMap` in `@mba/core`) …

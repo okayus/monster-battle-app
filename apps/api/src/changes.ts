@@ -27,6 +27,7 @@ import type {
   OngoingBattle,
   SaveData,
   SpeciesInput,
+  StageDesign,
 } from "@mba/core";
 import {
   appearances,
@@ -40,6 +41,7 @@ import {
   skins,
   species,
   speciesMoves,
+  stages,
 } from "@mba/db";
 import type { Tx } from "@mba/db";
 import type { Appearance, Parsed, Skin } from "@mba/sprite";
@@ -48,6 +50,7 @@ import type { UserId } from "./auth.js";
 import { RETIRABLE_TABLES } from "./retirement.js";
 import type { Retirable } from "./retirement.js";
 import { skinRow } from "./skins.js";
+import { stageRow } from "./stages.js";
 
 declare const looked: unique symbol;
 
@@ -95,6 +98,8 @@ export type Change =
   | { kind: "monster_settled"; id: string; exp: number; damage: number }
   /** A player saved a drawing. It is a new skin: skins are never drawn over. */
   | { kind: "skin_drawn"; id: string; ownerId: UserId; skin: Parsed<Skin> }
+  /** A player kept a stage they made. It is a new stage: stages are never drawn over. */
+  | { kind: "stage_made"; id: string; ownerId: UserId; stage: Checked<StageDesign> }
   /** A player chose what to wear: the recipe, replacing the one before. */
   | { kind: "look_chosen"; userId: UserId; appearance: Resolved<Parsed<Appearance>> }
   /** An admin created or replaced a move. A move refers to nothing, so "checked" is all it need be. */
@@ -223,6 +228,11 @@ function apply(tx: Tx, change: Change, now: Date): void {
     case "skin_drawn":
       tx.insert(skins)
         .values(skinRow(change.id, change.ownerId, change.skin, now))
+        .run();
+      return;
+    case "stage_made":
+      tx.insert(stages)
+        .values(stageRow(change.id, change.ownerId, change.stage, now))
         .run();
       return;
     case "look_chosen": {

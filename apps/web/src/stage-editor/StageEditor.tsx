@@ -1,6 +1,6 @@
 /**
- * The stage editor: a stage painted a square at a time, and tried on the spot
- * without being kept.
+ * The stage editor: a stage painted a square at a time, tried on the spot
+ * without being kept, and kept when it is ready.
  *
  * The state lives in the caller, and everything done to it is `made` in
  * `model.ts`. This file decides when to say what happened, and what to draw.
@@ -9,7 +9,8 @@
  * its first frame, by the same `Scene`.
  *
  * Nothing in here is a defence. The editor only makes stages that can be
- * played, so that nobody is told afterwards that theirs cannot.
+ * played, so that nobody is told afterwards that theirs cannot. A stage that
+ * is kept is checked by the server, whatever was drawn here.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -19,7 +20,7 @@ import { STAGE_LIMITS, startStage } from "@mba/core";
 import type { Position, Result } from "@mba/core";
 import type { RenderableSkin } from "@mba/sprite";
 
-import { fetchSkin } from "../api.js";
+import { createStage, fetchSkin } from "../api.js";
 import type { ApiError } from "../api.js";
 import { remember, useSettled } from "../loaded.js";
 import { fetchWornLook } from "../look/load.js";
@@ -41,16 +42,42 @@ import {
   farthest,
   squaresInView,
   strokes,
+  toDesign,
   whatIsAt,
+  whyNotKept,
 } from "./model.js";
 import type { Brush, MakeEvent, Making } from "./model.js";
 
-export function StageEditor({ state, dispatch }: { state: Making; dispatch: Dispatch<MakeEvent> }) {
+type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "failed"; error: ApiError };
+
+export function StageEditor({
+  state,
+  dispatch,
+  onSaved,
+}: {
+  state: Making;
+  dispatch: Dispatch<MakeEvent>;
+  /** The stage was kept, as a new stage under this id. */
+  onSaved: (id: string) => void;
+}) {
   // The two pictures are asked for once, here. Drawing and trying are both handed them.
   const [wearing] = useState(() => remember(fetchWornLook()));
   const [enemyPicture] = useState(() => remember(fetchSkin(ENEMY_SKIN_ID)));
   const [trying, setTrying] = useState(false);
+  // Up here and not with the drawing, so that a stage on its way is still on its way while it is tried.
+  const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const called = state.name.trim() === "" ? "なまえのないステージ" : state.name.trim();
+
+  const onSave = async () => {
+    setSave({ kind: "saving" });
+    const result = await createStage(toDesign(state));
+    if (!result.ok) {
+      setSave({ kind: "failed", error: result.error });
+      return;
+    }
+    setSave({ kind: "idle" });
+    onSaved(result.value.id);
+  };
 
   return (
     <section aria-label="ステージエディタ">
@@ -80,6 +107,8 @@ export function StageEditor({ state, dispatch }: { state: Making; dispatch: Disp
           wearing={wearing}
           enemyPicture={enemyPicture}
           onTry={() => setTrying(true)}
+          save={save}
+          onSave={() => void onSave()}
         />
       )}
     </section>
@@ -173,6 +202,8 @@ function Drawing({
   wearing,
   enemyPicture,
   onTry,
+  save,
+  onSave,
 }: {
   state: Making;
   dispatch: Dispatch<MakeEvent>;
@@ -181,6 +212,8 @@ function Drawing({
   wearing: Promise<Result<WornLook, ApiError>>;
   enemyPicture: Promise<Result<RenderableSkin, ApiError>>;
   onTry: () => void;
+  save: SaveState;
+  onSave: () => void;
 }) {
   const [startingAnew, setStartingAnew] = useState(false);
   const look = useSettled(wearing);
@@ -190,9 +223,12 @@ function Drawing({
   const room = useRef<HTMLDivElement>(null);
   const whole = useRef<HTMLDivElement>(null);
 
-  const { stage, brush, from, across } = state;
+  const { name, stage, brush, from, across } = state;
   // The stage as a run through it begins: nothing taken, nobody moved.
   const world = useMemo(() => startStage(stage), [stage]);
+  // Asked again when the name or the stage changes, and not when the view is slid.
+  const blocked = useMemo(() => whyNotKept({ name, stage }), [name, stage]);
+  const canSave = blocked === null && save.kind !== "saving";
 
   // How many columns fit is the page's to say. It changes with the window,
   // and a square changes size with the text.
@@ -343,6 +379,9 @@ function Drawing({
         <button type="button" onClick={onTry}>
           ためす
         </button>
+        <button type="button" disabled={!canSave} onClick={onSave}>
+          {save.kind === "saving" ? "保存中…" : "保存"}
+        </button>
         {startingAnew ? (
           <>
             <button
@@ -365,6 +404,12 @@ function Drawing({
         )}
       </div>
 
+      {save.kind === "failed" && <p role="alert">保存できなかった（{save.error.kind}）</p>}
+      {blocked === "bad_name" && <p data-blocked>なまえを入れると、保存できる。</p>}
+      {blocked !== null && blocked !== "bad_name" && (
+        <p role="alert">このステージは保存できない（{blocked}）</p>
+      )}
+
       <p>
         ふでを選んで、ますを押す。じめん・ブロック・ほし・とげ・けすは、押したままなぞると、続けてぬれる。
       </p>
@@ -377,6 +422,9 @@ function Drawing({
         れつずつ変える。スタートかゴールが右のはしにあると、せばめられない。
       </p>
       <p>「ためす」で、保存せずに、その場で遊べる。</p>
+      <p>
+        「保存」で、ステージの一覧に入る。保存したステージは、変わらない。直すときは、ステージの画面からエディタで開いて、新しいステージとして保存する。
+      </p>
     </>
   );
 }

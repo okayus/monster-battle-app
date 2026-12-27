@@ -23,7 +23,7 @@ import { memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { CSSProperties, Dispatch } from "react";
 
 import { STAGE_HEARTS } from "@mba/core";
-import type { Result, Stage, StageStatus, StageSummary } from "@mba/core";
+import type { KeptStage, Result, Stage, StageStatus, StageSummary } from "@mba/core";
 import type { RenderableSkin } from "@mba/sprite";
 
 import { fetchSkin, fetchStage, fetchStages } from "../api.js";
@@ -56,7 +56,14 @@ export const ENEMY_SKIN_ID = "species-moss";
  * The caller keys this by `id`, so another stage is a fresh mount with
  * requests of its own, and a run that starts at the stage's start.
  */
-export function StageScreen({ id }: { id: string }) {
+export function StageScreen({
+  id,
+  onOpen,
+}: {
+  id: string;
+  /** The stage that is shown is to be opened in the stage editor. */
+  onOpen: (stage: KeptStage) => void;
+}) {
   // Everything the screen shows is asked for here, side by side. Playing
   // waits for the stage. As on the map, it does not wait for the pictures.
   const [stage] = useState(() => fetchStage(id));
@@ -75,13 +82,22 @@ export function StageScreen({ id }: { id: string }) {
         )}
       >
         {(kept) => (
-          <StageView
-            stage={kept}
-            title={kept.name}
-            about={describeStage(kept)}
-            wearing={wearing}
-            enemyPicture={enemyPicture}
-          />
+          <>
+            <StageView
+              stage={kept}
+              title={kept.name}
+              about={describeStage(kept)}
+              wearing={wearing}
+              enemyPicture={enemyPicture}
+            />
+            <p>
+              {/* What is played is what is drawn on: a stage has no other form to ask for. */}
+              <button type="button" onClick={() => onOpen(kept)}>
+                このステージをエディタで開く
+              </button>
+            </p>
+            <p>開くと、いまエディタにあるステージは置きかわる。保存すると新しいステージになる。</p>
+          </>
         )}
       </Loaded>
       <StageList from={stages} showing={id} />
@@ -124,6 +140,9 @@ function StageList({
           </ul>
         )}
       </Loaded>
+      <p>
+        ステージは、<a href={hrefs.stageEditor}>ステージエディタ</a>で作れる。
+      </p>
     </section>
   );
 }

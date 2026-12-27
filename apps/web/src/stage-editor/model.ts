@@ -13,8 +13,8 @@
  * an enemy. Putting one there takes away what was there before.
  */
 
-import { STAGE_LIMITS, startSquares } from "@mba/core";
-import type { Position, Stage, StageDesign, StageTileKind } from "@mba/core";
+import { STAGE_LIMITS, checkStage, startSquares } from "@mba/core";
+import type { Position, Stage, StageDesign, StageError, StageTileKind } from "@mba/core";
 
 import { VIEW_TILES, widestView } from "../stage/model.js";
 
@@ -228,7 +228,9 @@ export type MakeEvent =
   | { kind: "fitted"; columns: number }
   | { kind: "widened" }
   | { kind: "narrowed" }
-  | { kind: "started_anew" };
+  | { kind: "started_anew" }
+  /** A stage that was kept was opened, to be drawn on in place of the one in hand. */
+  | { kind: "opened"; design: StageDesign };
 
 /**
  * The next state. When nothing changes it is the state it was given, the very
@@ -280,6 +282,23 @@ export function made(state: Making, event: MakeEvent): Making {
     case "started_anew":
       // The window is the size it was.
       return { ...newStage(), across: state.across };
+    case "opened": {
+      // Field by field: what comes with a kept stage beside the stage, its id for one, stays behind.
+      const { design } = event;
+      const stage: Stage = {
+        width: design.width,
+        height: design.height,
+        tiles: design.tiles,
+        start: design.start,
+        goal: design.goal,
+        // A stage need not have been made here, and its enemies can be in any order.
+        enemies: inReadingOrder(design.enemies),
+      };
+      // The brush in hand stays in hand. The view is on the stage, from its left end:
+      // a stage that was not made here can be narrower than the one before.
+      const across = Math.min(state.across, widestView(stage));
+      return { ...state, name: design.name, stage, from: 0, across };
+    }
   }
 }
 
@@ -315,6 +334,17 @@ export function squaresInView({
     for (let x = from; x < from + across; x++) squares.push({ x, y });
   }
   return squares;
+}
+
+/**
+ * Why the stage cannot be kept as it is, or null when it can. What is drawn
+ * here can always be played, so what is missing is a name: none has to be
+ * typed while the stage is drawn. The rules are the ones the server checks
+ * by, and the server's check is the one that counts.
+ */
+export function whyNotKept(state: Pick<Making, "name" | "stage">): StageError["kind"] | null {
+  const checked = checkStage(toDesign(state));
+  return checked.ok ? null : checked.error.kind;
 }
 
 /** The stage as it would be sent to be kept, under its name without the spaces round it. */
