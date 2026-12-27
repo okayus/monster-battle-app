@@ -387,7 +387,10 @@ export function StageView({
       // for the stage's own buttons: a key does what they do.
       const on = event.target;
       const presses = event.code === "Space" || event.code === "Enter";
-      if (presses && on instanceof HTMLButtonElement && !("pad" in on.dataset)) return;
+      if (presses && on instanceof HTMLButtonElement && !("pad" in on.dataset)) {
+        if (event.code === "Space") dispatch({ kind: "held", by: event.code });
+        return;
+      }
       if (event.code === "Enter" && on instanceof HTMLAnchorElement) return;
       event.preventDefault(); // otherwise the arrows and the space bar scroll the page
       dispatch({ kind: "held", by: event.code });
