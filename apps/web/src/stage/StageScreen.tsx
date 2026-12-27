@@ -223,17 +223,23 @@ const ENDINGS: Record<StageStatus, string> = {
 
 const pads: CSSProperties = {
   display: "flex",
+  // Where there is no room for the four of them side by side, the thumb's two go under the others.
+  flexWrap: "wrap",
   justifyContent: "space-between",
-  gap: "1rem",
+  gap: "0.5rem 1rem",
   margin: "0.75rem 0",
   maxWidth: "100%",
 };
 
 const sideBySide: CSSProperties = { display: "flex", gap: "0.5rem" };
 
+/** The two on the right, and still on the right when they are under the others. */
+const onTheRight: CSSProperties = { ...sideBySide, marginLeft: "auto" };
+
 const pad: CSSProperties = {
   minWidth: "4rem",
   height: "4rem",
+  padding: "0 0.125rem",
   fontSize: "1.25rem",
   // A finger that rests on a button holds it down. It does not scroll the
   // page, zoom it, or select the label.
@@ -291,7 +297,7 @@ const Buttons = memo(function Buttons({
         {button("left", "左へ", "←")}
         {button("right", "右へ", "→")}
       </div>
-      <div style={sideBySide}>
+      <div style={onTheRight}>
         {talk !== null && (
           <button
             type="button"

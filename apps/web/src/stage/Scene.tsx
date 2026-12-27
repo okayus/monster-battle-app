@@ -343,6 +343,9 @@ const callout: CSSProperties = {
   lineHeight: "1.25rem",
 };
 
+/** The same with nobody near. It keeps its place, so going past the friend puts nothing in and takes nothing out. */
+const unseen: CSSProperties = { ...callout, visibility: "hidden" };
+
 /** The friend's picture. Remembered: it has one pose, and it does not play. */
 const FriendPicture = memo(function FriendPicture({ skin }: { skin: RenderableSkin }) {
   return <Sprite skin={skin} colours={FRIEND_COLOURS} />;
@@ -372,11 +375,11 @@ const Friend = memo(function Friend({
 }) {
   const place = friendPlace(friend);
   // In the picture, and so not said to a screen reader: the button that talks says the same.
-  const mark = within ? (
-    <div data-within-reach style={callout}>
+  const mark = (
+    <div data-callout style={within ? callout : unseen}>
       …
     </div>
-  ) : null;
+  );
 
   if (picture === null) {
     const box = boxOf(place);
