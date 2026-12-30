@@ -16,11 +16,13 @@ import type { Page } from "@playwright/test";
 
 import {
   DEFAULT_LOOK,
+  closeAndOpen,
   drawBars,
   drawPerson,
   drawStrokes,
   failOnPageErrors,
   framesOf,
+  keepNothing,
   keepPicture,
   setRetired,
   swingsIn,
@@ -482,6 +484,46 @@ test.describe("the work editor", () => {
     await page.goBack();
     await expect(workEditor(page).getByLabel("なまえ").first()).toHaveValue("つくりかけ");
     await expect(order(page)).toHaveText([HILL]);
+  });
+
+  test("is there when the page is opened again, and is kept as it was put together", async ({
+    page,
+    request,
+  }) => {
+    const beast = await drawStrokes(request, `とちゅう-${RUN}`, [{ id: "b", hex: "#8a4fbf" }]);
+    // The drawings were asked for as the editor opened, before this one was there.
+    await page.reload();
+    const name = `とちゅう-${RUN}`;
+    await workEditor(page).getByLabel("なまえ").first().fill(name);
+    await draw(page, "てき", beast);
+    await castOf(page, "ともだち").getByLabel("なまえ").fill("はかせ");
+    await adding(page, RIVER).click();
+    await adding(page, HILL).click();
+    await expect(order(page)).toHaveText([RIVER, HILL]);
+
+    await closeAndOpen(page);
+    await expect(order(page)).toHaveText([RIVER, HILL]);
+    await expect(workEditor(page).getByLabel("なまえ").first()).toHaveValue(name);
+    await keepWork(page).click();
+    await expect(page).toHaveURL(/#\/works\/[0-9a-f-]{36}$/);
+    const id = page.url().split("/").at(-1) ?? "";
+    const kept = await request.get(`/api/works/${id}`);
+    expect(await kept.json()).toMatchObject({
+      name,
+      cast: { skins: { enemy: beast }, names: { friend: "はかせ" } },
+      stages: [{ id: river }, { id: hill }],
+    });
+  });
+
+  test("opens, and says the work is not kept, in a browser that keeps nothing", async ({
+    page,
+  }) => {
+    await keepNothing(page);
+    await page.reload();
+    await adding(page, HILL).click();
+    await expect(workEditor(page).getByRole("alert")).toHaveText(
+      "このブラウザは、いまのさくひんを覚えておけない。ページを閉じると、残らない。",
+    );
   });
 
   test("says so when the work could not be kept, and leaves it as it was", async ({ page }) => {

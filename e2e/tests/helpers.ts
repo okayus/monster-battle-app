@@ -175,6 +175,34 @@ export async function drawWithPen(
 }
 
 /**
+ * Waits until an editor has had the browser keep what is in hand. It does that
+ * in an effect, after a change. A frame and a task later, every effect of the
+ * change before has run.
+ */
+export async function settled(page: Page): Promise<void> {
+  await page.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))),
+  );
+}
+
+/** Loads the page again, as for someone who closed it and came back. */
+export async function closeAndOpen(page: Page): Promise<void> {
+  await settled(page);
+  await page.reload();
+}
+
+/** Has the browser keep nothing for the page, from the next time it is loaded on. */
+export async function keepNothing(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get: () => {
+        throw new DOMException("denied", "SecurityError");
+      },
+    });
+  });
+}
+
+/**
  * Fails the test if the page throws while it runs: an exception nobody caught,
  * which the app would otherwise swallow and the test would never see.
  */

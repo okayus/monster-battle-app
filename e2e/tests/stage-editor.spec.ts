@@ -18,7 +18,16 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
 import { KEPT, brush, editor, keep, put, rows, square, squares } from "./editor-helpers.js";
-import { DEFAULT_LOOK, failOnPageErrors, keepPicture, stroke, wear } from "./helpers.js";
+import {
+  DEFAULT_LOOK,
+  closeAndOpen,
+  failOnPageErrors,
+  keepNothing,
+  keepPicture,
+  settled,
+  stroke,
+  wear,
+} from "./helpers.js";
 import { designOf, layout, seen, stage } from "./stage-helpers.js";
 
 /**
@@ -256,6 +265,86 @@ test.describe("the stage editor", () => {
     await screens.getByRole("link", { name: "ステージエディタ" }).click();
 
     await expect.poll(() => rows(page, 5, 6)).toEqual([".....B.........................."]);
+  });
+
+  test("is there when the page is opened again: the stage, its name, the brush and the view", async ({
+    page,
+  }) => {
+    await put(page, "ブロック", [5, 5]);
+    await put(page, "てき", [9, 9]);
+    await editor(page).getByRole("button", { name: "ひろげる" }).click();
+    await nameField(page).fill("  まだ途中");
+    const drawn = await layout(page);
+    const view = await editor(page).locator("[data-columns]").textContent();
+    expect(view).toBe("25〜40 れつめ");
+
+    await closeAndOpen(page);
+    await expect(nameField(page)).toHaveValue("  まだ途中");
+    await expect(brush(page, "てき")).toHaveAttribute("aria-pressed", "true");
+    await expect(editor(page).locator("[data-columns]")).toHaveText(view ?? "");
+    await expect.poll(() => layout(page)).toEqual(drawn);
+  });
+
+  test("opens on what the browser kept only if that can be played", async ({ page }) => {
+    /** Has the browser keep a stage as the editor does, with the run starting on this row. */
+    const keepStarting = async (row: number): Promise<string> => {
+      const [width, height] = [16, 6];
+      const stage = {
+        width,
+        height,
+        tiles: Array.from({ length: width * height }, (_, at) =>
+          at < width * (height - 1) ? "empty" : "ground",
+        ),
+        start: { x: 1, y: row },
+        goal: { x: 14, y: 4 },
+        enemies: [],
+      };
+      const text = JSON.stringify({ name: "とっておいた", stage });
+      await page.evaluate((kept) => window.localStorage.setItem("mba:stage-draft", kept), text);
+      return text;
+    };
+    await keepStarting(4);
+    await page.reload();
+    await expect(nameField(page)).toHaveValue("とっておいた");
+    await expect.poll(async () => (await layout(page)).length).toBe(6);
+
+    // The same with the start in the ground. Whoever played it would never move.
+    const text = await keepStarting(5);
+    await page.reload();
+    await expect(nameField(page)).toHaveValue("あたらしいステージ");
+    // Nothing was drawn, so nothing is written over it.
+    await settled(page);
+    expect(await page.evaluate(() => window.localStorage.getItem("mba:stage-draft"))).toBe(text);
+  });
+
+  test("writes nothing over what another tab has kept, in a tab where nothing was drawn", async ({
+    page,
+    context,
+  }) => {
+    await put(page, "ブロック", [5, 5]);
+    const other = await context.newPage();
+    await other.goto("/#/stage-editor");
+    await expect(square(other, 5, 5)).toHaveAccessibleName(/ブロック/);
+    await put(page, "ブロック", [6, 5]);
+    // It is measured again, and has as much of the same stage to show as there is room for.
+    const across = await columns(other);
+    await other.setViewportSize({ width: NARROW, height: 800 });
+    await expect.poll(() => columns(other)).toBeLessThan(across);
+
+    await closeAndOpen(other);
+    await expect(square(other, 5, 5)).toHaveAccessibleName(/ブロック/);
+    await expect(square(other, 6, 5)).toHaveAccessibleName(/ブロック/);
+  });
+
+  test("opens, and says the stage is not kept, in a browser that keeps nothing", async ({
+    page,
+  }) => {
+    await keepNothing(page);
+    await page.reload();
+    await put(page, "ブロック", [5, 5]);
+    await expect(editor(page).getByRole("alert")).toHaveText(
+      "このブラウザは、いまのステージを覚えておけない。ページを閉じると、残らない。",
+    );
   });
 
   test("starts anew only when it is asked twice", async ({ page }) => {

@@ -172,18 +172,19 @@ test("a browser that names somebody who is not there is asked again", async ({
   });
 });
 
-test("somebody else takes over once it was asked twice, and nothing unsaved goes along", async ({
+test("somebody else takes over once it was asked twice, and what is unsaved waits for whoever made it", async ({
   page,
   request,
 }) => {
   const name = `りん${RUN}`;
   await add(request, name);
+  const mine = (await everybody(request)).people.find((each) => each.id === FIRST)?.name ?? "";
   await page.goto("/#/stage-editor");
   await put(page, "ブロック", [5, 5]);
   await expect(square(page, 5, 5)).toHaveAccessibleName(/ブロック/);
 
   await whoPlays(page).click();
-  await expect(people(page)).toContainText("保存していないステージ");
+  await expect(people(page)).toContainText("人ごとに、このブラウザに残る。");
   await named(page, name).click();
   await people(page).getByRole("button", { name: "やめる" }).click();
   await expect(whoPlays(page)).not.toHaveText(`つかう人: ${name}`);
@@ -193,6 +194,10 @@ test("somebody else takes over once it was asked twice, and nothing unsaved goes
   await become(page, name);
   await page.getByRole("navigation").getByRole("link", { name: "ステージエディタ" }).click();
   await expect(square(page, 5, 5)).not.toHaveAccessibleName(/ブロック/);
+
+  await become(page, mine);
+  await page.getByRole("navigation").getByRole("link", { name: "ステージエディタ" }).click();
+  await expect(square(page, 5, 5)).toHaveAccessibleName(/ブロック/);
 });
 
 test("each has a drawing in progress and a look of their own", async ({

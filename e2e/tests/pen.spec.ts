@@ -20,6 +20,7 @@ import {
   RIG_SLOTS,
   arena,
   changesIn,
+  closeAndOpen,
   closeArenas,
   drawBars,
   drawLines,
@@ -28,6 +29,7 @@ import {
   dressSpecies,
   failOnPageErrors,
   framesOf,
+  keepNothing,
   matrixIn,
   rest,
   standAt,
@@ -254,17 +256,9 @@ function linesToTheBrim(): Line[] {
   return lines;
 }
 
-/**
- * Loads the page again, as for someone who closed it and came back.
- *
- * The editor has the browser keep the drawing in an effect, after a change.
- * A frame and a task later, every effect of the change before has run.
- */
+/** Loads the page again, and waits for the editor. */
 async function reopen(page: Page): Promise<void> {
-  await page.evaluate(
-    () => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))),
-  );
-  await page.reload();
+  await closeAndOpen(page);
   await sheet(page).waitFor();
 }
 
@@ -815,13 +809,7 @@ test.describe("the pen editor", () => {
   test("opens, and says the drawing is not kept, in a browser that keeps nothing", async ({
     page,
   }) => {
-    await page.addInitScript(() => {
-      Object.defineProperty(window, "localStorage", {
-        get: () => {
-          throw new DOMException("denied", "SecurityError");
-        },
-      });
-    });
+    await keepNothing(page);
     await page.reload();
     await sheet(page).waitFor();
 
