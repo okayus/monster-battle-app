@@ -124,9 +124,11 @@ export interface Play {
   /** What is holding a control down right now, in the order it went down. */
   held: readonly string[];
   /**
-   * What is down and holds nothing: it was down when a talk began, or went
-   * down while one went on. It is the talk's until it is let go, so a key
-   * that ends a talk does not also jump.
+   * What is down and holds nothing until it is let go. It was down when a talk
+   * began, or went down while one went on, and is the talk's: a key that ends
+   * a talk does not also jump. Or it was down when the player fell out of the
+   * stage and was put back: held through, it would take them over the same
+   * edge again before they had seen where they were.
    */
   spent: readonly string[];
   /** What the friend says, laid out to be read. Nothing, on a stage with no friend. */
@@ -172,6 +174,8 @@ export type PlayEvent =
   /** A key or a button went down. */
   | { kind: "held"; by: string }
   | { kind: "let_go"; by: string }
+  /** A finger slid off one button onto another, without coming up in between. */
+  | { kind: "slid"; from: string; to: string }
   /** The window lost the keyboard: whatever is let go from now on, nobody will say so. */
   | { kind: "all_let_go" }
   | { kind: "started_over" }
@@ -194,6 +198,15 @@ const STEP_MS = STAGE_STEP_SECONDS * 1000;
  */
 export const LONGEST_FRAME_MS = 100;
 
+/**
+ * Whether a step ended with the player put back on the stage, having fallen
+ * out of it. It takes a heart, as everything that hurts does. The rest throws
+ * the player as well, and leaves them stunned.
+ */
+function wasPutBack(before: AnyStageWorld, after: AnyStageWorld): boolean {
+  return after.status === "playing" && after.hearts < before.hearts && after.player.stunned === 0;
+}
+
 /** The state after as many steps as the time since the last frame is worth. */
 function stepped(state: Play, atMs: number): Play {
   // The first frame has nothing before it to measure from. And while the two
@@ -201,15 +214,20 @@ function stepped(state: Play, atMs: number): Play {
   if (state.frameMs === null || state.talk !== null) return { ...state, frameMs: atMs };
 
   const passed = Math.min(Math.max(atMs - state.frameMs, 0), LONGEST_FRAME_MS);
-  const input = inputOf(state.held);
-  let world = state.world;
+  let { world, held, spent } = state;
   let owedMs = state.owedMs + passed;
   while (owedMs >= STEP_MS && world.status === "playing") {
-    world = stepStage(world, input, state.stage);
+    const next = stepStage(world, inputOf(held), state.stage);
+    if (held.length > 0 && wasPutBack(world, next)) {
+      spent = [...spent, ...held];
+      held = [];
+    }
+    world = next;
     owedMs -= STEP_MS;
   }
   // A run that is over, cleared or lost, owes nothing: started again, it starts from a whole step.
-  return { ...state, world, owedMs: world.status === "playing" ? owedMs : 0, frameMs: atMs };
+  if (world.status !== "playing") owedMs = 0;
+  return { ...state, world, held, spent, owedMs, frameMs: atMs };
 }
 
 /** How near the friend the player has to be to talk to them, in tiles: across, and up or down. */
@@ -292,6 +310,23 @@ function picked(state: Play, by: -1 | 1): Play {
   return choice === talk.choice ? state : { ...state, talk: { ...talk, choice } };
 }
 
+/**
+ * What a finger that slid from one button onto another does: it lets go of the
+ * one and holds the other, as if it had come up in between. While the two talk
+ * it is still the talk's, which hears a finger once and not for every button
+ * it passes over.
+ */
+function slid(state: Play, from: string, to: string): Play {
+  if (!state.held.includes(from) && !state.spent.includes(from)) return state;
+  const others = (down: readonly string[]) =>
+    down.filter((holder) => holder !== from && holder !== to);
+  const held = others(state.held);
+  const spent = others(state.spent);
+  return state.talk === null
+    ? { ...state, held: [...held, to], spent }
+    : { ...state, held, spent: [...spent, to] };
+}
+
 /** What a key or a button that has just gone down does. */
 function pressed(state: Play, by: string): Play {
   // A key that repeats while it is down is not news, whoever it is down for.
@@ -339,6 +374,8 @@ export function play(state: Play, event: PlayEvent): Play {
         spent: state.spent.filter((holder) => holder !== by),
       };
     }
+    case "slid":
+      return slid(state, event.from, event.to);
     case "all_let_go":
       if (state.held.length === 0 && state.spent.length === 0) return state;
       return { ...state, held: [], spent: [] };

@@ -22,7 +22,7 @@
  */
 
 import { memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { CSSProperties, Dispatch } from "react";
+import type { CSSProperties, Dispatch, PointerEvent } from "react";
 
 import { STAGE_HEARTS, hasKey } from "@mba/core";
 import type { KeptStage, Listed, Result, Stage, StageStatus, TalkFlag } from "@mba/core";
@@ -237,10 +237,22 @@ const pad: CSSProperties = {
 /** The button that talks, while there is nobody within reach to talk to. */
 const dim: CSSProperties = { ...pad, opacity: 0.45 };
 
+/** The button that is held down at a place in the window, or null where there is none. */
+function controlAt(x: number, y: number): Control | null {
+  const button = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-pad]");
+  const control = button?.dataset.pad;
+  return control === "left" || control === "right" || control === "jump" ? control : null;
+}
+
 /**
  * The buttons on screen, under the view and as wide as it: each is held down
  * for as long as a finger or the mouse is down on it. Remembered, so that
  * they are not put together again for every frame.
+ *
+ * A thumb goes from left to right without coming up. The browser goes on
+ * telling the button it went down on of every move it makes, and never tells
+ * the one it slides onto. So it is looked up which button it is over. Over
+ * none of them, it holds the one it was on last: a thumb wanders off a little.
  *
  * The one that talks is pressed, not held, and is there on a stage that has
  * a friend. It is dim while nobody is within reach, and not turned off: a
@@ -257,19 +269,39 @@ const Buttons = memo(function Buttons({
   /** Whether a talk could begin now, or null on a stage with nobody to talk to. */
   talk: boolean | null;
 }) {
+  /** The button each finger that is down is on, by the number the browser gives the finger. */
+  const fingers = useRef(new Map<number, Control>());
+
+  const slide = (event: PointerEvent) => {
+    const from = fingers.current.get(event.pointerId);
+    const to = controlAt(event.clientX, event.clientY);
+    if (from === undefined || to === null || to === from) return;
+    fingers.current.set(event.pointerId, to);
+    dispatch({ kind: "slid", from: BUTTONS[from], to: BUTTONS[to] });
+  };
+  const letGo = (event: PointerEvent) => {
+    const control = fingers.current.get(event.pointerId);
+    if (control === undefined) return;
+    fingers.current.delete(event.pointerId);
+    dispatch({ kind: "let_go", by: BUTTONS[control] });
+  };
+
   const button = (control: Control, label: string, face: string) => {
-    const by = BUTTONS[control];
-    const letGo = () => dispatch({ kind: "let_go", by });
     return (
       <button
         type="button"
         data-pad={control}
         aria-label={label}
         style={pad}
-        onPointerDown={() => dispatch({ kind: "held", by })}
+        onPointerDown={(event) => {
+          fingers.current.set(event.pointerId, control);
+          dispatch({ kind: "held", by: BUTTONS[control] });
+        }}
+        onPointerMove={slide}
         onPointerUp={letGo}
         onPointerCancel={letGo}
         // A mouse that leaves with its button down lets go somewhere else, where nobody is listening.
+        // A finger does not leave the button it went down on, wherever it goes, until it comes up.
         onPointerLeave={letGo}
         // A long press is a hold, and not a request for a menu.
         onContextMenu={(event) => event.preventDefault()}
@@ -315,6 +347,9 @@ export interface Onward {
 
 const NOTHING_YET: readonly TalkFlag[] = [];
 
+/** The view and the buttons. Scrolled to, they stop a little short of the window's edge. */
+const playedWith: CSSProperties = { scrollMarginBlock: "0.75rem" };
+
 /**
  * A stage being played, from its start. Whoever puts this on the page says
  * which stage, and who is in it.
@@ -344,6 +379,15 @@ export function StageView({
   const hasDoors = useMemo(() => stage.tiles.includes("door"), [stage]);
   const view = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
+  const board = useRef<HTMLDivElement>(null);
+
+  // A stage is played with the view and the buttons under it, and in a window
+  // no taller than a tablet on its side the buttons are below its bottom edge.
+  // The page is scrolled as far as it takes to have both in it, and no further.
+  useEffect(() => {
+    // Not returned: some browsers answer with a promise, which React would call to clean up after.
+    board.current?.scrollIntoView({ block: "nearest" });
+  }, []);
 
   // The clock. Each frame the browser is about to draw is one event, with the
   // time the browser gives it; how far the world moves for it is the model's.
@@ -407,40 +451,42 @@ export function StageView({
     <section aria-label="ステージ">
       <h2>{title}</h2>
 
-      {/* The view starts at the left edge of this, so the tally is over its corner. */}
-      <div style={{ position: "relative" }}>
-        <Scene
-          stage={stage}
-          world={state.world}
-          camera={cameraOf(player, stage, state.viewTiles)}
-          across={widestView(stage)}
-          about={about}
-          pictures={pictures}
-          within={within}
-          talking={state.talk !== null}
-          nowMs={state.frameMs ?? 0}
-          view={view}
-          inside={world}
-        />
-        <Tally
-          hearts={state.world.hearts}
-          taken={state.world.taken.length}
-          stars={stars}
-          keyed={hasKey(state.world)}
-        />
-        <Balloon
-          talk={state.talk}
-          names={cast.names}
+      <div ref={board} style={playedWith}>
+        {/* The view starts at the left edge of this, so the tally is over its corner. */}
+        <div style={{ position: "relative" }}>
+          <Scene
+            stage={stage}
+            world={state.world}
+            camera={cameraOf(player, stage, state.viewTiles)}
+            across={widestView(stage)}
+            about={about}
+            pictures={pictures}
+            within={within}
+            talking={state.talk !== null}
+            nowMs={state.frameMs ?? 0}
+            view={view}
+            inside={world}
+          />
+          <Tally
+            hearts={state.world.hearts}
+            taken={state.world.taken.length}
+            stars={stars}
+            keyed={hasKey(state.world)}
+          />
+          <Balloon
+            talk={state.talk}
+            names={cast.names}
+            across={widestView(stage)}
+            dispatch={dispatch}
+          />
+        </div>
+
+        <Buttons
           across={widestView(stage)}
           dispatch={dispatch}
+          talk={stage.friend === undefined ? null : within}
         />
       </div>
-
-      <Buttons
-        across={widestView(stage)}
-        dispatch={dispatch}
-        talk={stage.friend === undefined ? null : within}
-      />
 
       <p>
         <span role="status">{ending}</span>{" "}
@@ -461,7 +507,7 @@ export function StageView({
       <p>画面のボタンでも遊べる。ほしは、ふれると取れる。てきは、上から踏むと消える。</p>
       <p>
         てきに横から当たるか、とげにふれるか、穴に落ちると、ハートが 1
-        つ減る。穴からは、落ちる前にいた足場に戻る。ハートが無くなると、やりなおし。
+        つ減る。穴からは、落ちる前にいた足場に戻る。また走るには、押しなおす。ハートが無くなると、やりなおし。
       </p>
       {stage.friend !== undefined && (
         <p data-how-to-talk>
