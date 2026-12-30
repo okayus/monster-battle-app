@@ -51,6 +51,27 @@ test.describe("the map", () => {
     }
   });
 
+  test("shows the whole map in a window narrower than it is, with every tile still square", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const box = async (selector: string) => {
+      const found = await map(page).locator(selector).first().boundingBox();
+      if (found === null) throw new Error(`${selector} is not on the page`);
+      return found;
+    };
+    await expect
+      .poll(async () => {
+        const { x, width } = await box('[role="img"]');
+        return x >= 0 && x + width <= 390;
+      })
+      .toBe(true);
+    const tile = await box("[data-tile]");
+    expect(tile.height).toBeCloseTo(tile.width, 1);
+    // The player is as big as the tile they stand on, and not as they were in a wide window.
+    expect((await box("[data-player]")).width).toBeCloseTo(tile.width, 1);
+  });
+
   test("walks with the arrow keys", async ({ page }) => {
     await page.keyboard.press("ArrowRight");
     await expectAt(page, 3, 1);

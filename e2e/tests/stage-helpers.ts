@@ -305,6 +305,11 @@ export async function playUntil(page: Page, done: (now: Seen) => boolean): Promi
     }
     before = now;
     now = await seen(page);
+    // Put back out of a pit, they stand until the key goes down again.
+    if (now.hearts < before.hearts) {
+      await page.keyboard.up("ArrowRight");
+      await page.keyboard.down("ArrowRight");
+    }
   }
   if (jumping) await page.keyboard.up("Space");
   return now;

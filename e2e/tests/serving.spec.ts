@@ -25,13 +25,27 @@ test.describe("one origin", () => {
     });
   }
 
+  for (const [path, icon] of [
+    ["/", "/favicon.svg"],
+    ["/admin/", "/admin/favicon.svg"],
+  ] as const) {
+    test(`serves the icon the page at ${path} says it has`, async ({ page, request }) => {
+      await page.goto(path);
+      // A browser without a window never asks for it. So the test does.
+      const href = await page
+        .locator('link[rel="icon"]')
+        .evaluate((link) => (link as HTMLLinkElement).href);
+      expect(new URL(href).pathname).toBe(icon);
+      const answer = await request.get(href);
+      expect(answer.status()).toBe(200);
+      expect(answer.headers()["content-type"]).toContain("image/svg+xml");
+    });
+  }
+
   test("answers every request a page makes", async ({ page }) => {
     const failed: string[] = [];
     page.on("response", (response) => {
-      // A favicon is the one thing neither app ships.
-      if (response.status() >= 400 && !response.url().endsWith("/favicon.ico")) {
-        failed.push(`${response.status()} ${response.url()}`);
-      }
+      if (response.status() >= 400) failed.push(`${response.status()} ${response.url()}`);
     });
 
     await page.goto("/");

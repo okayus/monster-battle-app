@@ -331,6 +331,16 @@ test.describe("the pen editor", () => {
     await expect(saveButton(page)).toBeDisabled();
   });
 
+  test("has a sheet as large for a monster as for a person", async ({ page }) => {
+    const wide = async () => (await sheet(page).boundingBox())?.width ?? 0;
+    const forAPerson = await wide();
+    expect(forAPerson).toBeGreaterThan(400);
+    // It has fewer parts, and so a shorter row of buttons over the sheet.
+    await choice(page, "かたち", "いきもの").click();
+    await expect(partButtons(page)).toHaveCount(CREATURE_SLOTS.length);
+    expect(await wide()).toBe(forAPerson);
+  });
+
   test("draws a line where the pointer went, in the colour and width in hand", async ({ page }) => {
     await choice(page, "色", "あか").click();
     await choice(page, "太さ", "太さ32").click();

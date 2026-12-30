@@ -136,10 +136,17 @@ test.describe("a work", () => {
     await workEditor(page).getByLabel("なまえ").first().fill(name);
     await draw(page, "じぶん", hero);
     await draw(page, "てき", beast);
-    // What was just drawn is what somebody looks for: the shelf begins with the newest. The two
-    // were drawn in the same second, so either can be the first.
-    const first = workEditor(page).locator("[data-skin-id]").first();
-    expect([hero, beast]).toContain(await first.getAttribute("data-skin-id"));
+    // What was just drawn is what somebody looks for, so the newest come first: before the one
+    // everybody has worn from the start. What the test before this one drew may be as new.
+    const shelf = await workEditor(page)
+      .locator("[data-skin-id]")
+      .evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.skinId));
+    const [heroAt, beastAt, oldAt] = [hero, beast, DEFAULT_LOOK.skinId].map((id) =>
+      shelf.indexOf(id),
+    );
+    expect({ heroAt, beastAt, oldAt }).not.toMatchObject({ oldAt: -1 });
+    expect(Math.min(heroAt ?? -1, beastAt ?? -1)).toBeGreaterThan(-1);
+    expect(Math.max(heroAt ?? -1, beastAt ?? -1)).toBeLessThan(oldAt ?? -1);
     await castOf(page, "じぶん").getByLabel("なまえ").fill("ゆうしゃ");
     await castOf(page, "ともだち").getByLabel("なまえ").fill("はかせ");
     // In the wrong order, and put right.

@@ -438,6 +438,21 @@ test.describe("mending a stage", () => {
     await expect(things(page, "ステージ", name)).toHaveCount(3);
   });
 
+  test("puts it in the editor in place of what is there, as the list says it will", async ({
+    page,
+    request,
+  }) => {
+    const name = `のはら-${RUN}`;
+    await makeStage(request, name, FLAT);
+    await page.goto("/#/stage-editor");
+    await stageEditor(page).getByLabel("なまえ").fill("まだ保存していない");
+    await page.getByRole("navigation").getByRole("link", { name: "つくったもの" }).click();
+
+    await expect(made(page)).toContainText("いまそのエディタにあるものは、置きかわる。");
+    await things(page, "ステージ", name).getByRole("button", { name: "なおす" }).click();
+    await expect(stageEditor(page).getByLabel("なまえ")).toHaveValue(name);
+  });
+
   test("does not take what comes back late for what is in the editor by then", async ({ page }) => {
     const name = `おそい-${RUN}`;
     let letThrough: () => void = () => undefined;
