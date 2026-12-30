@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   CELLS_PER_FRAME,
   PART_SLOTS,
+  RIGS,
   SKIN_SPEC,
   packFrame,
   parseSkin,
@@ -12,6 +13,7 @@ import type { DotSkin, PartSlot } from "@mba/sprite";
 
 import {
   DEFAULT_FRAME_MS,
+  DOTS_DRAFT,
   addColour,
   addFrame,
   canAddFrame,
@@ -495,5 +497,119 @@ describe("whatever is done in the editor", () => {
       expect(stored).toEqual(toSkin(state));
       expect(toSkin(fromSkin(stored))).toEqual(stored);
     }
+  });
+});
+
+describe("the drawing kept while the page is closed", () => {
+  const { toDraft, fromDraft } = DOTS_DRAFT;
+
+  const SAVED_ID = "0a1b2c3d-0000-4000-8000-000000000001";
+
+  /** A drawing in two frames and a colour of its own, that is being mended. */
+  function busy(): EditorState {
+    const coloured = addColour(rename(newEditor(), "  ねこ "), "color-1", "#112233");
+    if (!coloured.ok) throw new Error(coloured.error.kind);
+    let state = paint(selectSlot(coloured.value, "hair"), 3);
+    state = paint(setDuration(addFrame(state), 250), 40);
+    return { ...selectBrush(state, 2), keeping: { id: SAVED_ID } };
+  }
+
+  function reopened(state: EditorState): EditorState | null {
+    const text = toDraft(state);
+    return text === null ? null : fromDraft(text);
+  }
+
+  /** What `busy()` is written out as, with some of it written over. */
+  function written(over: Record<string, unknown>): string {
+    return JSON.stringify({ ...JSON.parse(toDraft(busy()) ?? ""), ...over });
+  }
+
+  it("is the editor as it was left, and one with nothing drawn and no name as well", () => {
+    expect(busy()).toMatchObject({ slot: "hair", frame: 1, brush: 2, name: "  ねこ " });
+    expect(reopened(busy())).toEqual(busy());
+    expect(reopened(newEditor())).toEqual(newEditor());
+  });
+
+  it("is read back as it was written, whatever was drawn", () => {
+    const rand = mulberry32(6);
+    const upTo = (n: number) => Math.floor(rand() * n);
+    for (let round = 0; round < 40; round++) {
+      let state = newEditor();
+      for (let step = 0; step < 80; step++) {
+        state = selectSlot(state, PART_SLOTS[upTo(PART_SLOTS.length)] ?? "body");
+        state = selectBrush(state, upTo(state.palette.length + 1));
+        state = paint(state, upTo(CELLS_PER_FRAME));
+        if (step % 20 === 0) state = upTo(2) === 0 ? addFrame(state) : removeFrame(state);
+        if (step % 25 === 0) state = setDuration(state, 1 + upTo(1000));
+        state = selectFrame(state, upTo(state.frames.length));
+      }
+      expect(reopened(state)).toEqual(state);
+    }
+  });
+
+  it("is not written out where it is too large to be read back", () => {
+    // Every cell another colour than the one before it, in up to as many frames
+    // as there may be. The numbers of the colours have two digits: with one,
+    // the largest drawing there is still fits.
+    const palette = Array.from({ length: 20 }, (_, i) => ({ id: `color-${i}`, hex: "#112233" }));
+    const grid = Array.from({ length: CELLS_PER_FRAME }, (_, i) => 10 + (i % 4));
+    const grids = { body: grid, shirt: grid, pants: grid, shoes: grid, hair: grid };
+    const frame = { durationMs: 100, grids };
+    const frames = (count: number) => Array.from({ length: count }, () => frame);
+    const size = (state: EditorState) =>
+      new TextEncoder().encode(JSON.stringify({ ...toSkin(state), name: "-" })).length;
+    let [fits, over] = [0, 0];
+    for (let count = 1; count <= SKIN_SPEC.maxFramesPerPart; count++) {
+      const state = { ...newEditor(), palette, frames: frames(count) };
+      if (size(state) <= SKIN_SPEC.maxBytes) {
+        fits++;
+        expect(reopened(state)).toEqual(state);
+      } else {
+        over++;
+        expect(toDraft(state)).toBeNull();
+      }
+    }
+    expect({ fits: fits > 0, over: over > 0 }).toEqual({ fits: true, over: true });
+  });
+
+  it.each([
+    ["nothing", ""],
+    ["half of it", (toDraft(busy()) ?? "").slice(0, 200)],
+    ["not an object", "7"],
+    ["no skin", written({ skin: undefined })],
+    [
+      "a colour that is not one",
+      written({ skin: { ...toSkin(busy()), palette: [{ id: "a", hex: "red" }] } }),
+    ],
+    ["a skin with no parts", written({ skin: { ...toSkin(busy()), parts: [] } })],
+  ])("is not read out of text that holds %s", (_what, text) => {
+    expect(fromDraft(text)).toBeNull();
+  });
+
+  it("is not read out of a skin of the other kind", () => {
+    const lines = {
+      formatVersion: 2,
+      name: "-",
+      rig: "creature",
+      palette: [{ id: "a", hex: "#000000" }],
+      parts: RIGS.creature.parts.map(({ slot }) => ({ slot, strokes: [] })),
+    };
+    // A skin, so it is the kind that is refused and not the shape.
+    expect(parseSkin(lines).ok).toBe(true);
+    expect(fromDraft(written({ skin: lines }))).toBeNull();
+  });
+
+  it.each<[Record<string, unknown>, Partial<EditorState>]>([
+    [{ mending: undefined }, { keeping: { id: null } }],
+    [{ mending: "../stages/abc" }, { keeping: { id: null } }],
+    [{ name: 7 }, { name: "" }],
+    [{ name: "x".repeat(100) }, { name: "x".repeat(SKIN_SPEC.maxNameLength) }],
+    [{ slot: "tail" }, { slot: "body" }],
+    [{ frame: 2 }, { frame: 0 }],
+    [{ frame: "1" }, { frame: 0 }],
+    [{ brush: 6 }, { brush: 1 }],
+    [{ brush: 1.5 }, { brush: 1 }],
+  ])("takes %j for nothing, and opens the rest", (over, instead) => {
+    expect(fromDraft(written(over))).toEqual({ ...busy(), ...instead });
   });
 });

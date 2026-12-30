@@ -13,24 +13,25 @@ import type { KeptStage, KeptWork, People } from "@mba/core";
 import type { Skin } from "@mba/sprite";
 
 import { BattleScreen } from "./battle/BattleScreen.js";
-import { fromSkin, newEditor } from "./editor/model.js";
+import { DOTS_DRAFT, fromSkin } from "./editor/model.js";
 import { SkinEditor } from "./editor/SkinEditor.js";
 import type { Saved } from "./keeping.js";
 import { LookScreen } from "./look/LookScreen.js";
 import { MadeScreen } from "./made/MadeScreen.js";
 import { MapScreen } from "./map/MapScreen.js";
 import { MonstersScreen } from "./MonstersScreen.js";
-import { startingPen, useDraft } from "./pen/draft.js";
-import { fromSkin as penFromSkin } from "./pen/model.js";
+import { PEN_DRAFT, fromSkin as penFromSkin } from "./pen/model.js";
 import { PenEditor } from "./pen/PenEditor.js";
 import { PeopleScreen } from "./people/PeopleScreen.js";
 import { hrefs } from "./route.js";
 import type { Route } from "./route.js";
 import { SavedSkin } from "./SavedSkin.js";
-import { made, newStage } from "./stage-editor/model.js";
+import { STAGE_DRAFT } from "./stage-editor/draft.js";
+import { made } from "./stage-editor/model.js";
 import { StageEditor } from "./stage-editor/StageEditor.js";
 import { StageScreen } from "./stage/StageScreen.js";
-import { arranged, newWork } from "./work-editor/model.js";
+import { asLeft, useDraft } from "./useDraft.js";
+import { WORK_DRAFT, arranged } from "./work-editor/model.js";
 import { WorkEditor } from "./work-editor/WorkEditor.js";
 import { WorkScreen } from "./work/WorkScreen.js";
 import { WorksScreen } from "./work/WorksScreen.js";
@@ -47,16 +48,20 @@ export function Screens({
   people: People;
   onPeople: (people: People) => void;
 }) {
-  // The drawings in progress are kept here, above the screens, so that a look
-  // at the map does not throw them away. The pen editor's is kept in the
-  // browser as well, and is there after a reload. The dot editor's is not.
-  const [editor, setEditor] = useState(newEditor);
-  const [pen, setPen] = useState(() => startingPen(people.me));
-  const unkept = useDraft(pen, people.me);
-  // The stage in the making and the work in the making are here for the
-  // same reason. Neither is kept in the browser: a reload begins a new one.
-  const [making, tellMaking] = useReducer(made, undefined, newStage);
-  const [arranging, tellArranging] = useReducer(arranged, undefined, newWork);
+  // What is in hand in the four editors is kept here, above the screens, so
+  // that a look at the map does not throw it away. The browser keeps it as
+  // well, so it is there after a reload.
+  const { me } = people;
+  const [editor, setEditor] = useState(() => asLeft(DOTS_DRAFT, me));
+  const [pen, setPen] = useState(() => asLeft(PEN_DRAFT, me));
+  const [making, tellMaking] = useReducer(made, me, () => asLeft(STAGE_DRAFT, me));
+  const [arranging, tellArranging] = useReducer(arranged, me, () => asLeft(WORK_DRAFT, me));
+  const unkept = {
+    dots: useDraft(DOTS_DRAFT, editor, me),
+    pen: useDraft(PEN_DRAFT, pen, me),
+    stage: useDraft(STAGE_DRAFT, making, me),
+    work: useDraft(WORK_DRAFT, arranging, me),
+  };
 
   /**
    * Opens a saved skin in the editor that draws its kind, and goes there. A
@@ -119,6 +124,7 @@ export function Screens({
         <WorkEditor
           state={arranging}
           dispatch={tellArranging}
+          unkept={unkept.work}
           // As with a stage: the address plays the work that came back out of the database.
           onSaved={(id) => {
             window.location.hash = hrefs.work(id);
@@ -138,6 +144,7 @@ export function Screens({
         <StageEditor
           state={making}
           dispatch={tellMaking}
+          unkept={unkept.stage}
           // As with a skin: the address shows the stage that came back out of the database.
           onSaved={(saved) => {
             tellMended("stages", saved);
@@ -153,6 +160,7 @@ export function Screens({
           <SkinEditor
             state={editor}
             onChange={setEditor}
+            unkept={unkept.dots}
             onSaved={(saved) => {
               tellMended("skins", saved);
               // Saving a skin navigates to its address. That address shows the
@@ -172,7 +180,7 @@ export function Screens({
           <PenEditor
             state={pen}
             onChange={setPen}
-            unkept={unkept}
+            unkept={unkept.pen}
             // The same evidence as the dot editor's: the address shows what
             // came back out of the database.
             onSaved={(saved) => {

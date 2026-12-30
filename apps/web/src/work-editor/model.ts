@@ -9,7 +9,7 @@
  * again by the server, and that check is the one that counts.
  */
 
-import { CAST_ROLES, WORK_LIMITS, checkWork } from "@mba/core";
+import { CAST_ROLES, TALK_SPEAKERS, WORK_LIMITS, checkWork } from "@mba/core";
 import type {
   CastRole,
   KeptWork,
@@ -20,6 +20,8 @@ import type {
   WorkError,
 } from "@mba/core";
 
+import { idIn, isRecord, listIn, recordIn } from "../draft.js";
+import type { Drafted } from "../draft.js";
 import { keptUnder } from "../keeping.js";
 import type { Keeping } from "../keeping.js";
 
@@ -154,3 +156,50 @@ export function whyNotKept(state: Arranging): WorkError["kind"] | null {
   const checked = checkWork(toDesign(state));
   return checked.ok ? null : checked.error.kind;
 }
+
+// ---------------------------------------------------------------------------
+// Between visits
+// ---------------------------------------------------------------------------
+
+/** The editor as text: all there is in it, and which work is being changed. */
+function toDraft({ keeping, name, skins, names, stages }: Arranging): string {
+  return JSON.stringify({ changing: keeping.id, name, skins, names, stages });
+}
+
+function summaryIn(value: unknown): StageSummary | null {
+  if (!isRecord(value)) return null;
+  const id = idIn(value.id);
+  return id === null || typeof value.name !== "string" ? null : { id, name: value.name };
+}
+
+/**
+ * The editor as `toDraft` wrote it out, or null if the text is not a work.
+ *
+ * It is read as anything from outside is. The ids go into the addresses of
+ * requests, so each has to look like one. Whether there is anything behind
+ * them is asked by the server when the work is kept, as it is of what was
+ * chosen a minute ago. The rest goes through what takes it from the screen.
+ */
+function fromDraft(text: string): Arranging | null {
+  const kept = recordIn(text);
+  if (kept === null) return null;
+  const { changing, name, skins, names } = kept;
+  const stages = listIn(kept.stages, summaryIn);
+  if (typeof name !== "string" || !isRecord(skins) || !isRecord(names) || stages === null) {
+    return null;
+  }
+
+  let state = arranged({ ...newWork(), keeping: { id: idIn(changing) } }, { kind: "named", name });
+  for (const role of CAST_ROLES) {
+    state = arranged(state, { kind: "cast_picked", role, skinId: idIn(skins[role]) });
+  }
+  for (const who of TALK_SPEAKERS) {
+    const called = names[who];
+    if (typeof called === "string")
+      state = arranged(state, { kind: "cast_named", who, name: called });
+  }
+  for (const stage of stages) state = arranged(state, { kind: "stage_added", stage });
+  return state;
+}
+
+export const WORK_DRAFT: Drafted<Arranging> = { of: "work", anew: newWork, toDraft, fromDraft };

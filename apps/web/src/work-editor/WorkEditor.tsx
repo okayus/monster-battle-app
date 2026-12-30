@@ -28,10 +28,12 @@ import { fetchShelf } from "../look/load.js";
 import type { Shelf } from "../look/load.js";
 import { UNLISTED } from "../look/model.js";
 import { SkinShelf } from "../look/SkinShelf.js";
+import { NotKept } from "../NotKept.js";
 import { hrefs } from "../route.js";
 import { startCast, usePictures } from "../stage/cast.js";
 import type { Cast, Pictures } from "../stage/cast.js";
 import { SPEAKER_NAMES } from "../stage/names.js";
+import type { Unkept } from "../useDraft.js";
 import { canAddStage, toDesign, whyNotKept } from "./model.js";
 import type { ArrangeEvent, Arranging } from "./model.js";
 
@@ -48,10 +50,13 @@ const row: CSSProperties = {
 export function WorkEditor({
   state,
   dispatch,
+  unkept,
   onSaved,
 }: {
   state: Arranging;
   dispatch: Dispatch<ArrangeEvent>;
+  /** Why the work would not be there after the page was closed, or null when it would. */
+  unkept: Unkept | null;
   /** The work was kept under this id. */
   onSaved: (id: string) => void;
 }) {
@@ -137,6 +142,7 @@ export function WorkEditor({
       {blocked === "bad_name" && <p data-blocked>なまえを入れると、保存できる。</p>}
       {blocked === "bad_stage_count" && <p data-blocked>ステージを 1 つ入れると、保存できる。</p>}
       {blocked === "bad_cast_name" && <p role="alert">このさくひんは保存できない（{blocked}）</p>}
+      <NotKept what="さくひん" unkept={unkept} />
       <p>
         保存すると、さくひんの一覧に入って、だれでも遊べる。保存したあとも、なおして保存すれば、そのさくひんが変わる。
       </p>

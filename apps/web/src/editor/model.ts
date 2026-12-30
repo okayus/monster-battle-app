@@ -25,6 +25,7 @@ import {
   expandFrame,
   ok,
   packFrame,
+  parseSkin,
   toRenderable,
 } from "@mba/sprite";
 import type {
@@ -36,6 +37,8 @@ import type {
   SkinError,
 } from "@mba/sprite";
 
+import { idIn, oneOf, recordIn } from "../draft.js";
+import type { Drafted } from "../draft.js";
 import type { Keeping } from "../keeping.js";
 
 /** One palette index per cell, row-major. 0 is transparent. Never mutated. */
@@ -378,3 +381,48 @@ export function fromSkin(skin: DotSkin, id: string | null = null): EditorState {
 export function draw(state: EditorState): RenderableDotSkin {
   return toRenderable(toSkin(state));
 }
+
+// ---------------------------------------------------------------------------
+// Between visits
+// ---------------------------------------------------------------------------
+
+/** The name a drawing is kept under. A skin has to have one, and the one typed so far is kept beside it. */
+const UNNAMED = "-";
+
+/**
+ * The editor as text, as the pen editor's is: the drawing as the skin it
+ * would be sent as, the name typed so far, which skin is being mended, and
+ * what is in hand. Null when the drawing is too large to be read back.
+ */
+function toDraft(state: EditorState): string | null {
+  const skin: DotSkin = { ...toSkin(state), name: UNNAMED };
+  if (new TextEncoder().encode(JSON.stringify(skin)).length > SKIN_SPEC.maxBytes) return null;
+  const { keeping, name, slot, frame, brush } = state;
+  return JSON.stringify({ mending: keeping.id, name, skin, slot, frame, brush });
+}
+
+/**
+ * The editor as `toDraft` wrote it out, or null if the text is not a drawing
+ * in dots. It is read as anything from outside is: the drawing goes through
+ * `parseSkin`, and the rest through what takes it from the screen.
+ */
+function fromDraft(text: string): EditorState | null {
+  const kept = recordIn(text);
+  if (kept === null) return null;
+  const { mending, name, skin, slot, frame, brush } = kept;
+  const drawing = parseSkin(skin);
+  if (!drawing.ok || drawing.value.formatVersion !== 1) return null;
+
+  let state = fromSkin(drawing.value, idIn(mending));
+  state = rename(state, typeof name === "string" ? name.slice(0, SKIN_SPEC.maxNameLength) : "");
+  state = selectSlot(state, oneOf(PART_SLOTS, slot) ?? state.slot);
+  if (typeof frame === "number") state = selectFrame(state, frame);
+  return typeof brush === "number" ? selectBrush(state, brush) : state;
+}
+
+export const DOTS_DRAFT: Drafted<EditorState> = {
+  of: "dots",
+  anew: newEditor,
+  toDraft,
+  fromDraft,
+};

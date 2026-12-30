@@ -24,6 +24,7 @@ import { AskedTwice } from "../AskedTwice.js";
 import { keepStage } from "../api.js";
 import type { ApiError } from "../api.js";
 import type { Saved } from "../keeping.js";
+import { NotKept } from "../NotKept.js";
 import { hrefs } from "../route.js";
 import { startCast, usePictures } from "../stage/cast.js";
 import type { Cast } from "../stage/cast.js";
@@ -39,6 +40,7 @@ import {
   span,
 } from "../stage/Scene.js";
 import { StageView } from "../stage/StageScreen.js";
+import type { Unkept } from "../useDraft.js";
 import {
   BRUSHES,
   canNarrow,
@@ -58,10 +60,13 @@ type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "failed"; error
 export function StageEditor({
   state,
   dispatch,
+  unkept,
   onSaved,
 }: {
   state: Making;
   dispatch: Dispatch<MakeEvent>;
+  /** Why the stage would not be there after the page was closed, or null when it would. */
+  unkept: Unkept | null;
   /** The stage was kept, as a new stage or in the place of one. */
   onSaved: (saved: Saved) => void;
 }) {
@@ -114,6 +119,7 @@ export function StageEditor({
           about={`つくっているステージ「${called}」`}
           cast={cast}
           onTry={() => setTrying(true)}
+          unkept={unkept}
           save={save}
           onSave={(from) => void onSave(from)}
         />
@@ -214,6 +220,7 @@ function Drawing({
   about,
   cast,
   onTry,
+  unkept,
   save,
   onSave,
 }: {
@@ -223,6 +230,7 @@ function Drawing({
   about: string;
   cast: Cast;
   onTry: () => void;
+  unkept: Unkept | null;
   save: SaveState;
   /** It is to be kept in the place of this stage, or as a new one. */
   onSave: (from: string | null) => void;
@@ -415,6 +423,7 @@ function Drawing({
       {blocked !== null && blocked !== "bad_name" && blocked !== "bad_talk_text" && (
         <p role="alert">このステージは保存できない（{blocked}）</p>
       )}
+      <NotKept what="ステージ" unkept={unkept} />
 
       {stage.friend !== undefined && (
         <section aria-label="ともだちの台本">

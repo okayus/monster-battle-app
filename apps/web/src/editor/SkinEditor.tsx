@@ -20,6 +20,8 @@ import { keepSkin } from "../api.js";
 import type { ApiError } from "../api.js";
 import { keptUnder } from "../keeping.js";
 import type { Saved } from "../keeping.js";
+import { NotKept } from "../NotKept.js";
+import type { Unkept } from "../useDraft.js";
 import { Canvas } from "./Canvas.js";
 import { FramesPanel } from "./FramesPanel.js";
 import {
@@ -68,11 +70,14 @@ function partButton(selected: boolean): CSSProperties {
 export function SkinEditor({
   state,
   onChange,
+  unkept,
   onSaved,
 }: {
   state: EditorState;
   /** Applies one operation from `model.ts` to the state. */
   onChange: (operation: (state: EditorState) => EditorState) => void;
+  /** Why the drawing would not be there after the page was closed, or null when it would. */
+  unkept: Unkept | null;
   onSaved: (saved: Saved) => void;
 }) {
   const [showOthers, setShowOthers] = useState(true);
@@ -197,6 +202,7 @@ export function SkinEditor({
             )}
           </form>
           {save.kind === "failed" && <p role="alert">保存できなかった（{save.error.kind}）</p>}
+          <NotKept what="絵" unkept={unkept} />
         </div>
 
         <div style={stack}>

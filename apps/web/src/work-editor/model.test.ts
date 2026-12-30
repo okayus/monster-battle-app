@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { WORK_LIMITS } from "@mba/core";
 import type { KeptWork, StageSummary } from "@mba/core";
 
-import { arranged, canAddStage, newWork, toDesign, whyNotKept } from "./model.js";
+import { WORK_DRAFT, arranged, canAddStage, newWork, toDesign, whyNotKept } from "./model.js";
 import type { ArrangeEvent, Arranging } from "./model.js";
 
 const HILL: StageSummary = { id: "stage-hill", name: "やま" };
@@ -226,5 +226,74 @@ describe("something that was mended while the work is in hand", () => {
     // An id is one of a skin or one of a stage, and not both.
     expect(arranged(state, mended("stages", "skin-1"))).toBe(state);
     expect(arranged(state, mended("skins", HILL.id))).toBe(state);
+  });
+});
+
+describe("the work kept while the page is closed", () => {
+  const { toDraft, fromDraft } = WORK_DRAFT;
+
+  /** A work that is being changed, with something chosen of everything there is to choose. */
+  const busy = through(
+    newWork(),
+    { kind: "opened", work: KEPT },
+    { kind: "cast_picked", role: "me", skinId: "player-default" },
+    { kind: "cast_named", who: "me", name: " ぼく" },
+    { kind: "named", name: "" },
+    add(HILL),
+  );
+
+  function reopened(state: Arranging): Arranging | null {
+    const text = toDraft(state);
+    return text === null ? null : fromDraft(text);
+  }
+
+  /** What `busy` is written out as, with some of it written over. */
+  function written(over: Record<string, unknown>): string {
+    return JSON.stringify({ ...JSON.parse(toDraft(busy) ?? ""), ...over });
+  }
+
+  it("is the editor as it was left, with a name still to be typed", () => {
+    expect(busy).toMatchObject({ keeping: { id: "work-1" }, name: "" });
+    expect(names(busy)).toEqual(["かわ", "やま", "やま"]);
+    expect(reopened(busy)).toEqual(busy);
+    expect(reopened(newWork())).toEqual(newWork());
+  });
+
+  it("holds as many stages as a work may have, and no more", () => {
+    const { maxStages } = WORK_LIMITS;
+    const full = Array.from({ length: maxStages }, () => HILL);
+    expect(fromDraft(written({ stages: full }))?.stages).toEqual(full);
+    expect(fromDraft(written({ stages: [...full, RIVER] }))?.stages).toEqual(full);
+  });
+
+  it.each([
+    ["nothing", ""],
+    ["half of it", (toDraft(busy) ?? "").slice(0, 40)],
+    ["not an object", "null"],
+    ["a list", JSON.stringify([busy])],
+    ["nothing it asks for", "{}"],
+    ["a name that is none", written({ name: 7 })],
+    ["no cast", written({ skins: null })],
+    ["no names", written({ names: "me" })],
+    ["no list of stages", written({ stages: {} })],
+    ["a stage without a name", written({ stages: [HILL, { id: "stage-river" }] })],
+    ["a stage whose id is an address", written({ stages: [{ id: "../skins", name: "かわ" }] })],
+  ])("is not read out of text that holds %s", (_what, text) => {
+    expect(fromDraft(text)).toBeNull();
+  });
+
+  it.each<[Record<string, unknown>, Partial<Arranging>]>([
+    [{ changing: undefined }, { keeping: { id: null } }],
+    [{ changing: "a/b" }, { keeping: { id: null } }],
+    [{ name: "x".repeat(100) }, { name: "x".repeat(WORK_LIMITS.maxNameLength) }],
+    [{ skins: { me: "../a", enemy: 7, hero: "skin-2" } }, { skins: {} }],
+    [{ names: { me: 7, friend: null } }, { names: { me: "", friend: "" } }],
+    [
+      { names: { me: "x".repeat(100), enemy: "てき" } },
+      { names: { me: "x".repeat(WORK_LIMITS.maxCastNameLength), friend: "" } },
+    ],
+    [{ stages: [{ ...HILL, mine: true }] }, { stages: [HILL] }],
+  ])("takes what is not to be had out of %j, and opens the rest", (over, instead) => {
+    expect(fromDraft(written(over))).toEqual({ ...busy, ...instead });
   });
 });

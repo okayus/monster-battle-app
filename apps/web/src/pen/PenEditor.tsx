@@ -25,7 +25,8 @@ import type { ApiError } from "../api.js";
 import { WhichSkin } from "../editor/WhichSkin.js";
 import { keptUnder } from "../keeping.js";
 import type { Saved } from "../keeping.js";
-import type { Unkept } from "./draft.js";
+import { NotKept } from "../NotKept.js";
+import type { Unkept } from "../useDraft.js";
 import {
   WIDTHS,
   canRedo,
@@ -327,16 +328,7 @@ export function PenEditor({
           {blocked === "too_large" && (
             <p role="alert">描いたものが多すぎて保存できない。いくつか消すと保存できる。</p>
           )}
-          {unkept === "too_large" && (
-            <p role="alert">
-              描いたものが多すぎて、いまの絵を覚えておけない。ページを閉じると、多すぎになる前の絵に戻る。
-            </p>
-          )}
-          {unkept === "refused" && (
-            <p role="alert">
-              このブラウザは、いまの絵を覚えておけない。ページを閉じると、残らない。
-            </p>
-          )}
+          <NotKept what="絵" unkept={unkept} />
         </div>
 
         <div style={stack}>
