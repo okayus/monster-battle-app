@@ -43,6 +43,7 @@ export function MadeScreen(openers: Openers) {
   return (
     <section aria-label="つくったもの">
       <h2>つくったもの</h2>
+      <p>「なおす」と、エディタで開く。いまそのエディタにあるものは、置きかわる。</p>
       <p>
         「しまう」と、一覧に出なくなる。それを使っているさくひんは、いままでどおり遊べる。消えないので、いつでも戻せる。
       </p>

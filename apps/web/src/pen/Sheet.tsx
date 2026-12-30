@@ -26,7 +26,11 @@ import type { Tool, Trail } from "./model.js";
 
 const frame: CSSProperties = {
   position: "relative",
-  width: "min(32rem, 100%)",
+  // Up to this wide, and as wide as the window has room for beside the page's
+  // own edges. Not a share of the column it is in: that is as wide as its
+  // widest row of buttons, and a monster has fewer parts than a person.
+  width: "min(32rem, 100vw - 5rem)",
+  maxWidth: "100%",
   aspectRatio: "1",
   border: "1px solid #888",
   background: "#ffffff",
