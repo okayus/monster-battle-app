@@ -630,39 +630,50 @@ test.describe("the stage", () => {
   });
 });
 
-test.describe("the stage, in a window as low as a tablet's on its side", () => {
-  test.use({ viewport: { width: 1180, height: 700 } });
+for (const { like, width, height, side } of [
+  { like: "a tablet's", width: 1180, height: 700, side: 32 },
+  // Too low for all twelve rows as they are drawn elsewhere, and the buttons under them.
+  // There is room for tiles of 22.75 pixels, and they are drawn as large as whole ones go.
+  { like: "a phone's", width: 667, height: 375, side: 20 },
+]) {
+  test.describe(`the stage, in a window as low as ${like} on its side`, () => {
+    test.use({ viewport: { width, height } });
 
-  test("is opened with the view and the buttons under it in the window, from the top of a page and from the bottom", async ({
-    page,
-    request,
-  }) => {
-    failOnPageErrors(page);
-    await wear(request, DEFAULT_LOOK);
-    /** How much of the two is past an edge of the window. */
-    const outside = async (): Promise<number> => {
-      const view = await stage(page).locator("[data-view]").boundingBox();
-      const pads = await stage(page).getByRole("group", { name: "そうさ" }).boundingBox();
-      if (view === null || pads === null) return Number.NaN;
-      return Math.max(0, -view.y) + Math.max(0, pads.y + pads.height - 700);
-    };
+    test("is opened with the view and the buttons under it in the window, from the top of a page and from the bottom", async ({
+      page,
+      request,
+    }) => {
+      failOnPageErrors(page);
+      await wear(request, DEFAULT_LOOK);
+      /** How much of the two is past an edge of the window. */
+      const outside = async (): Promise<number> => {
+        const view = await stage(page).locator("[data-view]").boundingBox();
+        const pads = await stage(page).getByRole("group", { name: "そうさ" }).boundingBox();
+        if (view === null || pads === null) return Number.NaN;
+        return Math.max(0, -view.y) + Math.max(0, pads.y + pads.height - height);
+      };
 
-    await page.goto("/#/stage");
-    await expect.poll(outside).toBe(0);
+      await page.goto("/#/stage");
+      await expect.poll(outside).toBe(0);
+      // Every tile is as large, and the words over them are as large as anywhere.
+      const tile = await stage(page).locator("[data-tile]").first().boundingBox();
+      expect({ width: tile?.width, height: tile?.height }).toEqual({ width: side, height: side });
+      await expect(stage(page).locator("[data-stars]")).toHaveCSS("font-size", "16px");
 
-    // The list of the stages is under the stage. The one it leads to is opened from down there.
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await expect.poll(outside).toBeGreaterThan(0);
-    await page.evaluate(() => {
-      window.location.hash = "#/monsters";
+      // The list of the stages is under the stage. The one it leads to is opened from down there.
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await expect.poll(outside).toBeGreaterThan(0);
+      await page.evaluate(() => {
+        window.location.hash = "#/monsters";
+      });
+      await expect(page.getByRole("region", { name: "なかま" })).toBeVisible();
+      await page.evaluate(() => {
+        window.location.hash = "#/stage";
+      });
+      await expect.poll(outside).toBe(0);
     });
-    await expect(page.getByRole("region", { name: "なかま" })).toBeVisible();
-    await page.evaluate(() => {
-      window.location.hash = "#/stage";
-    });
-    await expect.poll(outside).toBe(0);
   });
-});
+}
 
 test.describe("the stage, with fingers", () => {
   test.use({ hasTouch: true });
