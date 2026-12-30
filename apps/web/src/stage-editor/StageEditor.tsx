@@ -36,7 +36,7 @@ import {
   STAR,
   Scene,
   VIEW_BORDER_PX,
-  rem,
+  span,
 } from "../stage/Scene.js";
 import { StageView } from "../stage/StageScreen.js";
 import {
@@ -189,8 +189,10 @@ function brushStyle(selected: boolean): CSSProperties {
  * along two of its sides to aim by. Its neighbours draw the other two.
  */
 const cell: CSSProperties = {
-  width: rem(1),
-  height: rem(1),
+  // A button has a text size of its own, and a tile is measured in it.
+  fontSize: "inherit",
+  width: span(1),
+  height: span(1),
   padding: 0,
   // The lines are inside the square, so it is exactly as big as the one under it.
   boxSizing: "border-box",
@@ -325,7 +327,7 @@ function Drawing({
             left: VIEW_BORDER_PX,
             top: VIEW_BORDER_PX,
             display: "grid",
-            gridTemplateColumns: `repeat(${across}, ${rem(1)})`,
+            gridTemplateColumns: `repeat(${across}, ${span(1)})`,
             // Without this a finger drawn across the squares scrolls the page.
             touchAction: "none",
           }}

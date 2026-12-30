@@ -46,19 +46,38 @@ import {
   strideOf,
 } from "./model.js";
 
-/** A tile is two rem across, as on the map. Every length on the stage is written by this, from a number. */
-export function rem(tiles: number): string {
-  return `${tiles * 2}rem`;
+/**
+ * So many tiles, as a length. Every length on the stage is written by this,
+ * from a number, and a tile is twice as wide as its text is high. That is two
+ * rem, as on the map, unless whoever puts the stage on the page makes the
+ * text in it smaller, and all of the stage with it (`StageView`).
+ *
+ * What has a length from here must not set a text size of its own. A tile
+ * that is a custom property would not mind, and costs a frame with many
+ * enemies in view a quarter more (docs/05-roadmap.md, Step 19).
+ */
+export function span(tiles: number): string {
+  return `${tiles * 2}em`;
 }
 
-/** Something in the stage, with its top left corner this many tiles from the stage's. */
+/** Something that moves about the stage, with its top left corner this many tiles from the stage's. */
 function placedAt(x: number, y: number): CSSProperties {
   return {
     position: "absolute",
     left: 0,
     top: 0,
-    transform: `translate3d(${rem(x)}, ${rem(y)}, 0)`,
+    transform: `translate3d(${span(x)}, ${span(y)}, 0)`,
   };
+}
+
+/**
+ * A square of the stage, that stays where it is. Not moved there as the rest
+ * is: where a tile is not a whole number of pixels, a browser draws the edges
+ * of what is moved between two of them, and the sky shows as a line between
+ * one square and the next. What is laid out has its edges on whole pixels.
+ */
+function squareAt(x: number, y: number): CSSProperties {
+  return { position: "absolute", left: span(x), top: span(y), width: span(1), height: span(1) };
 }
 
 /**
@@ -101,9 +120,7 @@ const Squares = memo(function Squares({ stage }: { stage: Stage }) {
             key={i}
             data-tile={kind}
             style={{
-              ...placedAt(i % stage.width, Math.floor(i / stage.width)),
-              width: rem(1),
-              height: rem(1),
+              ...squareAt(i % stage.width, Math.floor(i / stage.width)),
               ...look,
               ...(open ? GRASS : undefined),
             }}
@@ -141,9 +158,7 @@ const Doors = memo(function Doors({ stage, open }: { stage: Stage; open: boolean
             data-tile="door"
             data-open={open}
             style={{
-              ...placedAt(i % stage.width, Math.floor(i / stage.width)),
-              width: rem(1),
-              height: rem(1),
+              ...squareAt(i % stage.width, Math.floor(i / stage.width)),
               ...(open ? OPEN_DOOR : DOOR),
             }}
           />
@@ -173,9 +188,7 @@ const Stars = memo(function Stars({ stage, taken }: { stage: Stage; taken: reado
           key={at}
           data-tile="star"
           style={{
-            ...placedAt(at % stage.width, Math.floor(at / stage.width)),
-            width: rem(1),
-            height: rem(1),
+            ...squareAt(at % stage.width, Math.floor(at / stage.width)),
             ...STAR,
           }}
         />
@@ -205,7 +218,7 @@ const flag: CSSProperties = {
 /** Where the stage ends, drawn in its square: a flag on a pole. */
 const Goal = memo(function Goal({ at }: { at: Position }) {
   return (
-    <div data-goal style={{ ...placedAt(at.x, at.y), width: rem(1), height: rem(1) }}>
+    <div data-goal style={squareAt(at.x, at.y)}>
       <div style={pole} />
       <div style={flag} />
     </div>
@@ -256,8 +269,8 @@ function Figure({
         data-player
         style={{
           ...placedAt(box.x, box.y),
-          width: rem(box.width),
-          height: rem(box.height),
+          width: span(box.width),
+          height: span(box.height),
           opacity,
           ...PLAIN_PLAYER,
         }}
@@ -272,8 +285,8 @@ function Figure({
       data-player
       style={{
         ...placedAt(corner.x, corner.y),
-        width: rem(FIGURE_TILES),
-        height: rem(FIGURE_TILES),
+        width: span(FIGURE_TILES),
+        height: span(FIGURE_TILES),
         lineHeight: 0,
         opacity,
       }}
@@ -351,8 +364,8 @@ function Enemy({
         data-enemy={enemy.id}
         style={{
           ...placedAt(box.x, box.y),
-          width: rem(box.width),
-          height: rem(box.height),
+          width: span(box.width),
+          height: span(box.height),
           ...PLAIN_ENEMY,
         }}
       />
@@ -365,8 +378,8 @@ function Enemy({
       data-enemy={enemy.id}
       style={{
         ...placedAt(corner.x, corner.y),
-        width: rem(ENEMY_TILES),
-        height: rem(ENEMY_TILES),
+        width: span(ENEMY_TILES),
+        height: span(ENEMY_TILES),
         lineHeight: 0,
         ...ownLayer,
       }}
@@ -460,8 +473,8 @@ const Friend = memo(function Friend({
         data-friend
         style={{
           ...placedAt(box.x, box.y),
-          width: rem(box.width),
-          height: rem(box.height),
+          width: span(box.width),
+          height: span(box.height),
           ...PLAIN_FRIEND,
         }}
       >
@@ -476,8 +489,8 @@ const Friend = memo(function Friend({
       data-friend
       style={{
         ...placedAt(corner.x, corner.y),
-        width: rem(FIGURE_TILES),
-        height: rem(FIGURE_TILES),
+        width: span(FIGURE_TILES),
+        height: span(FIGURE_TILES),
         lineHeight: 0,
       }}
     >
@@ -547,9 +560,9 @@ export function Scene({
       style={{
         position: "relative",
         overflow: "hidden",
-        width: rem(across),
+        width: span(across),
         maxWidth: "100%",
-        height: rem(stage.height),
+        height: span(stage.height),
         background: "#bfe3f5",
         border: `${VIEW_BORDER_PX}px solid #888`,
       }}
@@ -559,8 +572,8 @@ export function Scene({
         data-world
         style={{
           ...placedAt(-camera, 0),
-          width: rem(stage.width),
-          height: rem(stage.height),
+          width: span(stage.width),
+          height: span(stage.height),
         }}
       >
         <Squares stage={stage} />

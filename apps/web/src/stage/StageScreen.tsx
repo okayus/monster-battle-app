@@ -47,7 +47,7 @@ import {
   widestView,
 } from "./model.js";
 import type { Control, PlayEvent } from "./model.js";
-import { Scene, rem } from "./Scene.js";
+import { Scene, span } from "./Scene.js";
 
 /**
  * The caller keys this by `id`, so another stage is a fresh mount with
@@ -155,6 +155,8 @@ const tally: CSSProperties = {
   borderRadius: "0.5rem",
   background: "rgba(0, 0, 0, 0.55)",
   color: "#ffffff",
+  // To be read, however small the stage is.
+  fontSize: "1rem",
   // The stage under it is not pressed, but nothing should stop a finger either.
   pointerEvents: "none",
 };
@@ -311,7 +313,7 @@ const Buttons = memo(function Buttons({
     );
   };
   return (
-    <div style={{ ...pads, width: rem(across) }} role="group" aria-label="そうさ">
+    <div style={{ ...pads, width: span(across) }} role="group" aria-label="そうさ">
       <div style={sideBySide}>
         {button("left", "左へ", "←")}
         {button("right", "右へ", "→")}
@@ -347,8 +349,22 @@ export interface Onward {
 
 const NOTHING_YET: readonly TalkFlag[] = [];
 
-/** The view and the buttons. Scrolled to, they stop a little short of the window's edge. */
-const playedWith: CSSProperties = { scrollMarginBlock: "0.75rem" };
+/**
+ * The view and the buttons. Scrolled to, they stop a little short of the
+ * window's edge. In a window as low as a phone's on its side, the tiles are
+ * smaller: as large as they can be with every row of them, the buttons and
+ * the space around the two in it. What is measured is the window at its
+ * lowest, so that a browser that puts its bars away does not change the size
+ * of the stage in the middle of a run.
+ */
+function playedWith(stage: Stage): CSSProperties {
+  // Two to a tile (`span`), from half the usual text size up to all of it. In
+  // steps, so that a tile is a whole number of pixels on most screens: between
+  // them, the sky shows as a line between one square and the next.
+  const room = `(100svh - 6.375rem) / ${stage.height * 2}`;
+  const fontSize = `clamp(0.5rem, round(down, ${room}, 0.125rem), 1rem)`;
+  return { scrollMarginBlock: "0.75rem", fontSize };
+}
 
 /**
  * A stage being played, from its start. Whoever puts this on the page says
@@ -451,7 +467,7 @@ export function StageView({
     <section aria-label="ステージ">
       <h2>{title}</h2>
 
-      <div ref={board} style={playedWith}>
+      <div ref={board} style={playedWith(stage)}>
         {/* The view starts at the left edge of this, so the tally is over its corner. */}
         <div style={{ position: "relative" }}>
           <Scene

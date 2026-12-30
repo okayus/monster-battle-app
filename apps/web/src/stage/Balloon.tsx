@@ -16,7 +16,7 @@ import type { CSSProperties, Dispatch } from "react";
 import type { TalkSpeaker } from "@mba/core";
 
 import type { PlayEvent, Said } from "./model.js";
-import { rem } from "./Scene.js";
+import { span } from "./Scene.js";
 
 /** Under the tally, and as far from the sides of the view as the tally is. */
 const place: CSSProperties = {
@@ -31,6 +31,8 @@ const box: CSSProperties = {
   border: "2px solid #333333",
   background: "#ffffff",
   color: "#222222",
+  // To be read, however small the stage is.
+  fontSize: "1rem",
 };
 
 const speaker: CSSProperties = { display: "block", fontSize: "0.875rem", fontWeight: "bold" };
@@ -69,7 +71,7 @@ export const Balloon = memo(function Balloon({
 }) {
   return (
     // On the page whether or not anybody is talking, so that what is put in it is read out.
-    <div aria-live="polite" style={{ ...place, width: `calc(min(100%, ${rem(across)}) - 1rem)` }}>
+    <div aria-live="polite" style={{ ...place, width: `calc(min(100%, ${span(across)}) - 1rem)` }}>
       {talk !== null && (
         <div data-balloon style={box}>
           {talk.phase === "given" ? (
