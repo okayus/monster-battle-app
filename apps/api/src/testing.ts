@@ -15,7 +15,9 @@ import type {
   MapExit,
   MapInput,
   MapSummary,
+  MoveInput,
   Position,
+  SpeciesInput,
   StageDesign,
   StageSummary,
   TileKind,
@@ -265,6 +267,28 @@ export function smallMap(name: string, overrides: Partial<MapDesign> = {}): MapD
     spawn: { x: 0, y: 0 },
     exit: { x: 3, y: 0 },
     encounters: [{ speciesId: "moss", weight: 1 }],
+    ...overrides,
+  };
+}
+
+/** A move as somebody makes one: a name, and a power that is none of the game's own moves'. */
+export function smallMove(name: string, overrides: Partial<MoveInput> = {}): MoveInput {
+  return { name, power: 9, ...overrides };
+}
+
+/**
+ * A monster as somebody makes one, with numbers that are none of the game's
+ * own monsters': drawn in a skin that comes with the game, and knowing a move
+ * that does.
+ */
+export function smallMonster(name: string, overrides: Partial<SpeciesInput> = {}): SpeciesInput {
+  return {
+    name,
+    maxHp: 17,
+    attack: 4,
+    defense: 3,
+    skinId: "species-rock",
+    moveIds: ["bite"],
     ...overrides,
   };
 }

@@ -17,6 +17,7 @@ import {
   ofStages,
   send,
   setup,
+  smallMonster,
   smallStage,
   stagesIn,
 } from "./testing.js";
@@ -94,6 +95,7 @@ function everything(db: Db) {
     works: db.select().from(works).all(),
     workStages: db.select().from(workStages).all(),
     looks: db.select().from(appearances).all(),
+    species: db.select().from(species).all(),
   };
 }
 
@@ -218,6 +220,29 @@ describe("POST /api/skins/:id/mends", () => {
     expect(listed).toContain(newMonster);
     expect(listed).toContain(newDog);
     expect(listed).not.toContain(dog);
+  });
+
+  it("draws the monsters its maker made in the new one, makes them no newer, and leaves everybody else's", async () => {
+    const { app, db } = setup({ now: ticking(THEN) });
+    const row = (id: string) => db.select().from(species).where(eq(species.id, id)).get();
+    const [monster, dog] = [
+      await draw(app, lines("かいじゅう", INK)),
+      await draw(app, lines("いぬ", INK)),
+    ];
+    const [mine, other, theirs] = [
+      await keep(app, "/api/species", smallMonster("じぶんの", { skinId: monster })),
+      await keep(app, "/api/species", smallMonster("べつのえ", { skinId: dog })),
+      await keep(app, "/api/species", smallMonster("ひとの", { skinId: monster })),
+    ];
+    giveAway(db, "species", theirs);
+    const before = { mine: row(mine), other: row(other), theirs: row(theirs) };
+    expect(before.mine?.updatedAt).toBeInstanceOf(Date);
+
+    const to = await mend(app, monster, lines("かいじゅう", BLUE));
+    // Only what it is drawn in: as old as it was, and everything else as it was.
+    expect(row(mine)).toEqual({ ...before.mine, skinId: to });
+    expect(row(other)).toEqual(before.other);
+    expect(row(theirs)).toEqual(before.theirs);
   });
 
   it("answers 404 for one that is not there and 403 for one that is not theirs, before it looks at what was sent", async () => {
@@ -468,6 +493,7 @@ describe("mending, as a decision", () => {
         changes: [
           { kind: "skin_drawn", id: to, ownerId, skin: drawn },
           { kind: "works_repointed", ownerId, what: "skins", from: skin, to },
+          { kind: "species_redrawn", ownerId, from: skin, to },
           {
             kind: "look_chosen",
             userId: LOCAL_USER_ID,

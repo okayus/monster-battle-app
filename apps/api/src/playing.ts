@@ -32,7 +32,7 @@ export interface Opened {
   isNew: boolean;
 }
 
-/** There is no monster to give: the species everybody begins with is gone. A fault here, not in the request. */
+/** There is no monster to give: the species it would be of is gone. A fault here, not in the request. */
 export type PlayError = NotWalked | { kind: "no_monster" };
 
 /** The map as it is sent: without its id, which nothing in the browser asks by. */
@@ -64,7 +64,7 @@ export function beginPlay(
     return ok(unchanged({ play: playOf(here.value, viewMonster(theirs, battleId)), isNew: false }));
   }
 
-  const species = partnerSpeciesOf(read);
+  const species = partnerSpeciesOf(read, workId);
   if (species === undefined) return err({ kind: "no_monster" });
 
   // As it will be once it is written: it has earned nothing and lost nothing.

@@ -23,6 +23,7 @@ import type { LookError } from "./appearance.js";
 import type { BeginError, TurnError } from "./battles.js";
 import type { BodyError } from "./http.js";
 import type { MadeMapRefusal } from "./made-maps.js";
+import type { MadeSpeciesRefusal } from "./made-monsters.js";
 import type { MapRefusal, SpeciesRefusal } from "./master.js";
 import type { PersonRefusal } from "./people.js";
 import type { PlayError } from "./playing.js";
@@ -43,6 +44,7 @@ export type Refusal =
   | LookError
   | StageError
   | MadeMapRefusal
+  | MadeSpeciesRefusal
   | WorkRefusal
   | PlayError
   | WorkSaveError
@@ -126,6 +128,11 @@ const STATUS = {
   bad_map_count: 400,
   unknown_stage: 400,
   not_own_map: 400,
+  // … and a monster or a move that a player may not point something of theirs
+  // at, because somebody else made it. One that is not there, or was retired,
+  // is below, with the master data that is refused for the same.
+  not_own_species: 400,
+  not_own_move: 400,
   // … and playing one that is of maps. What can be wrong with a position in
   // it is what can be wrong with one in the game that comes with the app.
   work_has_no_maps: 400,

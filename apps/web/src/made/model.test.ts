@@ -22,6 +22,8 @@ describe("withPutAway", () => {
     skins: [thing("a"), thing("b")],
     stages: [thing("a")],
     works: [thing("c", true)],
+    species: [thing("a")],
+    moves: [],
   };
 
   it("changes the one thing of the one kind", () => {

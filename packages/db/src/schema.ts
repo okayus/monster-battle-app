@@ -192,25 +192,48 @@ export const appearances = sqliteTable("appearances", {
 export type AppearanceRow = typeof appearances.$inferSelect;
 
 // ---------------------------------------------------------------------------
-// Monsters — master data, to be edited from the admin screen
+// Monsters — the ones that come with the game, which are master data and
+// edited from the admin screen, and the ones somebody made
 // ---------------------------------------------------------------------------
 
-/** A move. What it does in a battle is decided by `@mba/core`, from `power`. */
+/**
+ * When whoever made a monster or a move last wrote over it. Those are
+ * written over, as a work is: they are a name, some numbers and what they
+ * point at, and nothing is lost by it. One that comes with the game has no
+ * such time.
+ */
+const madeAt = () => integer("updated_at", { mode: "timestamp" });
+
+/**
+ * A move. What it does in a battle is decided by `@mba/core`, from `power`.
+ *
+ * `ownerId` null means the move comes with the game, as it does for a skin
+ * and a map. One that somebody made is theirs alone to give a monster.
+ */
 export const moves = sqliteTable("moves", {
   id: text("id").primaryKey(),
+  ownerId: text("owner_id").references(() => users.id),
   name: text("name").notNull(),
   power: integer("power").notNull(),
+  updatedAt: madeAt(),
   retiredAt: retiredAt(),
+  putAwayAt: putAwayAt(),
 });
 
 export type MoveRow = typeof moves.$inferSelect;
 
 /**
  * A kind of monster. What it looks like is a reference to a skin, never the
- * art itself — the same skins players draw, with no owner.
+ * art itself — the same skins players draw.
+ *
+ * `ownerId` null means the species comes with the game. One that somebody
+ * made is theirs alone to put in the grass of a map, and to give to whoever
+ * plays a work: its maker writes over it, and nobody else's game is to
+ * change under them for that (docs/05-roadmap.md, Step 20).
  */
 export const species = sqliteTable("species", {
   id: text("id").primaryKey(),
+  ownerId: text("owner_id").references(() => users.id),
   name: text("name").notNull(),
   maxHp: integer("max_hp").notNull(),
   attack: integer("attack").notNull(),
@@ -218,7 +241,9 @@ export const species = sqliteTable("species", {
   skinId: text("skin_id")
     .notNull()
     .references(() => skins.id),
+  updatedAt: madeAt(),
   retiredAt: retiredAt(),
+  putAwayAt: putAwayAt(),
 });
 
 export type SpeciesRow = typeof species.$inferSelect;
@@ -427,6 +452,12 @@ export const works = sqliteTable("works", {
   enemySkinId: text("enemy_skin_id").references(() => skins.id),
   friendSkinId: text("friend_skin_id").references(() => skins.id),
   friendName: text("friend_name"),
+  /**
+   * The species of the monster a player is given when they begin a work of
+   * maps, or null where its maker chose none: then it is the one everybody
+   * begins the game with. A work of stages has nobody to give.
+   */
+  partnerSpeciesId: text("partner_species_id").references(() => species.id),
   updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   putAwayAt: putAwayAt(),
 });

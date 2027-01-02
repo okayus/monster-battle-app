@@ -3,13 +3,14 @@
  *
  * Neither is ever drawn over. What comes of mending one is kept as a new
  * one, which takes the place of the old one wherever whoever mended it had
- * it: in their works, and in what they wear. The old one is put away. All of
- * that is written in one go (runtime.ts), so there is no moment at which a
- * work shows half of it.
+ * it: in their works, in what they wear, and in the monsters they made. The
+ * old one is put away. All of that is written in one go (runtime.ts), so
+ * there is no moment at which a work shows half of it.
  *
  * What is other people's goes on showing the old one. They chose a picture,
  * and nobody asked them about another (docs/05-roadmap.md, Step 19). A
- * species that is drawn in it is the admin's to change, and stays as well.
+ * species of the game's own that is drawn in it is the admin's to change, and
+ * stays as well.
  */
 
 import { checkStage, ok } from "@mba/core";
@@ -55,6 +56,7 @@ export function mendSkin(
       // First, for what comes after points at it.
       { kind: "skin_drawn", id: to, ownerId: userId, skin: skin.value },
       { kind: "works_repointed", ownerId: userId, what: "skins", from: old.value.id, to },
+      { kind: "species_redrawn", ownerId: userId, from: old.value.id, to },
       ...(look === undefined ? [] : [{ kind: "look_chosen" as const, userId, appearance: look }]),
       ...puttingAway("skins", old.value, true),
     ],

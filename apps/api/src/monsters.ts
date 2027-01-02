@@ -5,15 +5,8 @@
 
 import { and, asc, eq, isNull } from "drizzle-orm";
 
-import type {
-  AdminMove,
-  AdminSpecies,
-  OfferedSpecies,
-  OwnedMonster,
-  Species,
-  Weighted,
-} from "@mba/core";
-import { mapEncounters, moves, ownedMonsters, species, speciesMoves } from "@mba/db";
+import type { AdminMove, AdminSpecies, OwnedMonster, Species, Weighted } from "@mba/core";
+import { mapEncounters, moves, ownedMonsters, species, speciesMoves, works } from "@mba/db";
 import type { NewOwnedMonsterRow, OwnedMonsterRow, Read } from "@mba/db";
 
 import type { UserId } from "./auth.js";
@@ -46,21 +39,6 @@ export function findSpecies(read: Read, id: string): Species | undefined {
     skinId: row.skinId,
     moves: known,
   };
-}
-
-/**
- * The monsters there are to put in the grass of a map somebody makes: the ones
- * that are in use, by name. It is the list `makeMap` holds a map to
- * (made-maps.ts), so what is offered is what is taken.
- */
-export function offeredSpecies(read: Read): OfferedSpecies[] {
-  return read
-    .select({ id: species.id, name: species.name, skinId: species.skinId })
-    .from(species)
-    .where(isNull(species.retiredAt))
-    .orderBy(asc(species.name), asc(species.id))
-    .all()
-    .map((row) => ({ ...row, mine: false }));
 }
 
 /** What can be met on a map, with the weights the pick is made by. */
@@ -143,9 +121,18 @@ export function partnerOf(read: Read, userId: UserId, workId: string): OwnedMons
   return row === undefined ? undefined : toOwned(read, row);
 }
 
-/** The species a player's monster in a work is of, where its maker chose none. */
-export function partnerSpeciesOf(read: Read): Species | undefined {
-  return findSpecies(read, STARTER_SPECIES_ID);
+/**
+ * The species of the monster a player is given in a work: the one its maker
+ * chose, or the one everybody begins the game with. Whatever became of that
+ * species since, as it is for the monster everybody begins with.
+ */
+export function partnerSpeciesOf(read: Read, workId: string): Species | undefined {
+  const work = read
+    .select({ speciesId: works.partnerSpeciesId })
+    .from(works)
+    .where(eq(works.id, workId))
+    .get();
+  return findSpecies(read, work?.speciesId ?? STARTER_SPECIES_ID);
 }
 
 /** A monster for somebody who has just begun a work, as it is before anything became of it. */
@@ -159,6 +146,12 @@ export function partnerRow(
 
 // ---------------------------------------------------------------------------
 // What the admin API reads
+//
+// The species and the moves that come with the game, and none that somebody
+// made: those are not master data, and not the admin's to change
+// (retirement.ts). The two lists leave them out. One that is read by its id
+// is read after that file was asked whether it is there (`livenessOf`), or
+// straight after it was written, and is not asked about again here.
 // ---------------------------------------------------------------------------
 
 /** A species with the mark an admin needs to see: whether it has been retired. */
@@ -173,11 +166,12 @@ export function findAdminSpecies(read: Read, id: string): AdminSpecies | undefin
   return { ...found, retired: row?.retiredAt != null };
 }
 
-/** Every species, retired or not. */
+/** Every species of the game's own, retired or not. */
 export function listSpecies(read: Read): AdminSpecies[] {
   const ids = read
     .select({ id: species.id })
     .from(species)
+    .where(isNull(species.ownerId))
     .orderBy(asc(species.name), asc(species.id))
     .all();
 
@@ -189,11 +183,12 @@ export function listSpecies(read: Read): AdminSpecies[] {
   return all;
 }
 
-/** Every move, retired or not. */
+/** Every move of the game's own, retired or not. */
 export function listMoves(read: Read): AdminMove[] {
   return read
     .select({ id: moves.id, name: moves.name, power: moves.power, retiredAt: moves.retiredAt })
     .from(moves)
+    .where(isNull(moves.ownerId))
     .orderBy(asc(moves.name), asc(moves.id))
     .all()
     .map((row) => ({
@@ -204,6 +199,7 @@ export function listMoves(read: Read): AdminMove[] {
     }));
 }
 
+/** One of them, as the list has it. */
 export function findMove(read: Read, id: string): AdminMove | undefined {
   const row = read.select().from(moves).where(eq(moves.id, id)).get();
   if (row === undefined) return undefined;

@@ -68,6 +68,9 @@ const HIGHER: Spot[] = [
   [0.7, 0.3],
 ];
 
+/** The list of what a player made, for one who made nothing: as the server says it. */
+const NOTHING_MADE = { skins: [], stages: [], works: [], species: [], moves: [] };
+
 type Kind = "絵" | "ステージ" | "さくひん";
 
 function made(page: Page): Locator {
@@ -284,9 +287,7 @@ test.describe("mending a drawing", () => {
     const name = `ひとの-${RUN}`;
     const theirs = await drawStrokes(request, name, INK);
     // There is one player in this run. What they made is said to be nobody's of theirs.
-    await page.route("**/api/made", (route) =>
-      route.fulfill({ json: { skins: [], stages: [], works: [] } }),
-    );
+    await page.route("**/api/made", (route) => route.fulfill({ json: NOTHING_MADE }));
     await page.goto(`/#/pen/${theirs}`);
     await page.getByRole("button", { name: "このスキンをエディタで開く" }).click();
     await expect(penEditor(page).getByLabel("スキンの名前")).toHaveValue(name);
@@ -585,11 +586,9 @@ test.describe("putting away", () => {
   });
 
   test("has nothing to show at first, and says where each is made", async ({ page }) => {
-    await page.route("**/api/made", (route) =>
-      route.fulfill({ json: { skins: [], stages: [], works: [] } }),
-    );
+    await page.route("**/api/made", (route) => route.fulfill({ json: NOTHING_MADE }));
     await openMade(page);
-    await expect(made(page).locator("[data-none]")).toHaveCount(3);
+    await expect(made(page).locator("[data-none]")).toHaveCount(5);
     await expect(made(page).getByRole("link", { name: "さくひんエディタ" })).toHaveAttribute(
       "href",
       "#/work-editor",

@@ -2,13 +2,25 @@ import { eq, isNotNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { MAP_LIMITS, checkMadeMap } from "@mba/core";
-import type { AdminMap, KeptMap, MapDesign, MapSummary, OfferedSpecies, TileKind } from "@mba/core";
+import type { AdminMap, KeptMap, MapDesign, MapSummary, TileKind } from "@mba/core";
 import { mapEncounters, mapExits, maps } from "@mba/db";
 
 import { LOCAL_USER_ID } from "./auth.js";
 import { makeMap } from "./made-maps.js";
 import { START_MAP_ID } from "./maps.js";
-import { OTHER, another, as, counted, keep, send, setup, smallMap, starter } from "./testing.js";
+import {
+  OTHER,
+  another,
+  as,
+  counted,
+  giveAway,
+  keep,
+  send,
+  setup,
+  smallMap,
+  smallMonster,
+  starter,
+} from "./testing.js";
 import type { Asked } from "./testing.js";
 
 // ---------------------------------------------------------------------------
@@ -31,9 +43,6 @@ async function readDesign(app: Asked, id: string): Promise<KeptMap> {
 }
 
 const list = async (app: Asked) => (await (await app.request("/api/maps")).json()) as MapSummary[];
-
-const offered = async (app: Asked) =>
-  (await (await app.request("/api/species")).json()) as OfferedSpecies[];
 
 /** Has the map the game begins on stop listing the rock: nothing of the game's has it turn up after that. */
 async function unlistRock(app: Asked): Promise<void> {
@@ -295,6 +304,44 @@ describe("a POST of a map", () => {
     expect(kept(db).maps).toEqual([]);
   });
 
+  it("keeps a map with monsters its maker made in the grass, put away or not, beside the game's", async () => {
+    const { app } = setup();
+    const [out, away] = [
+      await keep(app, "/api/species", smallMonster("だしてある")),
+      await keep(app, "/api/species", smallMonster("しまった")),
+    ];
+    const put = await send(app, "PUT", `/api/species/${away}/put-away`, { putAway: true });
+    expect(put.status).toBe(200);
+
+    const encounters = [
+      { speciesId: out, weight: 3 },
+      { speciesId: "moss", weight: 1 },
+      { speciesId: away, weight: 6 },
+    ];
+    const id = await keepMap(app, smallMap("じぶんの", { encounters }));
+    const kept = (await readDesign(app, id)).encounters;
+    expect(kept).toHaveLength(3);
+    expect(kept).toEqual(expect.arrayContaining(encounters));
+  });
+
+  it("rejects a monster somebody else made, which that somebody can have turn up themselves", async () => {
+    const { app, db } = setup();
+    const theirs = await keep(app, "/api/species", smallMonster("ひとの"));
+    giveAway(db, "species", theirs);
+    const map = smallMap("ぬすむ", {
+      encounters: [
+        { speciesId: "moss", weight: 1 },
+        { speciesId: theirs, weight: 1 },
+      ],
+    });
+
+    const res = await send(app, "POST", "/api/maps", map);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: { kind: "not_own_species", speciesId: theirs } });
+    expect(kept(db).maps).toEqual([]);
+    expect((await send(as(app, OTHER), "POST", "/api/maps", map)).status).toBe(201);
+  });
+
   it("answers 413 for a body over the limit, without parsing it", async () => {
     const max = 64 * 1024;
     const { app, db } = setup();
@@ -431,43 +478,6 @@ describe("a map somebody made, and the game that comes with the app", () => {
 
     expect((await retireRock(app)).status).toBe(200);
     expect((await readDesign(app, id)).encounters).toEqual(rocky);
-  });
-});
-
-describe("GET /api/species", () => {
-  it("lists the monsters there are to put in the grass, by name, with what each is drawn in", async () => {
-    const { app } = setup();
-    const res = await app.request("/api/species");
-    expect(res.status).toBe(200);
-    const all = (await res.json()) as OfferedSpecies[];
-    // By what they are called, which is not the order of their ids.
-    expect(all.map((each) => each.id)).toEqual(["rock", "drop", "moss"]);
-    expect(all.map((each) => each.name)).toEqual([...all.map((each) => each.name)].sort());
-    expect(all[2]).toEqual({ id: "moss", name: "モリダマ", skinId: "species-moss", mine: false });
-  });
-
-  it("says no more of a monster than that: not what it is like in a battle", async () => {
-    const { app } = setup();
-    for (const each of await offered(app)) {
-      expect(Object.keys(each).sort()).toEqual(["id", "mine", "name", "skinId"]);
-    }
-  });
-
-  it("offers what a map is kept with, and leaves out what a map is refused for", async () => {
-    const { app } = setup();
-    await unlistRock(app);
-    expect((await retireRock(app)).status).toBe(200);
-
-    const all = await offered(app);
-    expect(all.map((each) => each.id)).toEqual(["drop", "moss"]);
-    // Everything on the list at once, which a map may have.
-    const encounters = all.map((each) => ({ speciesId: each.id, weight: 1 }));
-    expect((await send(app, "POST", "/api/maps", smallMap("みんな", { encounters }))).status).toBe(
-      201,
-    );
-    // And what is off it, which a map may not.
-    const rocky = smallMap("いわ", { encounters: [{ speciesId: "rock", weight: 1 }] });
-    expect((await send(app, "POST", "/api/maps", rocky)).status).toBe(400);
   });
 });
 

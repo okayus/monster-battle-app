@@ -15,6 +15,10 @@
  * its maker having touched it (docs/05-roadmap.md, Step 20). A map that comes
  * with the game is not one that was made, and cannot be in a work either.
  *
+ * The monster whoever plays a work of maps is given is held to the same as
+ * the monsters on a map: the maker's own, or one of the game's
+ * (made-monsters.ts).
+ *
  * A work is also the one thing a player makes that is written over. Nothing
  * is lost by that but the arrangement: the drawings and the stages are where
  * they were. It does mean that whose it is counts. A work is for everybody to
@@ -42,6 +46,8 @@ import type { UserId } from "./auth.js";
 import { resolved } from "./changes.js";
 import type { Resolved } from "./changes.js";
 import type { BodyError } from "./http.js";
+import { speciesNotOffered } from "./made-monsters.js";
+import type { SpeciesNotOffered } from "./made-monsters.js";
 import { theirOwn } from "./made.js";
 import type { NotTheirs } from "./made.js";
 import type { Decision, World } from "./runtime.js";
@@ -53,7 +59,9 @@ export type WorkRefusal =
   | { kind: "unknown_stage"; stageId: string }
   | { kind: "unknown_map"; mapId: string }
   /** There is such a map, and it is not one that whoever is asking made. */
-  | { kind: "not_own_map"; mapId: string };
+  | { kind: "not_own_map"; mapId: string }
+  /** The monster whoever plays it would be given is not one its maker may choose. */
+  | SpeciesNotOffered;
 
 /** A work that was kept, under its id. */
 type Kept = Decision<{ id: string }>;
@@ -116,6 +124,10 @@ function acceptWork(
   } else {
     const map = firstNotOwn(read, userId, places.mapIds);
     if (map !== undefined) return err(map);
+    if (places.partnerId !== undefined) {
+      const partner = speciesNotOffered(read, userId, [places.partnerId]);
+      if (partner !== undefined) return err(partner);
+    }
   }
 
   // Everything it names has been looked up. This is the line that says so.
@@ -216,10 +228,15 @@ function mapsOf(read: Read, workId: string): MapSummary[] {
  * work: it is of stages if it has any, and of maps if not. Keeping one
  * empties both lists before it fills one (changes.ts), so it never has both.
  */
-function placesOf(read: Read, workId: string): KeptPlaces {
+function placesOf(read: Read, workId: string, partnerId: string | null): KeptPlaces {
   const played = stagesOf(read, workId);
   if (played.length > 0) return { kind: "stages", stages: played };
-  return { kind: "maps", maps: mapsOf(read, workId) };
+  return {
+    kind: "maps",
+    maps: mapsOf(read, workId),
+    // Nobody chosen is null in a column, and nothing at all in an answer.
+    ...(partnerId === null ? {} : { partnerId }),
+  };
 }
 
 export function findWork(read: Read, userId: UserId, id: string): KeptWork | undefined {
@@ -238,6 +255,6 @@ export function findWork(read: Read, userId: UserId, id: string): KeptWork | und
       },
       names: { me: row.meName ?? undefined, friend: row.friendName ?? undefined },
     },
-    places: placesOf(read, row.id),
+    places: placesOf(read, row.id, row.partnerSpeciesId),
   };
 }

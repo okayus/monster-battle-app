@@ -175,7 +175,12 @@ describe("what the types refuse", () => {
     over: FinishedBattle,
     drawn: { byHand: Skin; parsed: Parsed<Skin> },
     recipe: Parsed<Appearance>,
-    master: { move: MoveInput; species: Checked<SpeciesInput>; unchecked: SpeciesInput },
+    master: {
+      move: MoveInput;
+      passed: Checked<MoveInput>;
+      species: Checked<SpeciesInput>;
+      unchecked: SpeciesInput;
+    },
     stage: { made: StageDesign; checked: Checked<StageDesign> },
     work: { made: WorkDesign; checked: Checked<WorkDesign> },
     own: OwnId,
@@ -256,6 +261,18 @@ describe("what the types refuse", () => {
     // @ts-expect-error — or has another put in its place
     const moved: Change = { kind: "works_repointed", ownerId, what: "stages", from: id, to: id };
 
+    // @ts-expect-error — a move somebody made has to pass the rules as one of the game's does
+    const weak: Change = { kind: "move_made", id, ownerId, move: master.move };
+    // @ts-expect-error — and a monster somebody made has to have what it names looked up
+    const loose: Change = { kind: "species_made", id, ownerId, species: master.species };
+    const made: Change = { kind: "species_made", id, ownerId, species: resolved(master.species) };
+    // @ts-expect-error — a move is written over only once somebody has asked whose it is
+    const renamed: Change = { kind: "move_changed", id, move: master.passed };
+    // @ts-expect-error — and so is a monster
+    const grabbed: Change = { kind: "species_changed", id, species: resolved(master.species) };
+    // @ts-expect-error — nor are somebody's monsters drawn in another drawing than one of theirs was mended into
+    const redrawn: Change = { kind: "species_redrawn", ownerId, from: id, to: id };
+
     // @ts-expect-error — somebody is called by a name only once it passed the rule for one
     const nameless: Change = { kind: "person_renamed", userId, person };
     const picked = pickUser(world.read, c, id);
@@ -280,6 +297,12 @@ describe("what the types refuse", () => {
       theirs,
       hidden,
       moved,
+      weak,
+      loose,
+      made,
+      renamed,
+      grabbed,
+      redrawn,
       nameless,
     ];
   };

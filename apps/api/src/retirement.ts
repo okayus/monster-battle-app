@@ -20,13 +20,15 @@
  * no way forward. They are handled where they are read instead.
  *
  * What players make is not part of it either, and is not master data at all.
- * A map somebody made is a row of the table the game's own maps are in, with
- * an owner on it. To this file such a row is not there: it cannot be retired
- * or brought back, nothing of the admin's can be pointed at it, and that it
- * lists a species does not stand in the way of retiring the species. Whoever
- * made it puts it away themselves (made.ts). A skin is the exception, and was
- * before there was anything else to make: one that a player drew is the
- * admin's to retire, because it is on a list everybody chooses from.
+ * A map, a monster and a move that somebody made are rows of the tables the
+ * game's own are in, with an owner on them. To this file such a row is not
+ * there: it cannot be retired or brought back, nothing of the admin's can be
+ * pointed at it, and that it points at something of the game's does not stand
+ * in the way of retiring that. A monster somebody made goes on knowing a move
+ * that was retired, and being drawn in a skin that was. Whoever made it puts
+ * it away themselves (made.ts). A skin is the exception, and was before there
+ * was anything else to make: one that a player drew is the admin's to retire,
+ * because it is on a list everybody chooses from.
  */
 
 import { and, asc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
@@ -58,7 +60,10 @@ export const RETIRABLE_TABLES = { species, moves, maps, skins } as const;
  * where a kind has rows that somebody made among its own.
  */
 function asMaster(kind: Retirable) {
-  return kind === "maps" ? isNull(maps.ownerId) : undefined;
+  if (kind === "maps") return isNull(maps.ownerId);
+  if (kind === "species") return isNull(species.ownerId);
+  if (kind === "moves") return isNull(moves.ownerId);
+  return undefined;
 }
 
 /** Whether something exists, and if it does, whether it is still in use. */
@@ -77,24 +82,24 @@ export function livenessOf(read: Read, kind: Retirable, id: string): Liveness {
 // What is in the way
 // ---------------------------------------------------------------------------
 
-/** Live species that know this move. */
+/** Live species that know this move. One somebody made is not one: it is not the admin's to change. */
 function speciesKnowing(read: Read, moveId: string): MasterReference[] {
   return read
     .select({ id: species.id, name: species.name })
     .from(speciesMoves)
     .innerJoin(species, eq(speciesMoves.speciesId, species.id))
-    .where(and(eq(speciesMoves.moveId, moveId), isNull(species.retiredAt)))
+    .where(and(eq(speciesMoves.moveId, moveId), isNull(species.retiredAt), asMaster("species")))
     .orderBy(asc(species.name), asc(species.id))
     .all()
     .map((row) => ({ kind: "species", id: row.id, name: row.name }));
 }
 
-/** Live species drawn with this skin. */
+/** Live species drawn with this skin, of the game's own. */
 function speciesWearing(read: Read, skinId: string): MasterReference[] {
   return read
     .select({ id: species.id, name: species.name })
     .from(species)
-    .where(and(eq(species.skinId, skinId), isNull(species.retiredAt)))
+    .where(and(eq(species.skinId, skinId), isNull(species.retiredAt), asMaster("species")))
     .orderBy(asc(species.name), asc(species.id))
     .all()
     .map((row) => ({ kind: "species", id: row.id, name: row.name }));

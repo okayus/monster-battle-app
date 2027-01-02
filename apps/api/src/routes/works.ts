@@ -52,7 +52,11 @@ const workSchema: z.ZodType<WorkDesign> = z.object({
   }),
   places: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("stages"), stageIds: z.array(z.string()) }),
-    z.object({ kind: z.literal("maps"), mapIds: z.array(z.string()) }),
+    z.object({
+      kind: z.literal("maps"),
+      mapIds: z.array(z.string()),
+      partnerId: z.string().optional(),
+    }),
   ]),
 });
 

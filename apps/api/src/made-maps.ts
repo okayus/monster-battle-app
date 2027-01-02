@@ -33,35 +33,35 @@ import type { MapRow, Read } from "@mba/db";
 import type { UserId } from "./auth.js";
 import { resolved } from "./changes.js";
 import type { Resolved } from "./changes.js";
+import { speciesNotOffered } from "./made-monsters.js";
+import type { SpeciesNotOffered } from "./made-monsters.js";
 import { encounterRowsOf } from "./maps.js";
-import { firstUnusable } from "./retirement.js";
 import type { Decision, World } from "./runtime.js";
 
 export type MadeMapRefusal =
   | MapError
-  /** There is no such monster, or there is and it was retired: nothing new may have it turn up. */
-  | { kind: "unknown_species"; speciesId: string }
-  | { kind: "retired_species"; speciesId: string };
+  /**
+   * A monster that may not turn up on it: there is none such, it is one of
+   * the game's that was retired, or it is one that somebody else made.
+   */
+  | SpeciesNotOffered;
 
 /** The rules, then who turns up on it: a map that may be kept, or why it may not. */
 function acceptMadeMap(
   read: Read,
+  userId: UserId,
   design: MapDesign,
 ): Result<Resolved<Checked<MapDesign>>, MadeMapRefusal> {
   const checked = checkMadeMap(design);
   if (!checked.ok) return checked;
 
-  const kind = firstUnusable(
+  // The map's maker's own monsters, and the game's: what the map editor offers (made-monsters.ts).
+  const kind = speciesNotOffered(
     read,
-    "species",
+    userId,
     design.encounters.map((encounter) => encounter.speciesId),
   );
-  if (kind !== undefined) {
-    return err({
-      kind: kind.why === "missing" ? "unknown_species" : "retired_species",
-      speciesId: kind.id,
-    });
-  }
+  if (kind !== undefined) return err(kind);
 
   // Everything it names has been looked up. This is the line that says so.
   return ok(resolved(checked.value));
@@ -78,7 +78,7 @@ export function makeMap(
   userId: UserId,
   design: MapDesign,
 ): Result<Decision<{ id: string }>, MadeMapRefusal> {
-  const accepted = acceptMadeMap(read, design);
+  const accepted = acceptMadeMap(read, userId, design);
   if (!accepted.ok) return accepted;
 
   const id = newId();

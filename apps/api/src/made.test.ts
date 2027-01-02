@@ -16,6 +16,8 @@ import {
   ofStages,
   send,
   setup,
+  smallMonster,
+  smallMove,
   smallStage,
   stagesIn,
 } from "./testing.js";
@@ -51,7 +53,17 @@ const make: Record<Made, (app: TestApp, name: string) => Promise<string>> = {
   skins: drawing,
   stages: stage,
   works: work,
+  species: (app, name) => keep(app, "/api/species", smallMonster(name)),
+  moves: (app, name) => keep(app, "/api/moves", smallMove(name)),
 };
+
+/**
+ * The kinds that are read one at a time, by an id. A monster and a move are
+ * not: what goes on showing one of those is in made-monsters.test.ts.
+ */
+const READ_BY_ID = ["skins", "stages", "works"] as const satisfies readonly Made[];
+
+const NOTHING: MadeThings = { skins: [], stages: [], works: [], species: [], moves: [] };
 
 const putAway = (app: TestApp, what: Made, id: string, is = true) =>
   send(app, "PUT", `/api/${what}/${id}/put-away`, { putAway: is });
@@ -62,7 +74,7 @@ async function listMade(app: TestApp): Promise<MadeThings> {
   return (await res.json()) as MadeThings;
 }
 
-/** The ids on the list that everybody chooses from. */
+/** The ids on the list that is chosen from: everybody's for some kinds, and the asker's own beside the game's for others. */
 async function offered(app: TestApp, what: Made): Promise<string[]> {
   const all = (await (await app.request(`/api/${what}`)).json()) as { id: string }[];
   return all.map((each) => each.id);
@@ -76,9 +88,9 @@ function putAwayAt(db: Db, what: Made, id: string): Date | null | undefined {
 // ---------------------------------------------------------------------------
 
 describe("GET /api/made", () => {
-  it("is three empty lists for whoever made nothing: what ships with the game is nobody's", async () => {
+  it("is an empty list of each kind for whoever made nothing: what ships with the game is nobody's", async () => {
     const { app } = setup();
-    expect(await listMade(app)).toEqual({ skins: [], stages: [], works: [] });
+    expect(await listMade(app)).toEqual(NOTHING);
   });
 
   it("lists what the one who asks made, each kind with the last one first", async () => {
@@ -91,6 +103,8 @@ describe("GET /api/made", () => {
       places: ofStages([hill]),
       cast: { skins: {}, names: {} },
     });
+    const bite = await make.moves(app, "ひっかく");
+    const beast = await make.species(app, "つちのこ");
     expect(await listMade(app)).toEqual({
       skins: [
         { id: second, name: "ねこ", keptAt: "2026-12-27T09:00:01.000Z", putAway: false },
@@ -98,8 +112,24 @@ describe("GET /api/made", () => {
       ],
       stages: [{ id: hill, name: "やま", keptAt: "2026-12-27T09:00:02.000Z", putAway: false }],
       works: [{ id: game, name: "ぼうけん", keptAt: "2026-12-27T09:00:03.000Z", putAway: false }],
+      species: [
+        { id: beast, name: "つちのこ", keptAt: "2026-12-27T09:00:05.000Z", putAway: false },
+      ],
+      moves: [{ id: bite, name: "ひっかく", keptAt: "2026-12-27T09:00:04.000Z", putAway: false }],
     });
   });
+
+  it.each(["species", "moves"] as const)(
+    "puts one of the %s where it belongs by the time it was last written over",
+    async (what) => {
+      const { app } = setup({ now: ticking(THEN) });
+      const older = await make[what](app, "まえから");
+      const newer = await make[what](app, "あとから");
+      const body = what === "species" ? smallMonster("なおした") : smallMove("なおした");
+      expect((await send(app, "PUT", `/api/${what}/${older}`, body)).status).toBe(200);
+      expect((await listMade(app))[what].map((each) => each.id)).toEqual([older, newer]);
+    },
+  );
 
   it("puts a work where it belongs by the time it was last changed", async () => {
     const { app } = setup({ now: ticking(THEN) });
@@ -158,16 +188,6 @@ describe.each(MADE)("PUT /api/%s/:id/put-away", (what) => {
     expect(putAwayAt(db, what, id)).toBeNull();
   });
 
-  it("goes on being read by its id", async () => {
-    const { app } = setup();
-    const id = await make[what](app, "しまう");
-    const before = await (await app.request(`/api/${what}/${id}`)).text();
-    await putAway(app, what, id);
-    const res = await app.request(`/api/${what}/${id}`);
-    expect(res.status).toBe(200);
-    expect(await res.text()).toBe(before);
-  });
-
   it("is the same request however often it is sent: the time does not move", async () => {
     const { app, db } = setup({ now: ticking(THEN) });
     const id = await make[what](app, "なんども");
@@ -198,7 +218,7 @@ describe.each(MADE)("PUT /api/%s/:id/put-away", (what) => {
     const res = await putAway(app, what, id);
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: { kind: "forbidden" } });
-    expect(await offered(app, what)).toContain(id);
+    expect(putAwayAt(db, what, id)).toBeNull();
   });
 
   it("refuses a body that does not say yes or no, and one that is too large", async () => {
@@ -220,12 +240,28 @@ describe.each(MADE)("PUT /api/%s/:id/put-away", (what) => {
   });
 });
 
+describe.each(READ_BY_ID)("one of the %s that is put away", (what) => {
+  it("goes on being read by its id", async () => {
+    const { app } = setup();
+    const id = await make[what](app, "しまう");
+    const before = await (await app.request(`/api/${what}/${id}`)).text();
+    await putAway(app, what, id);
+    const res = await app.request(`/api/${what}/${id}`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(before);
+  });
+});
+
 describe("what comes with the game", () => {
   it("is nobody's to put away", async () => {
-    const { app } = setup();
-    // A skin that ships with the game is a row with no owner, and the sample stage is not a row.
+    const { app, db } = setup();
+    // What ships with the game is a row with no owner, and the sample stage is not a row.
     expect((await putAway(app, "skins", "species-moss")).status).toBe(403);
+    expect((await putAway(app, "species", "moss")).status).toBe(403);
+    expect((await putAway(app, "moves", "bite")).status).toBe(403);
     expect((await putAway(app, "stages", SAMPLE_STAGE_ID)).status).toBe(404);
+    expect(putAwayAt(db, "species", "moss")).toBeNull();
+    expect(putAwayAt(db, "moves", "bite")).toBeNull();
   });
 
   it("is not said to be anybody's, and a stage says whether it is the asker's", async () => {

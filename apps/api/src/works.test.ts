@@ -115,6 +115,7 @@ describe("POST /api/works", () => {
           enemySkinId: DROP,
           friendSkinId: MOSS,
           friendName: "はかせ",
+          partnerSpeciesId: null,
           updatedAt: THEN,
           putAwayAt: null,
         },

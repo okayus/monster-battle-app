@@ -1,6 +1,6 @@
 /**
- * What the player made: their drawings, their stages and their works, to mend
- * them and to put them away.
+ * What the player made: their drawings, their stages, their works, their
+ * monsters and their moves, to mend them and to put them away.
  *
  * Nothing is thrown away here. What is put away is off the lists, goes on
  * being shown by what has it in it, and can be brought out again
@@ -89,7 +89,12 @@ const KINDS: Record<Made, { title: string; none: ReactNode }> = {
       </>
     ),
   },
+  species: { title: "モンスター", none: <>まだ、作ったモンスターが無い。</> },
+  moves: { title: "わざ", none: <>まだ、作ったわざが無い。</> },
 };
+
+/** The kinds there is an editor to open one in. */
+const MENDED: readonly Made[] = ["skins", "stages", "works"];
 
 /** What could not be done, and why. */
 interface Failure {
@@ -231,9 +236,11 @@ function Thing({
             </button>
           ) : (
             <>
-              <button type="button" onClick={onOpen}>
-                なおす
-              </button>
+              {MENDED.includes(what) && (
+                <button type="button" onClick={onOpen}>
+                  なおす
+                </button>
+              )}
               <button type="button" onClick={() => onMove(true)}>
                 しまう
               </button>

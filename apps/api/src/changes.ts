@@ -138,6 +138,16 @@ export type Change =
       from: OwnId;
       to: string;
     }
+  /** A player mended a drawing of theirs: the monsters they made are drawn in the new one. Nobody else's are. */
+  | { kind: "species_redrawn"; ownerId: UserId; from: OwnId; to: string }
+  /** A player kept a move they made. A move refers to nothing, so "checked" is all it need be. */
+  | { kind: "move_made"; id: string; ownerId: UserId; move: Checked<MoveInput> }
+  /** A player wrote over one of their moves. */
+  | { kind: "move_changed"; id: OwnId; move: Checked<MoveInput> }
+  /** A player kept a monster they made, together with the moves it knows. */
+  | { kind: "species_made"; id: string; ownerId: UserId; species: Resolved<Checked<SpeciesInput>> }
+  /** A player wrote over one of their monsters, and the moves it knows. */
+  | { kind: "species_changed"; id: OwnId; species: Resolved<Checked<SpeciesInput>> }
   /** A player put something of theirs away, or brought it out again. */
   | { kind: "put_away_set"; what: Made; id: OwnId; putAway: boolean }
   /** A player chose what to wear: the recipe, replacing the one before. */
@@ -166,6 +176,17 @@ function stored(state: BattleState) {
   return { status: state.status, state: JSON.stringify(state) };
 }
 
+/** What a species' own row says of it: everything but the moves it knows, and whose it is. */
+function speciesColumns(input: SpeciesInput) {
+  return {
+    name: input.name,
+    maxHp: input.maxHp,
+    attack: input.attack,
+    defense: input.defense,
+    skinId: input.skinId,
+  };
+}
+
 /**
  * A species and the moves it knows are one thing to the person editing them:
  * a species row with last time's moves still attached would be a state nobody
@@ -176,22 +197,21 @@ function stored(state: BattleState) {
  * "this species knows this move", and nothing refers to them. The species and
  * the move themselves stay: docs/03-data-model.md §削除しない.)
  */
+function knowMoves(tx: Tx, id: string, moveIds: readonly string[]): void {
+  tx.delete(speciesMoves).where(eq(speciesMoves.speciesId, id)).run();
+  for (const moveId of moveIds) {
+    tx.insert(speciesMoves).values({ speciesId: id, moveId }).run();
+  }
+}
+
+/** A species of the game's own, created or replaced: the admin's write is the one that is both. */
 function saveSpecies(tx: Tx, id: string, input: SpeciesInput): void {
-  const row = {
-    name: input.name,
-    maxHp: input.maxHp,
-    attack: input.attack,
-    defense: input.defense,
-    skinId: input.skinId,
-  };
+  const row = speciesColumns(input);
   tx.insert(species)
     .values({ id, ...row })
     .onConflictDoUpdate({ target: species.id, set: row })
     .run();
-  tx.delete(speciesMoves).where(eq(speciesMoves.speciesId, id)).run();
-  for (const moveId of input.moveIds) {
-    tx.insert(speciesMoves).values({ speciesId: id, moveId }).run();
-  }
+  knowMoves(tx, id, input.moveIds);
 }
 
 /**
@@ -263,9 +283,14 @@ function keepMap(
   }
 }
 
-/** What a work's own row says of it: everything but where it is played, and whose it is. */
+/**
+ * What a work's own row says of it: everything but the stages or the maps it
+ * is played on, and whose it is. The monster whoever plays it is given is on
+ * the row, and only a work of maps has one.
+ */
 function workColumns(work: WorkDesign, now: Date) {
   const { skins: drawnIn, names } = work.cast;
+  const { places } = work;
   return {
     name: work.name,
     meSkinId: drawnIn.me ?? null,
@@ -273,6 +298,7 @@ function workColumns(work: WorkDesign, now: Date) {
     enemySkinId: drawnIn.enemy ?? null,
     friendSkinId: drawnIn.friend ?? null,
     friendName: names.friend ?? null,
+    partnerSpeciesId: places.kind === "maps" ? (places.partnerId ?? null) : null,
     updatedAt: now,
   };
 }
@@ -402,6 +428,46 @@ function apply(tx: Tx, change: Change, now: Date): void {
       return lineUp(tx, change.id, change.work.places);
     case "works_repointed":
       return repoint(tx, change);
+    case "species_redrawn":
+      // As old as they were: nobody changed what they are like.
+      tx.update(species)
+        .set({ skinId: change.to })
+        .where(and(eq(species.ownerId, change.ownerId), eq(species.skinId, change.from)))
+        .run();
+      return;
+    case "move_made":
+      tx.insert(moves)
+        .values({
+          id: change.id,
+          ownerId: change.ownerId,
+          name: change.move.name,
+          power: change.move.power,
+          updatedAt: now,
+        })
+        .run();
+      return;
+    case "move_changed":
+      tx.update(moves)
+        .set({ name: change.move.name, power: change.move.power, updatedAt: now })
+        .where(eq(moves.id, change.id))
+        .run();
+      return;
+    case "species_made":
+      tx.insert(species)
+        .values({
+          id: change.id,
+          ownerId: change.ownerId,
+          ...speciesColumns(change.species),
+          updatedAt: now,
+        })
+        .run();
+      return knowMoves(tx, change.id, change.species.moveIds);
+    case "species_changed":
+      tx.update(species)
+        .set({ ...speciesColumns(change.species), updatedAt: now })
+        .where(eq(species.id, change.id))
+        .run();
+      return knowMoves(tx, change.id, change.species.moveIds);
     case "put_away_set": {
       const table = MADE_TABLES[change.what];
       tx.update(table)

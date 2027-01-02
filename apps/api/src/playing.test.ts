@@ -13,7 +13,7 @@ import type {
   WorkPlay,
   WorkSave,
 } from "@mba/core";
-import { battles, maps, ownedMonsters, workMaps, workSaves, workStages } from "@mba/db";
+import { battles, maps, ownedMonsters, workMaps, workSaves, workStages, works } from "@mba/db";
 
 import { LOCAL_USER_ID } from "./auth.js";
 import { START_MAP_ID } from "./maps.js";
@@ -33,6 +33,8 @@ import {
   send,
   setup,
   smallMap,
+  smallMonster,
+  smallMove,
   smallStage,
   stagesIn,
 } from "./testing.js";
@@ -189,6 +191,34 @@ function worldMonster(db: Db) {
 
 const worldSave = async (app: Asked) => (await (await app.request("/api/save")).json()) as SaveData;
 
+/** A work of maps that gives whoever plays it this monster. */
+function withPartner(mapIds: readonly string[], partnerId: string): WorkDesign {
+  return workOf(mapIds, { places: { kind: "maps", mapIds, partnerId } });
+}
+
+/** The monster a work is stored to give, or null where its maker chose none. */
+function partnerOfWork(db: Db, workId: string): string | null | undefined {
+  return db.select({ id: works.partnerSpeciesId }).from(works).where(eq(works.id, workId)).get()
+    ?.id;
+}
+
+/** Takes a species of the game's own out of use, the way the admin screen would: first off the map it is on. */
+async function retireSpecies(app: Asked, speciesId: string): Promise<void> {
+  const all = (await (await app.request("/api/admin/maps")).json()) as {
+    id: string;
+    retired: boolean;
+    encounters: { speciesId: string }[];
+  }[];
+  for (const { id, retired: _retired, ...map } of all) {
+    if (!map.encounters.some((each) => each.speciesId === speciesId)) continue;
+    const without = map.encounters.filter((each) => each.speciesId !== speciesId);
+    const res = await send(app, "PUT", `/api/admin/maps/${id}`, { ...map, encounters: without });
+    if (res.status !== 200) throw new Error(`taking it off a map: ${await res.text()}`);
+  }
+  const res = await send(app, "PUT", `/api/admin/species/${speciesId}/retired`, { retired: true });
+  if (res.status !== 200) throw new Error(`retiring a species: ${await res.text()}`);
+}
+
 const THEN = new Date("2027-01-02T09:00:00Z");
 
 // ---------------------------------------------------------------------------
@@ -272,8 +302,78 @@ describe("a work of maps", () => {
     expect(db.select().from(workMaps).all()).toHaveLength(1);
   });
 
+  it("keeps the monster whoever plays it is given, and says it back", async () => {
+    const { app, db } = setup();
+    const field = await keepMap(app, smallMap("はらっぱ"));
+    const id = await keep(app, "/api/works", withPartner([field], "drop"));
+
+    expect((await readWork(app, id)).places).toEqual({
+      kind: "maps",
+      maps: [{ id: field, name: "はらっぱ" }],
+      partnerId: "drop",
+    });
+    expect(partnerOfWork(db, id)).toBe("drop");
+    // One that says nothing of it is kept with none, and says nothing of it back.
+    const plain = await keepWork(app, [field]);
+    expect(partnerOfWork(db, plain)).toBeNull();
+    expect((await readWork(app, plain)).places).not.toHaveProperty("partnerId");
+  });
+
+  it("is written over with another monster, and with none", async () => {
+    const { app, db } = setup();
+    const field = await keepMap(app, smallMap("はらっぱ"));
+    const id = await keep(app, "/api/works", withPartner([field], "drop"));
+
+    expect((await send(app, "PUT", `/api/works/${id}`, withPartner([field], "rock"))).status).toBe(
+      200,
+    );
+    expect(partnerOfWork(db, id)).toBe("rock");
+    expect((await send(app, "PUT", `/api/works/${id}`, workOf([field]))).status).toBe(200);
+    expect(partnerOfWork(db, id)).toBeNull();
+  });
+
+  it("has no monster to give as a work of stages, whatever was sent with it", async () => {
+    const { app, db } = setup();
+    const field = await keepMap(app, smallMap("はらっぱ"));
+    const hill = await keep(app, "/api/stages", smallStage("やま"));
+    const id = await keep(app, "/api/works", withPartner([field], "drop"));
+
+    const staged = {
+      ...workOf([]),
+      places: { kind: "stages", stageIds: [hill], partnerId: "rock" },
+    };
+    expect((await send(app, "PUT", `/api/works/${id}`, staged)).status).toBe(200);
+    expect(partnerOfWork(db, id)).toBeNull();
+    expect((await readWork(app, id)).places).toEqual({
+      kind: "stages",
+      stages: [{ id: hill, name: "やま" }],
+    });
+    expect(partnerOfWork(db, await keep(app, "/api/works", staged))).toBeNull();
+  });
+
+  it("may give a monster its maker made, put away or not", async () => {
+    const { app, db } = setup();
+    const field = await keepMap(app, smallMap("はらっぱ"));
+    const [out, away] = [
+      await keep(app, "/api/species", smallMonster("だしてある")),
+      await keep(app, "/api/species", smallMonster("しまった")),
+    ];
+    const put = await send(app, "PUT", `/api/species/${away}/put-away`, { putAway: true });
+    expect(put.status).toBe(200);
+
+    for (const partnerId of [out, away]) {
+      const id = await keep(app, "/api/works", withPartner([field], partnerId));
+      expect(partnerOfWork(db, id)).toBe(partnerId);
+    }
+  });
+
   /** What a work of maps may be refused for. `field` is the id of a map that is there, and the asker's. */
-  const REFUSED: [string, (field: string, theirs: string) => unknown, Record<string, unknown>][] = [
+  type Why = Record<string, unknown>;
+  const REFUSED: [
+    string,
+    (field: string, theirs: string) => unknown,
+    Why | ((theirs: string) => Why),
+  ][] = [
     [
       "a work with no map",
       () => workOf([]),
@@ -309,29 +409,52 @@ describe("a work of maps", () => {
       (field) => ({ ...workOf([field]), places: { kind: "maps", stageIds: [field] } }),
       { kind: "malformed", at: "$.places.mapIds" },
     ],
+    [
+      "a monster to give that is not there",
+      (field) => withPartner([field], "nobody"),
+      { kind: "unknown_species", speciesId: "nobody" },
+    ],
+    [
+      "a monster to give that is not an id",
+      (field) => ({ ...workOf([field]), places: { kind: "maps", mapIds: [field], partnerId: 7 } }),
+      { kind: "malformed", at: "$.places.partnerId" },
+    ],
+    [
+      "a monster to give that somebody else made",
+      (field, theirs) => withPartner([field], theirs),
+      (theirs: string) => ({ kind: "not_own_species", speciesId: theirs }),
+    ],
+    [
+      "a monster to give that was retired",
+      (field) => withPartner([field], "rock"),
+      { kind: "retired_species", speciesId: "rock" },
+    ],
   ];
 
   describe.each(["POST", "PUT"])("sent with %s", (method) => {
     const kept = (db: Db) => ({
+      works: db.select().from(works).all(),
       maps: db.select().from(workMaps).all(),
       stages: db.select().from(workStages).all(),
     });
 
-    it.each(REFUSED)(
-      "is refused with 400, and changes nothing, for %s",
-      async (_l, body, error) => {
-        const { app, db } = setup();
-        const field = await keepMap(app, smallMap("はらっぱ"));
-        const id = await keepWork(app, [field]);
-        const before = kept(db);
+    it.each(REFUSED)("is refused with 400, and changes nothing, for %s", async (_l, body, why) => {
+      const { app, db } = setup();
+      const field = await keepMap(app, smallMap("はらっぱ"));
+      const id = await keep(app, "/api/works", withPartner([field], "drop"));
+      // A monster somebody else made, and one of the game's that is out of use.
+      const theirs = await keep(app, "/api/species", smallMonster("ひとの"));
+      giveAway(db, "species", theirs);
+      await retireSpecies(app, "rock");
+      const before = kept(db);
 
-        const path = method === "POST" ? "/api/works" : `/api/works/${id}`;
-        const res = await send(app, method, path, body(field, ""));
-        expect(res.status).toBe(400);
-        expect(await res.json()).toEqual({ error });
-        expect(kept(db)).toEqual(before);
-      },
-    );
+      const path = method === "POST" ? "/api/works" : `/api/works/${id}`;
+      const res = await send(app, method, path, body(field, theirs));
+      expect(res.status).toBe(400);
+      const error = typeof why === "function" ? why(theirs) : why;
+      expect(await res.json()).toEqual({ error });
+      expect(kept(db)).toEqual(before);
+    });
 
     it("is refused for somebody else's map, which that somebody can line up themselves", async () => {
       const { app, db } = setup();
@@ -385,6 +508,78 @@ describe("POST /api/works/:id/play", () => {
       ),
     });
     expect(opened.partner).toMatchObject({ level: 1, exp: 0, hp: 24, maxHp: 24, battleId: null });
+  });
+
+  it("gives the monster its maker chose for it, to whoever opens it", async () => {
+    const { app, db } = setup();
+    another(db);
+    const her = as(app, OTHER);
+    const move = await keep(app, "/api/moves", smallMove("ひっかく"));
+    const monster = await keep(app, "/api/species", smallMonster("あいぼう", { moveIds: [move] }));
+    const field = await keepMap(app, smallMap("はらっぱ"));
+    const id = await keep(app, "/api/works", withPartner([field], monster));
+
+    for (const who of [app, her]) {
+      const res = await play(who, id);
+      expect(res.status).toBe(201);
+      // As its maker made it: its numbers, its picture, and the move it knows.
+      expect(((await res.json()) as WorkPlay).partner).toMatchObject({
+        name: "あいぼう",
+        skinId: "species-rock",
+        level: 1,
+        hp: 17,
+        maxHp: 17,
+        attack: 4,
+        defense: 3,
+        moves: [{ id: move, name: "ひっかく", power: 9 }],
+      });
+    }
+    expect(partnerRow(db, id).speciesId).toBe(monster);
+    expect(partnerRow(db, id, OTHER).speciesId).toBe(monster);
+  });
+
+  it("leaves whoever began it with the monster they were given, when it is written over with another", async () => {
+    const { app, db } = setup();
+    another(db);
+    const field = await keepMap(app, smallMap("はらっぱ"));
+    const id = await keepWork(app, [field]);
+    const mine = await open(app, id);
+    expect(partnerRow(db, id).speciesId).toBe("moss");
+
+    expect((await send(app, "PUT", `/api/works/${id}`, withPartner([field], "drop"))).status).toBe(
+      200,
+    );
+    const again = await play(app, id);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual(mine);
+    expect(partnerRow(db, id).speciesId).toBe("moss");
+    // Whoever comes to it after that is given the other.
+    expect((await open(as(app, OTHER), id)).partner.skinId).toBe("species-drop");
+    expect(partnerRow(db, id, OTHER).speciesId).toBe("drop");
+  });
+
+  it("goes on giving a monster that was put away, or taken out of use, since it was chosen", async () => {
+    const { app, db } = setup();
+    another(db);
+    const field = await keepMap(app, smallMap("はらっぱ"));
+    const own = await keep(app, "/api/species", smallMonster("しまう"));
+    const [made, games] = [
+      await keep(app, "/api/works", withPartner([field], own)),
+      await keep(app, "/api/works", withPartner([field], "rock")),
+    ];
+    const put = await send(app, "PUT", `/api/species/${own}/put-away`, { putAway: true });
+    expect(put.status).toBe(200);
+    await retireSpecies(app, "rock");
+
+    const her = as(app, OTHER);
+    expect((await open(her, made)).partner.name).toBe("しまう");
+    expect((await open(her, games)).partner.skinId).toBe("species-rock");
+    expect(partnerRow(db, made, OTHER).speciesId).toBe(own);
+    expect(partnerRow(db, games, OTHER).speciesId).toBe("rock");
+    // And the work is kept again as it is: what it has, it may go on having.
+    expect((await send(app, "PUT", `/api/works/${made}`, withPartner([field], own))).status).toBe(
+      200,
+    );
   });
 
   it("sends the map as it is walked on: not its id, and not who turns up on it", async () => {
@@ -911,6 +1106,41 @@ describe("POST /api/works/:id/battles", () => {
     expect(row?.monsterId).not.toBe(worldMonster(game.db).id);
     // And it is read and played where every battle is.
     expect(await (await game.app.request(`/api/battles/${battle.id}`)).json()).toEqual(battle);
+  });
+
+  it("is fought by and against the monsters somebody made, as they were made", async () => {
+    const game = setup({ random: rolls(0) });
+    const { app } = game;
+    const move = await keep(app, "/api/moves", smallMove("ひっかく"));
+    const partner = await keep(app, "/api/species", smallMonster("あいぼう", { moveIds: [move] }));
+    const wild = await keep(
+      app,
+      "/api/species",
+      smallMonster("やせいの", { maxHp: 31, skinId: "species-drop" }),
+    );
+    const id = await keep(app, "/api/works", withPartner([await homeOf(app, wild)], partner));
+    await open(app, id);
+    await walk(app, id, { place: 0, position: GRASS });
+
+    const battle = await begin(app, id);
+    expect(battle).toMatchObject({
+      player: {
+        name: "あいぼう",
+        skinId: "species-rock",
+        hp: 17,
+        maxHp: 17,
+        moves: [{ id: move, name: "ひっかく", power: 9 }],
+      },
+      enemy: { name: "やせいの", skinId: "species-drop" },
+    });
+    expect(battle.enemy.maxHp).toBeGreaterThanOrEqual(31);
+    // The move somebody made is one that can be used.
+    const turn = await send(app, "POST", `/api/battles/${battle.id}/turn`, {
+      moveId: move,
+      turn: 0,
+    });
+    expect(turn.status).toBe(200);
+    expect(((await turn.json()) as TurnOutcome).battle.enemy.hp).toBeLessThan(battle.enemy.hp);
   });
 
   it("meets what lives on the map the player is on, and not on another of the work", async () => {

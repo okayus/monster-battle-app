@@ -770,7 +770,7 @@ export const MOVE_LIMITS = {
   maxPower: 999,
 } as const;
 
-/** What an admin submits for a move. */
+/** What is submitted for a move: by an admin, for one of the game's, and by a player, for one of their own. */
 export interface MoveInput {
   name: string;
   power: number;
@@ -797,7 +797,10 @@ export const SPECIES_LIMITS = {
   maxMoves: 4,
 } as const;
 
-/** What an admin submits for a species. Moves and the skin are named by id. */
+/**
+ * What is submitted for a species: by an admin, for one of the game's, and by
+ * a player, for one of their own. Moves and the skin are named by id.
+ */
 export interface SpeciesInput {
   name: string;
   maxHp: number;
@@ -984,16 +987,21 @@ export interface MapSummary {
 }
 
 /**
- * A monster there is to put in the grass of a map, as the map editor lists
- * it. What it is like in a battle is not on the list: a map only says who
- * turns up.
+ * A monster there is for a player to choose: to put in the grass of a map,
+ * and to give to whoever plays a work. Those are the ones that come with the
+ * game and are in use, and the ones the player asking made.
+ *
+ * It comes with what it is like in a battle. Whoever made one opens it from
+ * this list to change it.
  */
-export interface OfferedSpecies {
-  id: string;
-  name: string;
-  /** The skin it is drawn in. The drawing is fetched by this id. */
-  skinId: string;
-  /** True if the player asking made it. */
+export interface OfferedSpecies extends Species {
+  /** True if the player asking made it: it is theirs to change. */
+  mine: boolean;
+}
+
+/** A move there is for a player to give a monster of theirs, on the same terms. */
+export interface OfferedMove extends Move {
+  /** True if the player asking made it: it is theirs to change. */
   mine: boolean;
 }
 
@@ -2212,10 +2220,14 @@ export type WorkKind = (typeof WORK_KINDS)[number];
  * come through a stage (docs/05-roadmap.md, Step 20).
  *
  * The same stage, or the same map, may come up again.
+ *
+ * A work of maps can say which monster whoever plays it is given, by the id
+ * of its species. Where it does not, that is the one everybody begins the
+ * game with.
  */
 export type WorkPlaces =
   | { kind: "stages"; stageIds: readonly string[] }
-  | { kind: "maps"; mapIds: readonly string[] };
+  | { kind: "maps"; mapIds: readonly string[]; partnerId?: string };
 
 /** A work as it is made, and as it is sent to be kept. */
 export interface WorkDesign {
@@ -2224,10 +2236,14 @@ export interface WorkDesign {
   places: WorkPlaces;
 }
 
-/** The places of a work that was kept: each by its id, and by what it is called. */
+/**
+ * The places of a work that was kept: each by its id, and by what it is
+ * called. The monster of a work of maps is by its id alone, as its maker
+ * chose it.
+ */
 export type KeptPlaces =
   | { kind: "stages"; stages: readonly StageSummary[] }
-  | { kind: "maps"; maps: readonly MapSummary[] };
+  | { kind: "maps"; maps: readonly MapSummary[]; partnerId?: string };
 
 /** A work that was kept: what it is made of by id, and what each of its places is called. */
 export interface KeptWork {
@@ -2307,19 +2323,20 @@ export interface WorkTravel {
 // What somebody made
 //
 // Drawings, stages and works are for everybody to see, and for whoever made
-// them to mend and to put away. One that is put away is left out of the
+// them to mend and to put away. Monsters and moves are their maker's alone
+// to use, and to put away as well. One that is put away is left out of the
 // lists, and goes on being shown by whatever points at it.
 // ---------------------------------------------------------------------------
 
-/** What a player can make, by the names the API has for it. */
-export const MADE = ["skins", "stages", "works"] as const;
+/** What a player can make and put away, by the names the API has for it. */
+export const MADE = ["skins", "stages", "works", "species", "moves"] as const;
 export type Made = (typeof MADE)[number];
 
 /** Something a player made, as the list of what they made shows it. */
 export interface MadeThing {
   id: string;
   name: string;
-  /** When it was kept, as an ISO 8601 time. A work is written over: for one, when it was last. */
+  /** When it was kept, as an ISO 8601 time. A work, a monster and a move are written over: for those, when it was last. */
   keptAt: string;
   putAway: boolean;
 }
