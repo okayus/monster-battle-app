@@ -5,7 +5,8 @@
  * What a press does to a map is for the unit tests of the editor's model, and
  * which maps the server keeps for the tests of the API. These go through the
  * screen: that a stroke of a real mouse paints, that what was painted is what
- * is kept, and that a kept map can be opened to make another from.
+ * is kept, and that a kept map can be opened, to be mended or to make
+ * another from.
  *
  * A map is walked on in a work. That is in map-works.spec.ts.
  */
@@ -198,14 +199,25 @@ test.describe("the map editor", () => {
     await expect(said).toHaveCount(0);
   });
 
-  test("keeps a new map each time, and says why one cannot be kept", async ({ page, request }) => {
+  test("keeps the same map again once it is kept, and says why one cannot be kept", async ({
+    page,
+    request,
+  }) => {
     const name = `にどめ-${RUN}`;
     await mapEditor(page).getByLabel("なまえ").fill(name);
     await keepMap(page).click();
     await expect(mapEditor(page).getByRole("status")).toHaveText("保存した。");
+    const first = await idOf(request, name);
+
+    // Kept again, it is the map that was kept that is mended: there is still one of that name.
+    await paint(page, "みず", 3, 8);
     await keepMap(page).click();
-    await expect(listed(page, name)).toHaveCount(2);
-    expect((await ownMaps(request)).filter((map) => map.name === name)).toHaveLength(2);
+    await expect(mapEditor(page).getByRole("status")).toHaveText("保存した。");
+    await expect(listed(page, name)).toHaveCount(1);
+    const kept = (await ownMaps(request)).filter((map) => map.name === name);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]?.id).not.toBe(first);
+    expect((await keptMap(request, kept[0]?.id ?? "")).tiles[8 * 16 + 3]).toBe("water");
 
     const missing = mapEditor(page).locator("[data-blocked]");
     await expect(missing).toHaveCount(0);
@@ -248,10 +260,12 @@ test.describe("the map editor", () => {
 
     await mapEditor(page).getByLabel("なまえ").fill(second);
     await paint(page, "みず", 1, 1);
-    await keepMap(page).click();
+    await mapEditor(page).getByRole("button", { name: "べつのマップとして保存" }).click();
     await expect(listed(page, second)).toHaveCount(1);
+    await expect(listed(page, first)).toHaveCount(1);
 
     expect((await keptMap(request, await idOf(request, second))).tiles[5 + 1]).toBe("water");
+    expect(await idOf(request, first)).toBe(id);
     expect(await keptMap(request, id)).toMatchObject({
       name: first,
       tiles: mapOf(first, FIELD).tiles,

@@ -4,10 +4,10 @@
  *
  * Nothing is thrown away here. What is put away is off the lists, goes on
  * being shown by what has it in it, and can be brought out again
- * (docs/03-data-model.md §しまう). Every time a drawing or a stage is mended
- * the one before is put away, so there can be a good many of them: they are
- * under a heading of their own, and their pictures are asked for once it is
- * opened.
+ * (docs/03-data-model.md §しまう). Every time a drawing, a stage or a map is
+ * mended the one before is put away, so there can be a good many of them:
+ * they are under a heading of their own, and their pictures are asked for
+ * once it is opened.
  */
 
 import { useState } from "react";
@@ -15,6 +15,7 @@ import type { CSSProperties, ReactNode } from "react";
 
 import { MADE } from "@mba/core";
 import type {
+  KeptMap,
   KeptStage,
   KeptWork,
   Made,
@@ -28,6 +29,7 @@ import { Sprite } from "@mba/sprite-react";
 
 import {
   fetchMade,
+  fetchMapDesign,
   fetchMoves,
   fetchOffered,
   fetchSkin,
@@ -46,6 +48,8 @@ export interface Openers {
   onSkin: (id: string, skin: Skin, mine: boolean) => void;
   onStage: (stage: KeptStage) => void;
   onWork: (work: KeptWork) => void;
+  /** With the monsters there are to choose: a map is opened with those in its grass that are among them. */
+  onMap: (map: KeptMap, offered: readonly OfferedSpecies[]) => void;
   /** With the moves there are to choose: a monster is opened with those of its moves that are among them. */
   onMonster: (species: OfferedSpecies, moves: readonly OfferedMove[]) => void;
   onMove: (move: OfferedMove) => void;
@@ -151,6 +155,7 @@ function Things({
   onSkin,
   onStage,
   onWork,
+  onMap,
   onMonster,
   onMove,
 }: Openers & { first: MadeThings }) {
@@ -174,8 +179,12 @@ function Things({
       const work = await fetchWork(id);
       return work.ok ? onWork(work.value) : failed(work.error);
     }
-    // A map is put away here, and not mended yet: there is no button for it.
-    if (what === "maps") return;
+    if (what === "maps") {
+      // Asked for side by side: neither answer is needed for the other request.
+      const [map, choosable] = await Promise.all([fetchMapDesign(id), fetchOffered()]);
+      if (!map.ok) return failed(map.error);
+      return choosable.ok ? onMap(map.value, choosable.value) : failed(choosable.error);
+    }
     // A monster and a move are not read one at a time. Each is on the list it is chosen from.
     const moves = await fetchMoves();
     if (!moves.ok) return failed(moves.error);
@@ -296,11 +305,9 @@ function Thing({
             </button>
           ) : (
             <>
-              {what !== "maps" && (
-                <button type="button" onClick={onOpen}>
-                  なおす
-                </button>
-              )}
+              <button type="button" onClick={onOpen}>
+                なおす
+              </button>
               <button type="button" onClick={() => onMove(true)}>
                 しまう
               </button>

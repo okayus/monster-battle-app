@@ -11,10 +11,17 @@
  * Who turns up in the grass is chosen by how often, in three steps, and not
  * by a number. The server keeps a weight, as it does for the maps that come
  * with the game, and this file says which weight each step is.
+ *
+ * A map that was kept is not painted over. Kept again it is a new map, which
+ * takes the place of the old one in the works of whoever painted it. So the
+ * editor knows whether what is in hand is kept somewhere already, and where.
  */
 
 import { MAP_LIMITS, TILE_KINDS, canStandOn, checkMadeMap, isWalkable, tileAt } from "@mba/core";
 import type { KeptMap, MadeMap, MapDesign, MapError, Position, TileKind } from "@mba/core";
+
+import { keptUnder } from "../keeping.js";
+import type { Keeping } from "../keeping.js";
 
 /** How large a map is that is begun here. One that was kept another size is opened as it is. */
 export const NEW_MAP_SIZE = { width: 16, height: 12 } as const;
@@ -41,6 +48,8 @@ export function frequencyOf(weight: number): Frequency {
 }
 
 export interface Painting {
+  /** The map that is being mended, or none for one that has not been kept. */
+  keeping: Keeping;
   name: string;
   /** The map without its name, which is above, as it is typed. */
   map: Omit<MadeMap, "name">;
@@ -48,8 +57,8 @@ export interface Painting {
   meets: Readonly<Record<string, Frequency>>;
   brush: Brush;
   /**
-   * How many monsters a map that was opened had in its grass that there are
-   * no longer to choose from. They were left out, and this is what says so.
+   * How many monsters were in the grass of the map in hand that there are no
+   * longer to choose from. They were left out, and this is what says so.
    */
   leftOut: number;
 }
@@ -93,6 +102,7 @@ function fromArt(art: readonly string[]): Omit<MadeMap, "name"> {
 /** A map to begin from: one that can be kept as it is, with nobody in its grass yet. */
 export function newMap(): Painting {
   return {
+    keeping: { id: null },
     name: "あたらしいマップ",
     map: fromArt(NEW_MAP_ART),
     meets: {},
@@ -109,10 +119,19 @@ export type PaintEvent =
   /** How often a monster turns up was chosen, or null for not at all. */
   | { kind: "meeting_picked"; speciesId: string; frequency: Frequency | null }
   /**
-   * A map that was kept was opened, in place of the one in hand, to make
-   * another from. `offered` are the ids of the monsters there are to choose.
+   * A map that was kept was opened, in place of the one in hand: the
+   * player's own to be mended, and anybody else's to make another from.
+   * `offered` are the ids of the monsters there are to choose.
    */
   | { kind: "opened"; map: KeptMap; offered: readonly string[] }
+  /**
+   * Which monsters there are to choose is known, or known anew. The map in
+   * hand may be older than that: painted before one of them was put away, or
+   * read back from what the browser kept.
+   */
+  | { kind: "held_to"; offered: readonly string[] }
+  /** What was in hand as this has been kept, under this id: from here on it is that map that is mended. */
+  | { kind: "kept"; saved: Keeping; id: string }
   | { kind: "started_anew" };
 
 function same(a: Position, b: Position | undefined): boolean {
@@ -155,7 +174,7 @@ export function strokes(brush: Brush): boolean {
 
 /** A kept map as the editor has one in hand, with what is no longer to be had left out. */
 function opened(
-  { name, width, height, tiles, spawn, exit, encounters }: KeptMap,
+  { id, mine, name, width, height, tiles, spawn, exit, encounters }: KeptMap,
   offered: readonly string[],
 ): Painting {
   const meets: Record<string, Frequency> = {};
@@ -165,6 +184,8 @@ function opened(
     else leftOut += 1;
   }
   return {
+    // Only its maker's to mend (the server asks as well). Anybody else's is where a new one begins.
+    keeping: { id: mine ? id : null },
     name: name.slice(0, MAP_LIMITS.maxNameLength),
     map: { width, height, tiles, spawn, exit },
     meets,
@@ -195,6 +216,16 @@ export function paint(state: Painting, event: PaintEvent): Painting {
     }
     case "opened":
       return opened(event.map, event.offered);
+    case "held_to": {
+      const stays = (id: string) => event.offered.includes(id);
+      const ids = Object.keys(state.meets);
+      const gone = ids.filter((id) => !stays(id)).length;
+      if (gone === 0) return state;
+      const meets = Object.fromEntries(Object.entries(state.meets).filter(([id]) => stays(id)));
+      return { ...state, meets, leftOut: state.leftOut + gone };
+    }
+    case "kept":
+      return keptUnder(state, event.saved, event.id);
     case "started_anew":
       return newMap();
   }

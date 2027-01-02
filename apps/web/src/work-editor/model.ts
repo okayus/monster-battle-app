@@ -85,8 +85,8 @@ export type ArrangeEvent =
   | { kind: "map_removed"; at: number }
   /** A monster was chosen for whoever plays, or null for the one everybody begins with. */
   | { kind: "partner_picked"; speciesId: string | null }
-  /** A drawing or a stage was mended: the new one is under another id, and may have another name. */
-  | { kind: "mended"; what: "skins" | "stages"; from: string; to: string; name: string }
+  /** A drawing, a stage or a map was mended: the new one is under another id, and may have another name. */
+  | { kind: "mended"; what: "skins" | "stages" | "maps"; from: string; to: string; name: string }
   /** What was in hand as this has been kept, under this id: from here on it is that work that is changed. */
   | { kind: "kept"; saved: Keeping; id: string }
   /** A work that was kept was opened, in place of the one in hand. */
@@ -131,6 +131,11 @@ function mended(
     if (!state.stages.some((stage) => stage.id === from)) return state;
     const stages = state.stages.map((stage) => (stage.id === from ? { id: to, name } : stage));
     return { ...state, stages };
+  }
+  if (what === "maps") {
+    if (!state.maps.some((map) => map.id === from)) return state;
+    const maps = state.maps.map((map) => (map.id === from ? { id: to, name } : map));
+    return { ...state, maps };
   }
   const roles = CAST_ROLES.filter((role) => state.skins[role] === from);
   if (roles.length === 0) return state;

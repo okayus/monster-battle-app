@@ -395,6 +395,34 @@ describe("a work of maps", () => {
     expect(arranged(twice, { kind: "map_removed", at: 4 })).toBe(twice);
   });
 
+  it("has the new map wherever it had one that was mended, and is the very state where it had none", () => {
+    const mended = (what: "skins" | "stages" | "maps", from: string): ArrangeEvent => ({
+      kind: "mended",
+      what,
+      from,
+      to: `${from}-mended`,
+      name: "ひろいはらっぱ",
+    });
+    const twice = arranged(WALKED, addMap(FIELD));
+    const after = arranged(twice, mended("maps", FIELD.id));
+    expect(after.maps).toEqual([
+      { id: "map-field-mended", name: "ひろいはらっぱ" },
+      CAVE,
+      LAKE,
+      { id: "map-field-mended", name: "ひろいはらっぱ" },
+    ]);
+    // The stages it has beside them, and everything else, are as they were.
+    expect(after).toEqual({ ...twice, maps: after.maps });
+    expect(after.keeping).toBe(twice.keeping);
+
+    expect(arranged(twice, mended("maps", "map-nowhere"))).toBe(twice);
+    // An id is one of a map, of a stage or of a skin, and of one only.
+    expect(arranged(twice, mended("stages", FIELD.id))).toBe(twice);
+    expect(arranged(twice, mended("skins", FIELD.id))).toBe(twice);
+    const staged = arranged(twice, { kind: "stage_added", stage: { id: "stage-1", name: "やま" } });
+    expect(arranged(staged, mended("maps", "stage-1"))).toBe(staged);
+  });
+
   it("has no more maps than there may be", () => {
     const { maxMaps } = WORK_LIMITS;
     const full = through(newWork(), OF_MAPS, ...new Array(maxMaps).fill(addMap(FIELD)));

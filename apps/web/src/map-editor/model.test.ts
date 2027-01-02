@@ -362,3 +362,105 @@ describe("a map that was kept", () => {
     expect(paint(open(KEPT), { kind: "started_anew" })).toEqual(newMap());
   });
 });
+
+describe("which map is in hand", () => {
+  const KEPT: KeptMap = {
+    id: "map-1",
+    name: "ちいさいもり",
+    mine: true,
+    width: 3,
+    height: 2,
+    tiles: ["path", "grass", "path", "tree", "water", "path"],
+    spawn: { x: 0, y: 0 },
+    exit: { x: 2, y: 1 },
+    encounters: [],
+  };
+  const open = (map: KeptMap) => paint(newMap(), { kind: "opened", map, offered: [] });
+
+  it("is none that is kept, for a new one", () => {
+    expect(newMap().keeping).toEqual({ id: null });
+  });
+
+  it("is the player's own that was opened, to be mended, and none where it is somebody else's", () => {
+    expect(open(KEPT).keeping).toEqual({ id: "map-1" });
+    expect(open({ ...KEPT, mine: false }).keeping).toEqual({ id: null });
+    expect(paint(open(KEPT), { kind: "started_anew" }).keeping).toEqual({ id: null });
+  });
+
+  it("stays the same one through whatever is done to it", () => {
+    const state = open(KEPT);
+    const after = through(
+      state,
+      { kind: "named", name: "おおきいもり" },
+      { kind: "brush_picked", brush: "water" },
+      { kind: "pressed", at: { x: 1, y: 0 } },
+      { kind: "meeting_picked", speciesId: "moss", frequency: "often" },
+      { kind: "held_to", offered: [] },
+    );
+    expect(after).not.toBe(state);
+    expect(after.keeping).toBe(state.keeping);
+  });
+
+  it("is the one it was kept as, once it is kept: what is kept next is kept in its place", () => {
+    const state = pressedWith(newMap(), "water", PATH);
+    const kept = paint(state, { kind: "kept", saved: state.keeping, id: "map-2" });
+    expect(kept).toEqual({ ...state, keeping: { id: "map-2" } });
+    // And again: a map that was mended is under another id from then on.
+    const again = paint(kept, { kind: "kept", saved: kept.keeping, id: "map-3" });
+    expect(again.keeping).toEqual({ id: "map-3" });
+  });
+
+  it("is not changed by the answer to a save of what was in hand before", () => {
+    const old = newMap();
+    const next = paint(old, { kind: "started_anew" });
+    expect(paint(next, { kind: "kept", saved: old.keeping, id: "map-2" })).toBe(next);
+    const opened = open(KEPT);
+    expect(paint(opened, { kind: "kept", saved: old.keeping, id: "map-2" })).toBe(opened);
+  });
+});
+
+describe("the monsters there are to choose, once they are known", () => {
+  const meeting = (...ids: string[]) =>
+    through(
+      newMap(),
+      ...ids.map(
+        (speciesId): PaintEvent => ({ kind: "meeting_picked", speciesId, frequency: "usual" }),
+      ),
+    );
+
+  it("leave out of the grass whoever is not among them, and say how many that is", () => {
+    const state = paint(meeting("moss", "gone", "drop", "away"), {
+      kind: "held_to",
+      offered: ["drop", "rock", "moss"],
+    });
+    expect(state.meets).toEqual({ moss: "usual", drop: "usual" });
+    expect(state.leftOut).toBe(2);
+    expect(toDesign(state).encounters.map((each) => each.speciesId)).toEqual(["drop", "moss"]);
+  });
+
+  it("are the very state where everybody in the grass is among them", () => {
+    const state = meeting("moss", "drop");
+    expect(paint(state, { kind: "held_to", offered: ["drop", "rock", "moss"] })).toBe(state);
+    const empty = newMap();
+    expect(paint(empty, { kind: "held_to", offered: [] })).toBe(empty);
+  });
+
+  it("add to what was left out when the map was opened", () => {
+    const map: KeptMap = {
+      id: "map-1",
+      name: "もり",
+      mine: true,
+      ...newMap().map,
+      encounters: [
+        { speciesId: "moss", weight: 3 },
+        { speciesId: "drop", weight: 3 },
+        { speciesId: "gone", weight: 3 },
+      ],
+    };
+    const opened = paint(newMap(), { kind: "opened", map, offered: ["moss", "drop"] });
+    expect(opened.leftOut).toBe(1);
+    const held = paint(opened, { kind: "held_to", offered: ["moss"] });
+    expect(held.meets).toEqual({ moss: "usual" });
+    expect(held.leftOut).toBe(2);
+  });
+});

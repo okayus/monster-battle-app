@@ -8,7 +8,8 @@
  *
  * A map is not played by itself. It is lined up in a work, in the work
  * editor, and walked on there: so keeping one leads nowhere, and says where
- * to go next.
+ * to go next. What is in hand stays in hand, and is mended by what is kept
+ * next.
  *
  * What a map and a monster are called is put on the page as text, and as the
  * value of a text field, and in no other way. A tile is called by where it
@@ -24,11 +25,14 @@ import type { KeptMap, MapSummary, OfferedSpecies, Position, Result } from "@mba
 import { AskedTwice } from "../AskedTwice.js";
 import { fetchMapDesign, fetchOffered, fetchOwnMaps, fetchSkin, keepMap } from "../api.js";
 import type { ApiError } from "../api.js";
+import type { Saved } from "../keeping.js";
 import { Loaded, useSettled } from "../loaded.js";
 import { DOOR, DOT, TILE_COLOURS, TILE_NAMES } from "../map/tiles.js";
 import { MonsterSprite } from "../MonsterSprite.js";
 import type { Picture } from "../MonsterSprite.js";
+import { NotKept } from "../NotKept.js";
 import { hrefs } from "../route.js";
+import type { Unkept } from "../useDraft.js";
 import {
   BRUSHES,
   FREQUENCIES,
@@ -59,31 +63,58 @@ async function loadOffered(): Promise<Result<Offered[], ApiError>> {
   return ok(offered.value.map((species) => ({ species, picture: fetchSkin(species.skinId) })));
 }
 
+/** The ids of the monsters there are to choose. */
+function idsOf(offered: readonly Offered[]): string[] {
+  return offered.map(({ species }) => species.id);
+}
+
 export function MapEditor({
   state,
   dispatch,
+  unkept,
+  onSaved,
 }: {
   state: Painting;
   dispatch: Dispatch<PaintEvent>;
+  /** Why the map would not be there after the page was closed, or null when it would. */
+  unkept: Unkept | null;
+  /** The map was kept, as a new map or in the place of one. */
+  onSaved: (saved: Saved) => void;
 }) {
-  const [offered] = useState(loadOffered);
+  const [offered] = useState(() => {
+    const asked = loadOffered();
+    // The map in hand may be older than this list: painted before a monster
+    // was put away, or left in the browser some days ago.
+    void asked.then((all) => {
+      if (all.ok) dispatch({ kind: "held_to", offered: idsOf(all.value) });
+    });
+    return asked;
+  });
   const [kept, setKept] = useState(fetchOwnMaps);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const blocked = whyNotKept(state);
+  const canSave = blocked === null && save.kind !== "saving";
   // A map that is opened is held to the monsters there are to choose, so none is opened before they are known.
   const known = useSettled(offered);
-  const choosable = known?.ok === true ? known.value.map(({ species }) => species.id) : null;
+  const choosable = known?.ok === true ? idsOf(known.value) : null;
 
-  const onSave = async () => {
+  /** Keeps what is painted in the place of a map, or as a new one. */
+  const onSave = async (from: string | null) => {
     setSave({ kind: "saving" });
-    const result = await keepMap(toDesign(state));
+    const { keeping } = state;
+    const design = toDesign(state);
+    const result = await keepMap(from, design);
     if (!result.ok) {
       setSave({ kind: "failed", error: result.error });
       return;
     }
+    const { id } = result.value;
     setSave({ kind: "saved" });
+    // Not through `tell`: that it is kept is what "保存した" says.
+    dispatch({ kind: "kept", saved: keeping, id });
     // The list is the server's: what it shows after this is what came back out of the database.
     setKept(fetchOwnMaps());
+    onSaved({ id, from, name: design.name });
   };
 
   /** Says to the model what happened, and takes back "保存した": it was said of the map as it was. */
@@ -95,6 +126,11 @@ export function MapEditor({
   return (
     <section aria-label="マップエディタ">
       <h2>マップエディタ</h2>
+      <p data-which>
+        {state.keeping.id === null
+          ? "あたらしいマップを作っている。"
+          : "保存してあるマップを、なおしている。"}
+      </p>
       <p>
         <label>
           なまえ{" "}
@@ -120,13 +156,14 @@ export function MapEditor({
       </section>
 
       <div style={row}>
-        <button
-          type="button"
-          disabled={blocked !== null || save.kind === "saving"}
-          onClick={() => void onSave()}
-        >
+        <button type="button" disabled={!canSave} onClick={() => void onSave(state.keeping.id)}>
           {save.kind === "saving" ? "保存中…" : "保存"}
         </button>
+        {state.keeping.id !== null && (
+          <button type="button" disabled={!canSave} onClick={() => void onSave(null)}>
+            べつのマップとして保存
+          </button>
+        )}
         <AskedTwice
           of={state}
           label="新しく作る"
@@ -145,9 +182,9 @@ export function MapEditor({
       {blocked !== null && blocked !== "bad_name" && (
         <p role="alert">このマップは保存できない（{blocked}）</p>
       )}
+      <NotKept what="マップ" unkept={unkept} />
       <p>
-        保存すると、じぶんのマップに入る。保存するたびに、あたらしいマップが 1
-        つふえる。マップは、さくひんエディタで、さくひんに並べて歩く。
+        保存すると、じぶんのマップに入る。保存してあるマップをなおして保存すると、それを並べているじぶんのさくひんでも、なおしたマップになる。マップは、さくひんエディタで、さくひんに並べて歩く。
       </p>
 
       <section aria-label="じぶんのマップ">
@@ -400,7 +437,7 @@ function Meetings({
       )}
       {state.leftOut > 0 && (
         <p data-left-out>
-          開いたマップに出ていたモンスターのうち、{state.leftOut}{" "}
+          草むらに出していたモンスターのうち、{state.leftOut}{" "}
           しゅるいは、いまは選べないので、はずした。
         </p>
       )}
@@ -412,7 +449,7 @@ function Meetings({
 
 const list: CSSProperties = { margin: "0.75rem 0", paddingLeft: "1.5rem" };
 
-/** The maps the player kept, the newest first, each to be opened to make another from. */
+/** The maps the player kept, the newest first, each to be opened and mended. */
 function Kept({
   maps,
   onOpen,
@@ -451,7 +488,7 @@ function Kept({
         ))}
       </ol>
       <p>
-        「開く」と、そのマップから、あたらしいマップを作れる。いまエディタにあるマップは、置きかわる。開いたマップは、変わらない。
+        「開く」と、そのマップを、なおせる。いまエディタにあるマップは、置きかわる。もとのマップを残したいときは、「べつのマップとして保存」を押す。
       </p>
     </>
   );

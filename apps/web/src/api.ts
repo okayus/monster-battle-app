@@ -209,9 +209,16 @@ export function fetchMapDesign(id: string): Promise<Result<KeptMap, ApiError>> {
   return request(`/api/maps/${encodeURIComponent(id)}/design`);
 }
 
-/** Keeps a map, and returns the id it is kept under. */
-export function keepMap(map: MapDesign): Promise<Result<{ id: string }, ApiError>> {
-  return request("/api/maps", {
+/**
+ * Keeps a map, and returns the id it is kept under: a new one, as for a stage
+ * (`keepStage`). Kept in the place of one of the player's own, it is there
+ * wherever their works had that one.
+ */
+export function keepMap(
+  from: string | null,
+  map: MapDesign,
+): Promise<Result<{ id: string }, ApiError>> {
+  return request(from === null ? "/api/maps" : `/api/maps/${encodeURIComponent(from)}/mends`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(map),
