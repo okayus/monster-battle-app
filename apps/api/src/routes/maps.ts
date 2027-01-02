@@ -7,13 +7,17 @@
  *                              where a new player starts, and its exits
  *   GET  /api/maps/:id/design  a map that was made, as it was kept, with who turns
  *                              up on it
+ *   POST /api/maps/:id/mends   what became of a map of one's own: kept as a new
+ *                              one, which takes the old one's place in its
+ *                              maker's works
  *
  * Two kinds of map, and a path for reading each. The maps of the game that
  * comes with the app are master data: they are written through the admin API
  * (`/api/admin/maps`), behind its own authorization, and read here as the
  * game walks on them. A map somebody made is kept here and never changed, as
  * a stage is. It is not walked on by itself. It is played where it lies in a
- * work, and that is asked of the work (routes/playing.ts).
+ * work, and that is asked of the work (routes/playing.ts). Putting one away
+ * is with the other things that are made (routes/made.ts).
  */
 
 import { Hono } from "hono";
@@ -26,6 +30,7 @@ import { getUserId } from "../auth.js";
 import { jsonBodyLimit, readBody } from "../http.js";
 import { findKeptMap, listOwnMaps, makeMap } from "../made-maps.js";
 import { findMap } from "../maps.js";
+import { mendMap } from "../mending.js";
 import { refuse } from "../refusals.js";
 import type { Runtime } from "../runtime.js";
 
@@ -77,6 +82,16 @@ export function mapRoutes({ read, perform }: Runtime) {
     const map = findKeptMap(read, getUserId(read, c), c.req.param("id"));
     if (map === undefined) return refuse(c, { kind: "not_found" });
     return c.json(map);
+  });
+
+  routes.post("/:id/mends", jsonBodyLimit(MAX_MAP_BYTES), async (c) => {
+    // Read before it is asked whose the map is, and looked at after (mending.ts).
+    const body = await readBody(c, mapSchema);
+    const mended = perform((world) => mendMap(world, getUserId(read, c), c.req.param("id"), body));
+    if (!mended.ok) return refuse(c, mended.error);
+
+    const { id } = mended.value;
+    return c.json({ id }, 201, { Location: `/api/maps/${id}/design` });
   });
 
   return routes;

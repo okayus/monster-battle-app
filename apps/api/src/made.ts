@@ -1,6 +1,6 @@
 /**
- * What a player made — drawings, stages, works, monsters and moves: whose it
- * is, and putting it away.
+ * What a player made — drawings, stages, works, maps, monsters and moves:
+ * whose it is, and putting it away.
  *
  * All of it is only for whoever made it to change. `theirOwn` is the one
  * place that is asked. What it hands back is the id with a mark on it, and a
@@ -18,7 +18,7 @@ import { asc, desc, eq } from "drizzle-orm";
 
 import { err, ok } from "@mba/core";
 import type { Made, MadeThing, MadeThings, Result } from "@mba/core";
-import { moves, skins, species, stages, works } from "@mba/db";
+import { maps, moves, skins, species, stages, works } from "@mba/db";
 import type { Read } from "@mba/db";
 
 import type { UserId } from "./auth.js";
@@ -27,16 +27,18 @@ import { unchanged } from "./runtime.js";
 import type { Decision, World } from "./runtime.js";
 
 /** The tables behind the names. They share the columns this file needs. */
-export const MADE_TABLES = { skins, stages, works, species, moves } as const;
+export const MADE_TABLES = { skins, stages, works, maps, species, moves } as const;
 
 /**
- * When each was kept. A drawing and a stage are kept once. A work, a monster
- * and a move are written over, and are as old as the last time they were.
+ * When each was kept. A drawing, a stage and a map are kept once. A work, a
+ * monster and a move are written over, and are as old as the last time they
+ * were.
  */
 const KEPT_AT = {
   skins: skins.createdAt,
   stages: stages.createdAt,
   works: works.updatedAt,
+  maps: maps.createdAt,
   species: species.updatedAt,
   moves: moves.updatedAt,
 } as const satisfies Record<Made, unknown>;
@@ -65,7 +67,8 @@ export type NotTheirs = { kind: "not_found" } | { kind: "forbidden" };
  *
  * That it is somebody else's is said, and not passed off as "not found": a
  * drawing, a stage and a work are on the lists everybody is shown. What
- * ships with the game is nobody's, and is not theirs either.
+ * ships with the game is nobody's, and is not theirs either: the maps, the
+ * monsters and the moves of the game are rows of these tables with no owner.
  */
 export function theirOwn(
   read: Read,
@@ -117,8 +120,8 @@ function madeOf(read: Read, userId: UserId, what: Made): MadeThing[] {
       .orderBy(desc(keptAt), asc(table.name), asc(table.id))
       .all()
       .flatMap((row) =>
-        // A monster and a move that come with the game have no such time, and
-        // are nobody's. What has an owner was stamped when it was kept.
+        // A map, a monster and a move that come with the game have no such
+        // time, and are nobody's. What has an owner was stamped when it was kept.
         row.keptAt === null
           ? []
           : [
@@ -139,6 +142,7 @@ export function listMade(read: Read, userId: UserId): MadeThings {
     skins: madeOf(read, userId, "skins"),
     stages: madeOf(read, userId, "stages"),
     works: madeOf(read, userId, "works"),
+    maps: madeOf(read, userId, "maps"),
     species: madeOf(read, userId, "species"),
     moves: madeOf(read, userId, "moves"),
   };

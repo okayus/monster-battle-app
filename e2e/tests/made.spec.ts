@@ -97,7 +97,7 @@ const HIGHER: Spot[] = [
 ];
 
 /** The list of what a player made, for one who made nothing: as the server says it. */
-const NOTHING_MADE = { skins: [], stages: [], works: [], species: [], moves: [] };
+const NOTHING_MADE = { skins: [], stages: [], works: [], maps: [], species: [], moves: [] };
 
 type Kind = "絵" | "ステージ" | "さくひん" | "モンスター" | "わざ";
 
@@ -802,7 +802,7 @@ test.describe("putting away", () => {
   test("has nothing to show at first, and says where each is made", async ({ page }) => {
     await page.route("**/api/made", (route) => route.fulfill({ json: NOTHING_MADE }));
     await openMade(page);
-    await expect(made(page).locator("[data-none]")).toHaveCount(5);
+    await expect(made(page).locator("[data-none]")).toHaveCount(6);
     await expect(made(page).getByRole("link", { name: "さくひんエディタ" })).toHaveAttribute(
       "href",
       "#/work-editor",

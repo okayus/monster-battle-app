@@ -2,20 +2,24 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { MADE, SAMPLE_STAGE_ID } from "@mba/core";
-import type { KeptStage, KeptWork, Made, MadeThings } from "@mba/core";
-import { appearances, skins, stages, works } from "@mba/db";
+import type { KeptMap, KeptStage, KeptWork, Made, MadeThings, WorkPlay } from "@mba/core";
+import { appearances, mapEncounters, maps, skins, stages, workMaps, works } from "@mba/db";
 import type { Appearance } from "@mba/sprite";
 
 import { LOCAL_USER_ID } from "./auth.js";
 import { MADE_TABLES, setPutAway } from "./made.js";
+import { START_MAP_ID } from "./maps.js";
 import {
   counted,
   giveAway,
   keep,
   lines,
+  mapsIn,
+  ofMaps,
   ofStages,
   send,
   setup,
+  smallMap,
   smallMonster,
   smallMove,
   smallStage,
@@ -53,17 +57,31 @@ const make: Record<Made, (app: TestApp, name: string) => Promise<string>> = {
   skins: drawing,
   stages: stage,
   works: work,
+  maps: (app, name) => keep(app, "/api/maps", smallMap(name)),
   species: (app, name) => keep(app, "/api/species", smallMonster(name)),
   moves: (app, name) => keep(app, "/api/moves", smallMove(name)),
 };
 
 /**
- * The kinds that are read one at a time, by an id. A monster and a move are
- * not: what goes on showing one of those is in made-monsters.test.ts.
+ * The kinds that are read one at a time, by an id, and where. A monster and a
+ * move are not: what goes on showing one of those is in made-monsters.test.ts.
  */
-const READ_BY_ID = ["skins", "stages", "works"] as const satisfies readonly Made[];
+const READ_BY_ID = {
+  skins: (id: string) => `/api/skins/${id}`,
+  stages: (id: string) => `/api/stages/${id}`,
+  works: (id: string) => `/api/works/${id}`,
+  // The other path is for the maps that come with the game.
+  maps: (id: string) => `/api/maps/${id}/design`,
+} as const satisfies Partial<Record<Made, (id: string) => string>>;
 
-const NOTHING: MadeThings = { skins: [], stages: [], works: [], species: [], moves: [] };
+const NOTHING: MadeThings = {
+  skins: [],
+  stages: [],
+  works: [],
+  maps: [],
+  species: [],
+  moves: [],
+};
 
 const putAway = (app: TestApp, what: Made, id: string, is = true) =>
   send(app, "PUT", `/api/${what}/${id}/put-away`, { putAway: is });
@@ -105,6 +123,7 @@ describe("GET /api/made", () => {
     });
     const bite = await make.moves(app, "ひっかく");
     const beast = await make.species(app, "つちのこ");
+    const field = await make.maps(app, "のはら");
     expect(await listMade(app)).toEqual({
       skins: [
         { id: second, name: "ねこ", keptAt: "2026-12-27T09:00:01.000Z", putAway: false },
@@ -112,6 +131,7 @@ describe("GET /api/made", () => {
       ],
       stages: [{ id: hill, name: "やま", keptAt: "2026-12-27T09:00:02.000Z", putAway: false }],
       works: [{ id: game, name: "ぼうけん", keptAt: "2026-12-27T09:00:03.000Z", putAway: false }],
+      maps: [{ id: field, name: "のはら", keptAt: "2026-12-27T09:00:06.000Z", putAway: false }],
       species: [
         { id: beast, name: "つちのこ", keptAt: "2026-12-27T09:00:05.000Z", putAway: false },
       ],
@@ -240,26 +260,31 @@ describe.each(MADE)("PUT /api/%s/:id/put-away", (what) => {
   });
 });
 
-describe.each(READ_BY_ID)("one of the %s that is put away", (what) => {
-  it("goes on being read by its id", async () => {
-    const { app } = setup();
-    const id = await make[what](app, "しまう");
-    const before = await (await app.request(`/api/${what}/${id}`)).text();
-    await putAway(app, what, id);
-    const res = await app.request(`/api/${what}/${id}`);
-    expect(res.status).toBe(200);
-    expect(await res.text()).toBe(before);
-  });
-});
+describe.each(Object.entries(READ_BY_ID) as [keyof typeof READ_BY_ID, (id: string) => string][])(
+  "one of the %s that is put away",
+  (what, at) => {
+    it("goes on being read by its id", async () => {
+      const { app } = setup();
+      const id = await make[what](app, "しまう");
+      const before = await (await app.request(at(id))).text();
+      await putAway(app, what, id);
+      const res = await app.request(at(id));
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe(before);
+    });
+  },
+);
 
 describe("what comes with the game", () => {
   it("is nobody's to put away", async () => {
     const { app, db } = setup();
     // What ships with the game is a row with no owner, and the sample stage is not a row.
     expect((await putAway(app, "skins", "species-moss")).status).toBe(403);
+    expect((await putAway(app, "maps", START_MAP_ID)).status).toBe(403);
     expect((await putAway(app, "species", "moss")).status).toBe(403);
     expect((await putAway(app, "moves", "bite")).status).toBe(403);
     expect((await putAway(app, "stages", SAMPLE_STAGE_ID)).status).toBe(404);
+    expect(putAwayAt(db, "maps", START_MAP_ID)).toBeNull();
     expect(putAwayAt(db, "species", "moss")).toBeNull();
     expect(putAwayAt(db, "moves", "bite")).toBeNull();
   });
@@ -292,6 +317,34 @@ describe("what points at something that is put away", () => {
     const kept = (await (await app.request(`/api/works/${id}`)).json()) as KeptWork;
     expect(kept.cast.skins).toEqual({ me: hero });
     expect(stagesIn(kept)).toEqual([{ id: hill, name: "やま" }]);
+    expect((await send(app, "PUT", `/api/works/${id}`, design)).status).toBe(200);
+    expect(await keep(app, "/api/works", design)).not.toBe(id);
+  });
+
+  it("is a work of maps that is still walked on, and can be kept again as it is", async () => {
+    const { app, db } = setup();
+    const field = await make.maps(app, "のはら");
+    const design = { name: "たび", places: ofMaps([field]), cast: { skins: {}, names: {} } };
+    const id = await keep(app, "/api/works", design);
+    const before = {
+      maps: db.select().from(maps).all(),
+      workMaps: db.select().from(workMaps).all(),
+      meets: db.select().from(mapEncounters).all(),
+    };
+    await putAway(app, "maps", field);
+
+    expect(db.select().from(workMaps).all()).toEqual(before.workMaps);
+    expect(db.select().from(mapEncounters).all()).toEqual(before.meets);
+    const kept = (await (await app.request(`/api/works/${id}`)).json()) as KeptWork;
+    expect(mapsIn(kept)).toEqual([{ id: field, name: "のはら" }]);
+    const played = await app.request(`/api/works/${id}/play`, { method: "POST" });
+    expect(played.status).toBe(201);
+    expect(((await played.json()) as WorkPlay).map.name).toBe("のはら");
+    // Its maker opens it as it was, and may line it up again: it is still theirs.
+    const opened = await app.request(`/api/maps/${field}/design`);
+    expect(((await opened.json()) as KeptMap).encounters).toEqual([
+      { speciesId: "moss", weight: 1 },
+    ]);
     expect((await send(app, "PUT", `/api/works/${id}`, design)).status).toBe(200);
     expect(await keep(app, "/api/works", design)).not.toBe(id);
   });

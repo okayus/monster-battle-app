@@ -1,6 +1,6 @@
 /**
  * What the player made: their drawings, their stages, their works, their
- * monsters and their moves, to mend them and to put them away.
+ * maps, their monsters and their moves, to mend them and to put them away.
  *
  * Nothing is thrown away here. What is put away is off the lists, goes on
  * being shown by what has it in it, and can be brought out again
@@ -102,6 +102,15 @@ const KINDS: Record<Made, { title: string; none: ReactNode }> = {
       </>
     ),
   },
+  maps: {
+    title: "マップ",
+    none: (
+      <>
+        まだ、作ったマップが無い。マップは、<a href={hrefs.mapEditor}>マップエディタ</a>
+        で作れる。
+      </>
+    ),
+  },
   species: {
     title: "モンスター",
     none: (
@@ -165,6 +174,8 @@ function Things({
       const work = await fetchWork(id);
       return work.ok ? onWork(work.value) : failed(work.error);
     }
+    // A map is put away here, and not mended yet: there is no button for it.
+    if (what === "maps") return;
     // A monster and a move are not read one at a time. Each is on the list it is chosen from.
     const moves = await fetchMoves();
     if (!moves.ok) return failed(moves.error);
@@ -285,9 +296,11 @@ function Thing({
             </button>
           ) : (
             <>
-              <button type="button" onClick={onOpen}>
-                なおす
-              </button>
+              {what !== "maps" && (
+                <button type="button" onClick={onOpen}>
+                  なおす
+                </button>
+              )}
               <button type="button" onClick={() => onMove(true)}>
                 しまう
               </button>

@@ -10,7 +10,7 @@
  *
  * A map that was made is kept as it is and never changed, as a stage is.
  * Who turns up on it is kept with it, in the rows the game's maps have
- * theirs in.
+ * theirs in. One that is mended is a new map (mending.ts).
  */
 
 import { and, asc, desc, eq, isNotNull, isNull } from "drizzle-orm";
@@ -47,7 +47,7 @@ export type MadeMapRefusal =
   | SpeciesNotOffered;
 
 /** The rules, then who turns up on it: a map that may be kept, or why it may not. */
-function acceptMadeMap(
+export function acceptMadeMap(
   read: Read,
   userId: UserId,
   design: MapDesign,

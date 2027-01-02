@@ -2323,13 +2323,14 @@ export interface WorkTravel {
 // What somebody made
 //
 // Drawings, stages and works are for everybody to see, and for whoever made
-// them to mend and to put away. Monsters and moves are their maker's alone
-// to use, and to put away as well. One that is put away is left out of the
-// lists, and goes on being shown by whatever points at it.
+// them to mend and to put away. Maps, monsters and moves are their maker's
+// alone to use, and to put away as well. A map is mended as a stage is. One
+// that is put away is left out of the lists, and goes on being shown by
+// whatever points at it.
 // ---------------------------------------------------------------------------
 
 /** What a player can make and put away, by the names the API has for it. */
-export const MADE = ["skins", "stages", "works", "species", "moves"] as const;
+export const MADE = ["skins", "stages", "works", "maps", "species", "moves"] as const;
 export type Made = (typeof MADE)[number];
 
 /** Something a player made, as the list of what they made shows it. */

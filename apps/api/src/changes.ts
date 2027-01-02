@@ -128,13 +128,13 @@ export type Change =
   /** A player put one of their works together another way. */
   | { kind: "work_changed"; id: OwnId; work: Resolved<Checked<WorkDesign>> }
   /**
-   * A player mended a drawing or a stage of theirs: their works have the new
-   * one wherever they had the old one. Nobody else's do.
+   * A player mended a drawing, a stage or a map of theirs: their works have
+   * the new one wherever they had the old one. Nobody else's do.
    */
   | {
       kind: "works_repointed";
       ownerId: UserId;
-      what: "skins" | "stages";
+      what: "skins" | "stages" | "maps";
       from: OwnId;
       to: string;
     }
@@ -335,11 +335,21 @@ function repoint(
   tx: Tx,
   { ownerId, what, from, to }: Extract<Change, { kind: "works_repointed" }>,
 ): void {
+  const theirs = tx.select({ id: works.id }).from(works).where(eq(works.ownerId, ownerId));
   if (what === "stages") {
-    const theirs = tx.select({ id: works.id }).from(works).where(eq(works.ownerId, ownerId));
     tx.update(workStages)
       .set({ stageId: to })
       .where(and(eq(workStages.stageId, from), inArray(workStages.workId, theirs)))
+      .run();
+    return;
+  }
+  if (what === "maps") {
+    // Where each player is in a work is which of its maps, counted from the
+    // first (work-saves.ts). Those rows are not touched: whoever is on the
+    // old map is on the new one.
+    tx.update(workMaps)
+      .set({ mapId: to })
+      .where(and(eq(workMaps.mapId, from), inArray(workMaps.workId, theirs)))
       .run();
     return;
   }
