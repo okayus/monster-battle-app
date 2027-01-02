@@ -14,7 +14,7 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
 import { KEPT, editor, keep, put, rows, square } from "./editor-helpers.js";
-import { DEFAULT_LOOK, failOnPageErrors, keepPicture, wear } from "./helpers.js";
+import { DEFAULT_LOOK, closeAndOpen, failOnPageErrors, keepPicture, wear } from "./helpers.js";
 import { figure, layout, pressE, stage } from "./stage-helpers.js";
 
 /** What the friend says, under the stage in the editor. It is there while there is a friend. */
@@ -422,10 +422,29 @@ test.describe("a stage with a script", () => {
     await expect(balloon(page).locator("[data-line]")).toHaveText('<b>やあ</b> & "きみ"');
 
     // Another stage in the editor, so that the one that is opened is not the one that was drawn.
+    await page.evaluate(() => window.localStorage.clear());
     await page.reload();
-    await page.getByRole("button", { name: "このステージをエディタで開く" }).click();
+    await page.getByRole("button", { name: "このステージをなおす" }).click();
     await expect.poll(() => rows(page, 9, 10)).toEqual(["..SF..D......................G.."]);
     await expect.poll(() => written(page)).toEqual(all);
+  });
+
+  test("is there when the page is opened again, with the line nobody has written yet", async ({
+    page,
+  }) => {
+    await openNew(page);
+    await write(page, "しつもん", "かぎ、いる？");
+    await adder(page, "もし", [[1, "こたえ 2"]]).click();
+    await adder(page, "せりふ").click();
+    const all = await written(page);
+    expect(all).toHaveLength(8);
+
+    await closeAndOpen(page);
+    await expect.poll(() => written(page)).toEqual(all);
+    await expect(keep(page)).toBeDisabled();
+    await words(page, 2).fill("またね");
+    await keep(page).click();
+    await expect(page).toHaveURL(KEPT);
   });
 
   test("comes with the game, and opens in the editor with its friend and its doors", async ({

@@ -20,6 +20,8 @@
 import { STAGE_LIMITS, STAGE_TILE_KINDS, checkStage, startSquares } from "@mba/core";
 import type { Position, Stage, StageDesign, StageError, StageTileKind } from "@mba/core";
 
+import { keptUnder } from "../keeping.js";
+import type { Keeping } from "../keeping.js";
 import { VIEW_TILES, widestView } from "../stage/model.js";
 import { GREETING, edited } from "./script.js";
 import type { ScriptEdit } from "./script.js";
@@ -35,6 +37,8 @@ export type Brush = StageTileKind | "start" | "goal" | "enemy" | "friend";
 export const BRUSHES: readonly Brush[] = [...STAGE_TILE_KINDS, "start", "goal", "enemy", "friend"];
 
 export interface Making {
+  /** The stage that is being mended, or none for one that has not been kept. */
+  keeping: Keeping;
   name: string;
   stage: Stage;
   brush: Brush;
@@ -73,6 +77,7 @@ export function newStage(): Making {
   }
   const standing = NEW_HEIGHT - FLOOR_ROWS - 1;
   return {
+    keeping: { id: null },
     name: "あたらしいステージ",
     stage: {
       width: NEW_WIDTH,
@@ -268,8 +273,14 @@ export type MakeEvent =
   | { kind: "widened" }
   | { kind: "narrowed" }
   | { kind: "started_anew" }
-  /** A stage that was kept was opened, to be drawn on in place of the one in hand. */
-  | { kind: "opened"; design: StageDesign };
+  /** What was in hand as this has been kept, under this id. */
+  | { kind: "kept"; saved: Keeping; id: string }
+  /**
+   * A stage that was kept was opened, to be drawn on in place of the one in
+   * hand. `id` is the stage it is to be kept in the place of, or null for one
+   * that is to be a new stage.
+   */
+  | { kind: "opened"; design: StageDesign; id: string | null };
 
 /**
  * The next state. When nothing changes it is the state it was given, the very
@@ -333,9 +344,11 @@ export function made(state: Making, event: MakeEvent): Making {
     case "started_anew":
       // The window is the size it was.
       return { ...newStage(), across: state.across };
+    case "kept":
+      return keptUnder(state, event.saved, event.id);
     case "opened": {
-      // Field by field: what comes with a kept stage beside the stage, its id for one, stays behind.
-      const { design } = event;
+      // Field by field: what comes with a kept stage beside the stage, whose it is for one, stays behind.
+      const { design, id } = event;
       const stage: Stage = {
         width: design.width,
         height: design.height,
@@ -349,7 +362,7 @@ export function made(state: Making, event: MakeEvent): Making {
       // The brush in hand stays in hand. The view is on the stage, from its left end:
       // a stage that was not made here can be narrower than the one before.
       const across = Math.min(state.across, widestView(stage));
-      return { ...state, name: design.name, stage, from: 0, across };
+      return { ...state, keeping: { id }, name: design.name, stage, from: 0, across };
     }
   }
 }

@@ -22,6 +22,16 @@ import { integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm
  */
 const retiredAt = () => integer("retired_at", { mode: "timestamp" });
 
+/**
+ * When whoever made something put it away, or null while it is out.
+ *
+ * All that this changes is that the lists leave it out. Whatever points at it
+ * still does, and still shows it. Retiring is the admin's, and what was
+ * wearing something retired falls back: the two are not the same, and a skin
+ * has a column for each (docs/03-data-model.md §しまう).
+ */
+const putAwayAt = () => integer("put_away_at", { mode: "timestamp" });
+
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
   displayName: text("display_name").notNull(),
@@ -61,6 +71,7 @@ export const skins = sqliteTable("skins", {
   renderable: text("renderable").notNull(),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
   retiredAt: retiredAt(),
+  putAwayAt: putAwayAt(),
 });
 
 // Named *Row, not Skin: `Skin` is the validated shape in @mba/sprite, and a
@@ -262,6 +273,7 @@ export const ownedMonsters = sqliteTable("owned_monsters", {
 });
 
 export type OwnedMonsterRow = typeof ownedMonsters.$inferSelect;
+export type NewOwnedMonsterRow = typeof ownedMonsters.$inferInsert;
 
 /**
  * A battle in progress, or one that has ended.
@@ -325,8 +337,10 @@ export type BattleRow = typeof battles.$inferSelect;
  * square they stand in and everything they say. The two are one column
  * because one is never there without the other.
  *
- * A stage is not changed once it is kept, so there is no `updated_at`. The
- * stage that comes with the game is not a row here. It is code, in the API.
+ * What was drawn is not changed once it is kept, so there is no
+ * `updated_at`: a stage that is mended is a new row, and the old one is put
+ * away. The stage that comes with the game is not a row here. It is code, in
+ * the API.
  */
 export const stages = sqliteTable("stages", {
   id: text("id").primaryKey(),
@@ -344,7 +358,57 @@ export const stages = sqliteTable("stages", {
   enemies: text("enemies").notNull(),
   friend: text("friend"),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  putAwayAt: putAwayAt(),
 });
 
 export type StageRow = typeof stages.$inferSelect;
 export type NewStageRow = typeof stages.$inferInsert;
+
+// ---------------------------------------------------------------------------
+// Works — drawings and stages put together into a game of one's own
+// ---------------------------------------------------------------------------
+
+/**
+ * A work somebody made (docs/03-data-model.md §作品): what it is called, who
+ * plays the three parts, and, in `work_stages`, the stages in order.
+ *
+ * A work points and copies nothing. A part is the id of a skin, and null
+ * where nobody was chosen for it: then the player is in the look they wear,
+ * and an enemy and a friend are drawn as they are on a stage by itself. The
+ * two who speak can have a name, and are called what they always are where
+ * it is null.
+ *
+ * Its owner writes over it, so what it has is the time that was last done.
+ */
+export const works = sqliteTable("works", {
+  id: text("id").primaryKey(),
+  ownerId: text("owner_id")
+    .notNull()
+    .references(() => users.id),
+  name: text("name").notNull(),
+  meSkinId: text("me_skin_id").references(() => skins.id),
+  meName: text("me_name"),
+  enemySkinId: text("enemy_skin_id").references(() => skins.id),
+  friendSkinId: text("friend_skin_id").references(() => skins.id),
+  friendName: text("friend_name"),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  putAwayAt: putAwayAt(),
+});
+
+/** Which stage is played at which place of a work, from 0. One stage may be at several. */
+export const workStages = sqliteTable(
+  "work_stages",
+  {
+    workId: text("work_id")
+      .notNull()
+      .references(() => works.id),
+    position: integer("position").notNull(),
+    stageId: text("stage_id")
+      .notNull()
+      .references(() => stages.id),
+  },
+  (table) => [primaryKey({ columns: [table.workId, table.position] })],
+);
+
+export type WorkRow = typeof works.$inferSelect;
+export type NewWorkRow = typeof works.$inferInsert;

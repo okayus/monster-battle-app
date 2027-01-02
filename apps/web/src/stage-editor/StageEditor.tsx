@@ -18,14 +18,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, Dispatch, PointerEvent } from "react";
 
 import { STAGE_LIMITS, startStage } from "@mba/core";
-import type { Position, Result } from "@mba/core";
-import type { RenderableSkin } from "@mba/sprite";
+import type { Position } from "@mba/core";
 
-import { createStage, fetchSkin } from "../api.js";
+import { AskedTwice } from "../AskedTwice.js";
+import { keepStage } from "../api.js";
 import type { ApiError } from "../api.js";
-import { remember, useSettled } from "../loaded.js";
-import { fetchWornLook } from "../look/load.js";
-import type { WornLook } from "../look/load.js";
+import type { Saved } from "../keeping.js";
+import { NotKept } from "../NotKept.js";
+import { hrefs } from "../route.js";
+import { startCast, usePictures } from "../stage/cast.js";
+import type { Cast } from "../stage/cast.js";
 import {
   DOOR,
   PLAIN_ENEMY,
@@ -35,10 +37,10 @@ import {
   STAR,
   Scene,
   VIEW_BORDER_PX,
-  rem,
+  span,
 } from "../stage/Scene.js";
-import { ENEMY_SKIN_ID, FRIEND_SKIN_ID, StageView } from "../stage/StageScreen.js";
-import { AskedTwice } from "./AskedTwice.js";
+import { StageView } from "../stage/StageScreen.js";
+import type { Unkept } from "../useDraft.js";
 import {
   BRUSHES,
   canNarrow,
@@ -58,31 +60,37 @@ type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "failed"; error
 export function StageEditor({
   state,
   dispatch,
+  unkept,
   onSaved,
 }: {
   state: Making;
   dispatch: Dispatch<MakeEvent>;
-  /** The stage was kept, as a new stage under this id. */
-  onSaved: (id: string) => void;
+  /** Why the stage would not be there after the page was closed, or null when it would. */
+  unkept: Unkept | null;
+  /** The stage was kept, as a new stage or in the place of one. */
+  onSaved: (saved: Saved) => void;
 }) {
   // The pictures are asked for once, here. Drawing and trying are both handed them.
-  const [wearing] = useState(() => remember(fetchWornLook()));
-  const [enemyPicture] = useState(() => remember(fetchSkin(ENEMY_SKIN_ID)));
-  const [friendPicture] = useState(() => remember(fetchSkin(FRIEND_SKIN_ID)));
+  const [cast] = useState(() => startCast());
   const [trying, setTrying] = useState(false);
   // Up here and not with the drawing, so that a stage on its way is still on its way while it is tried.
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const called = state.name.trim() === "" ? "なまえのないステージ" : state.name.trim();
 
-  const onSave = async () => {
+  /** Keeps what is made in the place of a stage, or as a new one. */
+  const onSave = async (from: string | null) => {
     setSave({ kind: "saving" });
-    const result = await createStage(toDesign(state));
+    const { keeping } = state;
+    const design = toDesign(state);
+    const result = await keepStage(from, design);
     if (!result.ok) {
       setSave({ kind: "failed", error: result.error });
       return;
     }
     setSave({ kind: "idle" });
-    onSaved(result.value.id);
+    const { id } = result.value;
+    dispatch({ kind: "kept", saved: keeping, id });
+    onSaved({ id, from, name: design.name });
   };
 
   return (
@@ -101,9 +109,7 @@ export function StageEditor({
             stage={state.stage}
             title={`「${called}」を、ためしている`}
             about={`ためしているステージ「${called}」`}
-            wearing={wearing}
-            enemyPicture={enemyPicture}
-            friendPicture={friendPicture}
+            cast={cast}
           />
         </>
       ) : (
@@ -111,12 +117,11 @@ export function StageEditor({
           state={state}
           dispatch={dispatch}
           about={`つくっているステージ「${called}」`}
-          wearing={wearing}
-          enemyPicture={enemyPicture}
-          friendPicture={friendPicture}
+          cast={cast}
           onTry={() => setTrying(true)}
+          unkept={unkept}
           save={save}
-          onSave={() => void onSave()}
+          onSave={(from) => void onSave(from)}
         />
       )}
     </section>
@@ -190,8 +195,10 @@ function brushStyle(selected: boolean): CSSProperties {
  * along two of its sides to aim by. Its neighbours draw the other two.
  */
 const cell: CSSProperties = {
-  width: rem(1),
-  height: rem(1),
+  // A button has a text size of its own, and a tile is measured in it.
+  fontSize: "inherit",
+  width: span(1),
+  height: span(1),
   padding: 0,
   // The lines are inside the square, so it is exactly as big as the one under it.
   boxSizing: "border-box",
@@ -211,10 +218,9 @@ function Drawing({
   state,
   dispatch,
   about,
-  wearing,
-  enemyPicture,
-  friendPicture,
+  cast,
   onTry,
+  unkept,
   save,
   onSave,
 }: {
@@ -222,23 +228,18 @@ function Drawing({
   dispatch: Dispatch<MakeEvent>;
   /** What the view shows, for whoever cannot see it. */
   about: string;
-  wearing: Promise<Result<WornLook, ApiError>>;
-  enemyPicture: Promise<Result<RenderableSkin, ApiError>>;
-  friendPicture: Promise<Result<RenderableSkin, ApiError>>;
+  cast: Cast;
   onTry: () => void;
+  unkept: Unkept | null;
   save: SaveState;
-  onSave: () => void;
+  /** It is to be kept in the place of this stage, or as a new one. */
+  onSave: (from: string | null) => void;
 }) {
-  const look = useSettled(wearing);
-  const worn = look?.ok ? look.value : null;
-  const enemyDrawing = useSettled(enemyPicture);
-  const enemySkin = enemyDrawing?.ok ? enemyDrawing.value : null;
-  const friendDrawing = useSettled(friendPicture);
-  const friendSkin = friendDrawing?.ok ? friendDrawing.value : null;
+  const pictures = usePictures(cast);
   const room = useRef<HTMLDivElement>(null);
   const whole = useRef<HTMLDivElement>(null);
 
-  const { name, stage, brush, from, across } = state;
+  const { keeping, name, stage, brush, from, across } = state;
   // The stage as a run through it begins: nothing taken, nobody moved.
   const world = useMemo(() => startStage(stage), [stage]);
   // Asked again when the name or the stage changes, and not when the view is slid.
@@ -282,6 +283,11 @@ function Drawing({
 
   return (
     <>
+      <p data-which>
+        {keeping.id === null
+          ? "あたらしいステージを作っている。"
+          : "保存してあるステージを、なおしている。"}
+      </p>
       <p>
         <label>
           なまえ{" "}
@@ -316,9 +322,7 @@ function Drawing({
           camera={from}
           across={across}
           about={about}
-          worn={worn}
-          enemySkin={enemySkin}
-          friendSkin={friendSkin}
+          pictures={pictures}
           nowMs={0}
           inside={whole}
         />
@@ -331,7 +335,7 @@ function Drawing({
             left: VIEW_BORDER_PX,
             top: VIEW_BORDER_PX,
             display: "grid",
-            gridTemplateColumns: `repeat(${across}, ${rem(1)})`,
+            gridTemplateColumns: `repeat(${across}, ${span(1)})`,
             // Without this a finger drawn across the squares scrolls the page.
             touchAction: "none",
           }}
@@ -395,9 +399,14 @@ function Drawing({
         <button type="button" onClick={onTry}>
           ためす
         </button>
-        <button type="button" disabled={!canSave} onClick={onSave}>
+        <button type="button" disabled={!canSave} onClick={() => onSave(keeping.id)}>
           {save.kind === "saving" ? "保存中…" : "保存"}
         </button>
+        {keeping.id !== null && (
+          <button type="button" disabled={!canSave} onClick={() => onSave(null)}>
+            べつのステージとして保存
+          </button>
+        )}
         <AskedTwice
           of={stage}
           label="新しく作る"
@@ -414,6 +423,7 @@ function Drawing({
       {blocked !== null && blocked !== "bad_name" && blocked !== "bad_talk_text" && (
         <p role="alert">このステージは保存できない（{blocked}）</p>
       )}
+      <NotKept what="ステージ" unkept={unkept} />
 
       {stage.friend !== undefined && (
         <section aria-label="ともだちの台本">
@@ -453,7 +463,8 @@ function Drawing({
       </p>
       <p>「ためす」で、保存せずに、その場で遊べる。</p>
       <p>
-        「保存」で、ステージの一覧に入る。保存したステージは、変わらない。直すときは、ステージの画面からエディタで開いて、新しいステージとして保存する。
+        「保存」で、ステージの一覧に入る。なおして、もう一度保存すると、自分のさくひんの中でも、なおしたステージに替わる。前のステージは、
+        <a href={hrefs.made}>つくったもの</a>にしまわれる。
       </p>
     </>
   );

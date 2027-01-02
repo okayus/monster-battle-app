@@ -3,18 +3,20 @@
  * and under them the button that goes on, or the answers to a question. What
  * is given is shown in the same place, and nobody says it.
  *
- * The words are a script's, and a script is something somebody writes. They
- * are put on the page as text and in no other way: not as markup, not in an
- * attribute, not in a style. Whatever a line is made of, it is shown as the
- * characters it is (docs/05-roadmap.md, Step 18).
+ * The words are a script's, and a script is something somebody writes. So are
+ * the names of the two who talk, in a work. They are put on the page as text
+ * and in no other way: not as markup, not in an attribute, not in a style.
+ * Whatever a line is made of, it is shown as the characters it is
+ * (docs/05-roadmap.md, Step 18).
  */
 
 import { memo } from "react";
 import type { CSSProperties, Dispatch } from "react";
 
+import type { TalkSpeaker } from "@mba/core";
+
 import type { PlayEvent, Said } from "./model.js";
-import { SPEAKER_NAMES } from "./names.js";
-import { rem } from "./Scene.js";
+import { span } from "./Scene.js";
 
 /** Under the tally, and as far from the sides of the view as the tally is. */
 const place: CSSProperties = {
@@ -29,6 +31,8 @@ const box: CSSProperties = {
   border: "2px solid #333333",
   background: "#ffffff",
   color: "#222222",
+  // To be read, however small the stage is.
+  fontSize: "1rem",
 };
 
 const speaker: CSSProperties = { display: "block", fontSize: "0.875rem", fontWeight: "bold" };
@@ -53,18 +57,21 @@ const pickedOut: CSSProperties = {
  */
 export const Balloon = memo(function Balloon({
   talk,
+  names,
   across,
   dispatch,
 }: {
   /** What is on show, or null while nobody talks. */
   talk: Said | null;
+  /** What each of the two who talk is called. */
+  names: Readonly<Record<TalkSpeaker, string>>;
   /** How wide the view under it is at its widest, in tiles. */
   across: number;
   dispatch: Dispatch<PlayEvent>;
 }) {
   return (
     // On the page whether or not anybody is talking, so that what is put in it is read out.
-    <div aria-live="polite" style={{ ...place, width: `calc(min(100%, ${rem(across)}) - 1rem)` }}>
+    <div aria-live="polite" style={{ ...place, width: `calc(min(100%, ${span(across)}) - 1rem)` }}>
       {talk !== null && (
         <div data-balloon style={box}>
           {talk.phase === "given" ? (
@@ -74,7 +81,7 @@ export const Balloon = memo(function Balloon({
           ) : (
             <p style={words}>
               <span data-speaker style={speaker}>
-                {SPEAKER_NAMES[talk.who]}
+                {names[talk.who]}
               </span>
               <span data-line>{talk.text}</span>
             </p>

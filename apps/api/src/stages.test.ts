@@ -7,7 +7,7 @@ import { stages } from "@mba/db";
 import { LOCAL_USER_ID } from "./auth.js";
 import { SAMPLE_STAGE } from "./sample-stage.js";
 import { makeStage } from "./stages.js";
-import { setup } from "./testing.js";
+import { giveAway, setup } from "./testing.js";
 import type { TestApp as App } from "./testing.js";
 
 // ---------------------------------------------------------------------------
@@ -128,7 +128,7 @@ describe("POST /api/stages", () => {
 
     const read = await app.request(`/api/stages/${id}`);
     expect(read.status).toBe(200);
-    expect(await read.json()).toEqual({ id, ...hill() });
+    expect(await read.json()).toEqual({ id, mine: true, ...hill() });
   });
 
   it("keeps the stage it checked, column by column, stamped with the time it was kept", async () => {
@@ -150,6 +150,7 @@ describe("POST /api/stages", () => {
         enemies: JSON.stringify([{ x: 3, y: 2 }]),
         friend: null,
         createdAt: THEN,
+        putAwayAt: null,
       },
     ]);
   });
@@ -158,7 +159,11 @@ describe("POST /api/stages", () => {
     const { app, db } = setup();
     const id = await keep(app, withFriend());
 
-    expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...withFriend() });
+    expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({
+      id,
+      mine: true,
+      ...withFriend(),
+    });
     expect(kept(db).map((row) => row.friend)).toEqual([
       JSON.stringify({ at: { x: 2, y: 2 }, script: SCRIPT }),
     ]);
@@ -187,7 +192,11 @@ describe("POST /api/stages", () => {
     expect(stored).not.toContain("script");
     expect(stored).not.toContain("onload");
     expect(stored).not.toContain("M0 0");
-    expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...hill() });
+    expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({
+      id,
+      mine: true,
+      ...hill(),
+    });
   });
 
   it("keeps a door as it keeps any square, whether or not there is a way to open it", async () => {
@@ -195,7 +204,7 @@ describe("POST /api/stages", () => {
     const gate = drawn("もん", ["..B..", "..D..", "S.D.G", "#####"]);
     const id = await keep(app, gate);
     const read = (await (await app.request(`/api/stages/${id}`)).json()) as StageDesign;
-    expect(read).toEqual({ id, ...gate });
+    expect(read).toEqual({ id, mine: true, ...gate });
     expect(read.tiles.filter((kind) => kind === "door")).toHaveLength(2);
   });
 
@@ -230,6 +239,7 @@ describe("POST /api/stages", () => {
     expect(JSON.stringify(kept(db))).not.toContain("evil");
     expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({
       id,
+      mine: true,
       ...withFriend(script),
     });
   });
@@ -255,6 +265,7 @@ describe("POST /api/stages", () => {
     expect(second).not.toBe(first);
     expect(await (await app.request(`/api/stages/${first}`)).json()).toEqual({
       id: first,
+      mine: true,
       ...hill(),
     });
   });
@@ -297,7 +308,11 @@ describe("POST /api/stages", () => {
       const res = await post(app, body, { "Content-Length": String(length) });
       expect(res.status).toBe(201);
       const { id } = (await res.json()) as { id: string };
-      expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({ id, ...largest });
+      expect(await (await app.request(`/api/stages/${id}`)).json()).toEqual({
+        id,
+        mine: true,
+        ...largest,
+      });
     });
   });
 
@@ -492,24 +507,28 @@ describe("keeping a stage, as a decision", () => {
 });
 
 describe("GET /api/stages", () => {
-  it("lists the stage that comes with the game, by its id and its name alone", async () => {
+  /** As it is on every list, whoever asks: nobody made it. */
+  const SAMPLE = { id: SAMPLE_STAGE_ID, name: "みほんのステージ", mine: false, maker: null };
+
+  it("lists the stage that comes with the game by its name, and says that nobody made it", async () => {
     const { app } = setup();
     const res = await app.request("/api/stages");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual([{ id: SAMPLE_STAGE_ID, name: "みほんのステージ" }]);
+    expect(await res.json()).toEqual([SAMPLE]);
   });
 
-  it("lists the stages that were made after it, the newest first", async () => {
-    const { app } = setup({ now: ticking(THEN) });
+  it("lists the stages that were made after it, the newest first, and says who made each", async () => {
+    const { app, db } = setup({ now: ticking(THEN) });
     const first = await keep(app, hill("いちばんめ"));
     const second = await keep(app, hill("にばんめ"));
     const third = await keep(app, hill("さんばんめ"));
+    giveAway(db, "stages", second);
 
     expect(await (await app.request("/api/stages")).json()).toEqual([
-      { id: SAMPLE_STAGE_ID, name: "みほんのステージ" },
-      { id: third, name: "さんばんめ" },
-      { id: second, name: "にばんめ" },
-      { id: first, name: "いちばんめ" },
+      SAMPLE,
+      { id: third, name: "さんばんめ", mine: true, maker: "プレイヤー" },
+      { id: second, name: "にばんめ", mine: false, maker: "べつのひと" },
+      { id: first, name: "いちばんめ", mine: true, maker: "プレイヤー" },
     ]);
   });
 
@@ -519,9 +538,9 @@ describe("GET /api/stages", () => {
     const earlier = await keep(app, hill("a"));
 
     expect(await (await app.request("/api/stages")).json()).toEqual([
-      { id: SAMPLE_STAGE_ID, name: "みほんのステージ" },
-      { id: earlier, name: "a" },
-      { id: later, name: "b" },
+      SAMPLE,
+      { id: earlier, name: "a", mine: true, maker: "プレイヤー" },
+      { id: later, name: "b", mine: true, maker: "プレイヤー" },
     ]);
   });
 });
@@ -555,7 +574,7 @@ describe("GET /api/stages/:id", () => {
       })
       .run();
     const res = await app.request("/api/stages/an-old-one");
-    expect(await res.json()).toEqual({ id: "an-old-one", ...hill() });
+    expect(await res.json()).toEqual({ id: "an-old-one", mine: true, ...hill() });
   });
 
   it("answers 404 for a stage that does not exist", async () => {

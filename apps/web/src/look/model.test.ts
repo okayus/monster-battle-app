@@ -4,6 +4,8 @@ import { PART_SLOTS, parseAppearance } from "@mba/sprite";
 import type { Appearance, RenderableSkin } from "@mba/sprite";
 
 import {
+  UNLISTED,
+  choices,
   colourWorn,
   dye,
   fitting,
@@ -26,6 +28,26 @@ function expectSendable(appearance: Appearance): void {
   const parsed = parseAppearance(JSON.parse(JSON.stringify(appearance)));
   expect(parsed).toEqual({ ok: true, value: appearance });
 }
+
+describe("what there is to choose from", () => {
+  const LISTED = [
+    { id: "a", name: "いぬ", mine: true, maker: "プレイヤー" },
+    { id: "b", name: "ねこ", mine: false, maker: null },
+  ];
+
+  it("is what is on the list, when everything that is worn is", () => {
+    expect(choices(LISTED, { ...PLAIN, parts: { hair: "b" } })).toEqual(LISTED);
+  });
+
+  it("has what is worn and not on the list after the rest, each once", () => {
+    const worn: Appearance = { ...PLAIN, skinId: "c", parts: { hair: "d", shoes: "d", body: "a" } };
+    expect(choices(LISTED, worn)).toEqual([
+      ...LISTED,
+      { id: "c", name: UNLISTED, mine: false, maker: null },
+      { id: "d", name: UNLISTED, mine: false, maker: null },
+    ]);
+  });
+});
 
 describe("wear", () => {
   it("changes the skin that is worn", () => {

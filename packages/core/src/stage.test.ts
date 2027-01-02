@@ -204,6 +204,21 @@ describe("startStage", () => {
     expect(STAGE_HEARTS).toBeGreaterThan(1);
   });
 
+  it("starts with what it is handed, where something was given before the stage was begun", () => {
+    const stage = stageOf("S.D.G", "#####");
+    const world = startStage(stage, ["flag-1"]);
+    expect(world.flags).toEqual(["flag-1"]);
+    // All else is as it is on a stage begun with nothing.
+    expect({ ...world, flags: [] }).toEqual(startStage(stage));
+  });
+
+  it("stands the player on a door that is shut, and over one that is open", () => {
+    const stage = stageOf("S.G", "D##", "...");
+    expect(startStage(stage).player.grounded).toBe(true);
+    expect(startStage(stage, ["flag-1", "flag-2"]).player.grounded).toBe(true);
+    expect(startStage(stage, ["key"]).player.grounded).toBe(false);
+  });
+
   it("stands each enemy in the middle of its square, on its bottom edge, every other one facing the other way", () => {
     const stage = stageOf("...........G", "......E.....", "..S..E...E.E", "############");
     expect(startStage(stage).enemies).toEqual([

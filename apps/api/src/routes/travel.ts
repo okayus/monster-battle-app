@@ -21,11 +21,11 @@ import { refuse } from "../refusals.js";
 import type { Runtime } from "../runtime.js";
 import { takeExit } from "../saves.js";
 
-export function travelRoutes({ perform }: Runtime) {
+export function travelRoutes({ read, perform }: Runtime) {
   const routes = new Hono();
 
   routes.post("/", (c) => {
-    const arrived = perform((world) => takeExit(world, getUserId(c)));
+    const arrived = perform((world) => takeExit(world, getUserId(read, c)));
     return arrived.ok ? c.json(arrived.value) : refuse(c, arrived.error);
   });
 

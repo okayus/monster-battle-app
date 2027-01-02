@@ -76,9 +76,9 @@ export function SkinFinder({
         <SkinShelf
           skins={pictures}
           drawings={drawings}
-          wornId={wornId}
+          chosenId={wornId}
           likeness={likeness}
-          onWear={onWear}
+          onChoose={onWear}
         />
       </div>
     </div>

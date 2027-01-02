@@ -93,8 +93,9 @@ type Pad = "左へ" | "右へ" | "ジャンプ";
 /**
  * The middle of a button on screen, once all three are inside the window.
  *
- * In a window 720 tall they are below its bottom edge. A mouse or a finger
- * sent to a place outside the window presses nothing, and nothing says so.
+ * The page scrolls to them as it opens, and may have been scrolled since. A
+ * mouse or a finger sent to a place outside the window presses nothing, and
+ * nothing says so.
  */
 async function middleOf(page: Page, name: Pad): Promise<{ x: number; y: number }> {
   const pads = stage(page).getByRole("group", { name: "そうさ" });
@@ -116,12 +117,6 @@ async function middleOf(page: Page, name: Pad): Promise<{ x: number; y: number }
     );
   }
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}
-
-/** Where the player is now. */
-async function place(page: Page): Promise<{ x: number; y: number }> {
-  const { x, y } = await seen(page);
-  return { x, y };
 }
 
 /**
@@ -204,7 +199,7 @@ test.describe("the stage", () => {
     await page.keyboard.down("KeyD");
     await expect.poll(async () => (await seen(page)).x).toBeGreaterThan(4);
     await page.keyboard.up("KeyD");
-    // A key that stayed down would run them into the pit, and out of it, and in again.
+    // A key that stayed down would run them into the pit.
     await atRest(page);
 
     // The other way, with the key beside it: back past the start, and still
@@ -231,16 +226,24 @@ test.describe("the stage", () => {
     expect(held - tapped).toBeGreaterThan(0.5);
   });
 
-  test("falls into a pit, and is put back on the ground before it", async ({ page }) => {
+  test("falls into a pit, is put back on the ground before it, and runs again once the key goes down again", async ({
+    page,
+  }) => {
     await page.keyboard.down("ArrowRight");
-    // Below the ground the player is in the pit. The key is let go there, so
-    // that they stay where they are put.
+    // Below the ground the player is in the pit.
     await expect.poll(async () => (await seen(page)).y, { intervals: [0] }).toBeGreaterThan(10);
-    await page.keyboard.up("ArrowRight");
 
     // The middle of the last square with ground under it: not the lip they
-    // fell from, and not the start.
-    await expect.poll(() => place(page)).toEqual({ x: 9.5, y: 10 });
+    // fell from, and not the start. The key is down all the while, and does
+    // not take them over the edge again.
+    await expect.poll(async () => (await seen(page)).hearts).toBe(HEARTS - 1);
+    const { x, y, hearts } = await atRest(page);
+    expect({ x, y, hearts }).toEqual({ x: 9.5, y: 10, hearts: HEARTS - 1 });
+
+    await page.keyboard.up("ArrowRight");
+    await page.keyboard.down("ArrowRight");
+    await expect.poll(async () => (await seen(page)).x, { intervals: [0] }).toBeGreaterThan(10);
+    await page.keyboard.up("ArrowRight");
   });
 
   test("is played with the buttons on screen, each held for as long as the mouse is down on it", async ({
@@ -334,17 +337,19 @@ test.describe("the stage", () => {
     // Short enough that the page is taller than the window.
     await page.setViewportSize({ width: 900, height: 360 });
     const scrolled = () => page.evaluate(() => window.scrollY);
+    // The page has scrolled to the stage as it opened.
+    const opened = await scrolled();
 
     await page.keyboard.press("Space", { delay: 100 });
     // Scrolling by key is animated, so a scroll that is coming has started
     // well within this, and not at once (see map.spec.ts).
     await page.waitForTimeout(500);
-    expect(await scrolled()).toBe(0);
+    expect(await scrolled()).toBe(opened);
 
     // The map walks with this key, and here it scrolls. It also shows that
     // the page can scroll.
     await page.keyboard.press("ArrowDown");
-    await expect.poll(scrolled).toBeGreaterThan(0);
+    await expect.poll(scrolled).toBeGreaterThan(opened);
   });
 
   test("is played as a plain box when the look cannot be loaded", async ({ page }) => {
@@ -609,9 +614,12 @@ test.describe("the stage", () => {
     page,
   }) => {
     // Right, and no jump: through the two stars and into the first pit, three times.
-    await page.keyboard.down("ArrowRight");
-    await expect.poll(async () => (await seen(page)).status, { timeout: 15_000 }).toBe("やられた…");
-    await page.keyboard.up("ArrowRight");
+    for (let left = HEARTS - 1; left >= 0; left--) {
+      await page.keyboard.down("ArrowRight");
+      await expect.poll(async () => (await seen(page)).hearts, { intervals: [0] }).toBe(left);
+      await page.keyboard.up("ArrowRight");
+    }
+    await expect.poll(async () => (await seen(page)).status).toBe("やられた…");
     await keepPicture(page, "stage-14-lost", true);
     await expect(stage(page).getByRole("img", { name: "ハート 0" })).toHaveText("♡♡♡");
 
@@ -621,6 +629,51 @@ test.describe("the stage", () => {
     expect(await drawnIn(page, 9, 0, 16)).toBe("....**........**");
   });
 });
+
+for (const { like, width, height, side } of [
+  { like: "a tablet's", width: 1180, height: 700, side: 32 },
+  // Too low for all twelve rows as they are drawn elsewhere, and the buttons under them.
+  // There is room for tiles of 22.75 pixels, and they are drawn as large as whole ones go.
+  { like: "a phone's", width: 667, height: 375, side: 20 },
+]) {
+  test.describe(`the stage, in a window as low as ${like} on its side`, () => {
+    test.use({ viewport: { width, height } });
+
+    test("is opened with the view and the buttons under it in the window, from the top of a page and from the bottom", async ({
+      page,
+      request,
+    }) => {
+      failOnPageErrors(page);
+      await wear(request, DEFAULT_LOOK);
+      /** How much of the two is past an edge of the window. */
+      const outside = async (): Promise<number> => {
+        const view = await stage(page).locator("[data-view]").boundingBox();
+        const pads = await stage(page).getByRole("group", { name: "そうさ" }).boundingBox();
+        if (view === null || pads === null) return Number.NaN;
+        return Math.max(0, -view.y) + Math.max(0, pads.y + pads.height - height);
+      };
+
+      await page.goto("/#/stage");
+      await expect.poll(outside).toBe(0);
+      // Every tile is as large, and the words over them are as large as anywhere.
+      const tile = await stage(page).locator("[data-tile]").first().boundingBox();
+      expect({ width: tile?.width, height: tile?.height }).toEqual({ width: side, height: side });
+      await expect(stage(page).locator("[data-stars]")).toHaveCSS("font-size", "16px");
+
+      // The list of the stages is under the stage. The one it leads to is opened from down there.
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await expect.poll(outside).toBeGreaterThan(0);
+      await page.evaluate(() => {
+        window.location.hash = "#/monsters";
+      });
+      await expect(page.getByRole("region", { name: "なかま" })).toBeVisible();
+      await page.evaluate(() => {
+        window.location.hash = "#/stage";
+      });
+      await expect.poll(outside).toBe(0);
+    });
+  });
+}
 
 test.describe("the stage, with fingers", () => {
   test.use({ hasTouch: true });
@@ -661,6 +714,40 @@ test.describe("the stage, with fingers", () => {
         jumped: Math.min(...frames.map((frame) => frame.y)) < START.y - 1,
         ran: (last?.x ?? Number.NaN) < (first?.x ?? Number.NaN) - 0.2,
       }).toEqual({ jumped: true, ran: true });
+    } finally {
+      await browser.detach();
+    }
+  });
+
+  test("goes over to the other button with a finger that slides onto it, and holds that one when the finger wanders off", async ({
+    page,
+  }) => {
+    const right = { ...(await middleOf(page, "右へ")), id: 1 };
+    const left = { ...(await middleOf(page, "左へ")), id: 1 };
+    const browser = await page.context().newCDPSession(page);
+    const send = (type: "touchStart" | "touchMove" | "touchEnd", at?: typeof right) =>
+      browser.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: at === undefined ? [] : [at],
+      });
+    try {
+      await send("touchStart", right);
+      await expect.poll(async () => (await seen(page)).x).toBeGreaterThan(4);
+      await send("touchMove", left);
+      const { x } = await seen(page);
+      await expect.poll(async () => (await seen(page)).x).toBeLessThan(x - 0.5);
+
+      // Above the buttons, where there is none: they run on as far as the edge of the stage.
+      await send("touchMove", { ...left, y: left.y - 100 });
+      const against = await atRest(page);
+      expect(against.x).toBeCloseTo(HALF_BODY, 1);
+
+      // Up, and the button is let go: nothing is held when another goes down.
+      await send("touchEnd");
+      await send("touchStart", right);
+      await expect.poll(async () => (await seen(page)).x).toBeGreaterThan(2);
+      await send("touchEnd");
+      await atRest(page);
     } finally {
       await browser.detach();
     }

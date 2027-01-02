@@ -974,16 +974,21 @@ export type RetireError =
   | { kind: "protected" };
 
 /**
- * A skin as a player's wardrobe lists it. Whose it is has been narrowed to the
- * one thing the player asking needs to know: other users' ids stay on the
- * server.
+ * Something somebody made, as the lists that everybody is shown have it.
+ * Whose it is has been narrowed to what a list says of it: other users' ids
+ * stay on the server.
  */
-export interface WearableSkin {
+export interface Listed {
   id: string;
   name: string;
-  /** True if the player asking drew it. */
+  /** True if the player asking made it. Nobody else can change it. */
   mine: boolean;
+  /** What whoever made it is called. Null for what comes with the game. */
+  maker: string | null;
 }
+
+/** A skin as a player's wardrobe lists it. */
+export type WearableSkin = Listed;
 
 // ---------------------------------------------------------------------------
 // Stages
@@ -1254,7 +1259,11 @@ export interface StageInput {
   jump: boolean;
 }
 
-export function startStage(stage: Stage): PlayingWorld {
+/**
+ * A run at its beginning. `flags` is what it begins with: nothing, unless
+ * the stage is played after another one, in a work (`carriedFlags`).
+ */
+export function startStage(stage: Stage, flags: readonly TalkFlag[] = []): PlayingWorld {
   const x = stage.start.x + 0.5;
   const y = stage.start.y + 1;
   return {
@@ -1265,7 +1274,7 @@ export function startStage(stage: Stage): PlayingWorld {
       y,
       vx: 0,
       vy: 0,
-      grounded: solidAt(stage, false, stage.start.x, stage.start.y + 1),
+      grounded: solidAt(stage, hasKey({ flags }), stage.start.x, stage.start.y + 1),
       facing: "right",
       coyote: 0,
       buffer: 0,
@@ -1285,7 +1294,7 @@ export function startStage(stage: Stage): PlayingWorld {
       // Every other one sets off the other way, so that two put side by side part.
       facing: id % 2 === 0 ? "left" : "right",
     })),
-    flags: [],
+    flags,
   };
 }
 
@@ -1916,9 +1925,11 @@ export const SAMPLE_STAGE_ID = "sample";
 /** A stage that can be read by its id: one that was made, or the one that comes with the game. */
 export interface KeptStage extends StageDesign {
   id: string;
+  /** True if the player asking made it: it is theirs to mend. */
+  mine: boolean;
 }
 
-/** A stage as a list shows it. The squares stay out of a list: whoever plays a stage asks for it by id. */
+/** A stage by its name. The squares stay out of a list: whoever plays a stage asks for it by id. */
 export interface StageSummary {
   id: string;
   name: string;
@@ -2025,4 +2036,161 @@ export function checkStage(input: StageDesign): Result<Checked<StageDesign>, Sta
     if (wrong !== undefined) return err(wrong);
   }
   return ok(input as Checked<StageDesign>);
+}
+
+// ---------------------------------------------------------------------------
+// Works
+//
+// A work is a game of somebody's own, put together out of drawings and
+// stages: who is drawn in what, and which stages are played, one after
+// another.
+//
+// It holds nothing of what it is made of, only the ids. Whether there is
+// anything behind an id is not something this file can look up. What is
+// checked here is the rest: what the work and those in it are called, and how
+// many stages it has.
+// ---------------------------------------------------------------------------
+
+/** Who a work can have a picture for. Every enemy of every stage is drawn in the one. */
+export const CAST_ROLES = ["me", "enemy", "friend"] as const;
+export type CastRole = (typeof CAST_ROLES)[number];
+
+/**
+ * What the figures of a work are drawn in, and what those of them who talk
+ * are called. Whoever is left out is as they are on a stage played by itself.
+ */
+export interface WorkCast {
+  /** A skin for each, by its id. */
+  skins: Readonly<Partial<Record<CastRole, string>>>;
+  /** What is written over what they say. */
+  names: Readonly<Partial<Record<TalkSpeaker, string>>>;
+}
+
+export const WORK_LIMITS = {
+  maxNameLength: 32,
+  /** A name over a line, in the balloon the line is in: a word or two. */
+  maxCastNameLength: 12,
+  minStages: 1,
+  /** As many as were seen to be read at once in a thirtieth of a second (docs/05-roadmap.md, Step 19). */
+  maxStages: 20,
+} as const;
+
+/** A work as it is made, and as it is sent to be kept. */
+export interface WorkDesign {
+  name: string;
+  cast: WorkCast;
+  /** The stages, by id, in the order they are played. The same one may come up again. */
+  stageIds: readonly string[];
+}
+
+/** A work that was kept: what it is made of by id, and what each of its stages is called. */
+export interface KeptWork {
+  id: string;
+  name: string;
+  /** True if the player asking made it. Nobody else can change it. */
+  mine: boolean;
+  cast: WorkCast;
+  stages: readonly StageSummary[];
+}
+
+export type WorkError =
+  | { kind: "bad_name" }
+  /** One of the two who talk is called nothing, or more than fits. */
+  | { kind: "bad_cast_name"; who: TalkSpeaker }
+  | { kind: "bad_stage_count"; got: number; min: number; max: number };
+
+/** The rules a work has to satisfy before it is kept. What its ids stand for is not among them. */
+export function checkWork(input: WorkDesign): Result<Checked<WorkDesign>, WorkError> {
+  const { maxNameLength, maxCastNameLength, minStages, maxStages } = WORK_LIMITS;
+  if (!isName(input.name, maxNameLength)) return err({ kind: "bad_name" });
+  for (const who of TALK_SPEAKERS) {
+    const name = input.cast.names[who];
+    if (name !== undefined && !isName(name, maxCastNameLength)) {
+      return err({ kind: "bad_cast_name", who });
+    }
+  }
+  const got = input.stageIds.length;
+  if (got < minStages || got > maxStages) {
+    return err({ kind: "bad_stage_count", got, min: minStages, max: maxStages });
+  }
+  return ok(input as Checked<WorkDesign>);
+}
+
+/**
+ * What a run takes along from one stage of a work to the next: the marks, and
+ * not the key. The doors of a stage are opened on that stage. With a key that
+ * went along, the first one given would open every door after it.
+ */
+export function carriedFlags(flags: readonly TalkFlag[]): readonly TalkFlag[] {
+  return flags.filter((flag) => flag !== "key");
+}
+
+// ---------------------------------------------------------------------------
+// What somebody made
+//
+// Drawings, stages and works are for everybody to see, and for whoever made
+// them to mend and to put away. One that is put away is left out of the
+// lists, and goes on being shown by whatever points at it.
+// ---------------------------------------------------------------------------
+
+/** What a player can make, by the names the API has for it. */
+export const MADE = ["skins", "stages", "works"] as const;
+export type Made = (typeof MADE)[number];
+
+/** Something a player made, as the list of what they made shows it. */
+export interface MadeThing {
+  id: string;
+  name: string;
+  /** When it was kept, as an ISO 8601 time. A work is written over: for one, when it was last. */
+  keptAt: string;
+  putAway: boolean;
+}
+
+/** Everything one player made, each kind with the one that was kept last first. */
+export type MadeThings = Record<Made, MadeThing[]>;
+
+// ---------------------------------------------------------------------------
+// Who plays
+//
+// Everybody who plays has a name, and says which of them they are by picking
+// it. There is no password (docs/05-roadmap.md, Step 19).
+// ---------------------------------------------------------------------------
+
+/** Whoever is there from the start. They are meant where nobody was picked. */
+export const FIRST_PERSON_ID = "local";
+
+export const PERSON_LIMITS = {
+  /** A name goes beside the names of what its owner made: a word or two. */
+  maxNameLength: 12,
+} as const;
+
+/** Somebody as they are added, and as they are named again. */
+export interface PersonInput {
+  name: string;
+}
+
+export interface Person {
+  id: string;
+  name: string;
+}
+
+/**
+ * Everybody who plays, and which of them the browser that asks was told it is
+ * used by. This is the one answer that has the ids of people in it.
+ */
+export interface People {
+  /** The one who was there first is first. */
+  people: readonly Person[];
+  /** The id of whoever the server takes this browser to be used by. */
+  me: string;
+  /** False where nobody was picked yet, and the first person is meant for want of another. */
+  picked: boolean;
+}
+
+export type PersonError = { kind: "bad_name" };
+
+/** The rule for a name of somebody who plays. Whether another has it already is not among this file's to say. */
+export function checkPerson(input: PersonInput): Result<Checked<PersonInput>, PersonError> {
+  if (!isName(input.name, PERSON_LIMITS.maxNameLength)) return err({ kind: "bad_name" });
+  return ok(input as Checked<PersonInput>);
 }

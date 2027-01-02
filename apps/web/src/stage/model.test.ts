@@ -24,6 +24,7 @@ import type { RenderableSkin } from "@mba/sprite";
 
 import {
   BUTTONS,
+  ENEMY_STRIDE_TILES,
   ENEMY_TILES,
   FIGURE_TILES,
   LONGEST_FRAME_MS,
@@ -42,10 +43,12 @@ import {
   friendPlace,
   hears,
   inputOf,
+  mayBeSeen,
   play,
   soleOf,
   stanceOf,
   starsLeft,
+  strideOf,
   widestView,
 } from "./model.js";
 import type { Play, PlayEvent } from "./model.js";
@@ -187,6 +190,30 @@ describe("what is held", () => {
     expect(play(state, { kind: "all_let_go" })).toBe(state);
   });
 
+  it("goes from one button to the other with the finger that slides onto it", () => {
+    const right = play(begun(WIDE), { kind: "held", by: BUTTONS.right });
+    const left = play(right, { kind: "slid", from: BUTTONS.right, to: BUTTONS.left });
+    expect(inputOf(left.held)).toEqual({ left: true, right: false, jump: false });
+    // It is the one it slid onto that is let go.
+    expect(play(left, { kind: "let_go", by: BUTTONS.left }).held).toEqual([]);
+  });
+
+  it("stays down for whatever else holds it when a finger slides off, and is held once where two meet", () => {
+    const both = through(
+      begun(WIDE),
+      { kind: "held", by: "ArrowRight" },
+      { kind: "held", by: BUTTONS.right },
+      { kind: "held", by: BUTTONS.jump },
+      { kind: "slid", from: BUTTONS.right, to: BUTTONS.jump },
+    );
+    expect(both.held).toEqual(["ArrowRight", BUTTONS.jump]);
+  });
+
+  it("is the same state, the very object, for a finger that slides and is not known to be down", () => {
+    const state = play(begun(WIDE), { kind: "held", by: BUTTONS.jump });
+    expect(play(state, { kind: "slid", from: BUTTONS.right, to: BUTTONS.left })).toBe(state);
+  });
+
   it("lets go of everything at once when the window loses the keyboard", () => {
     const state = through(
       begun(WIDE),
@@ -299,6 +326,75 @@ describe("a frame", () => {
   });
 });
 
+describe("a player who fell out of the stage", () => {
+  /** Ground under the first six squares, and nothing under the rest. */
+  const LEDGE: Stage = {
+    ...WIDE,
+    tiles: WIDE.tiles.map((kind, at) => (at % WIDE.width < 6 ? kind : "empty")),
+  };
+  /** The middle of the last square there is ground under. */
+  const PUT_BACK = { x: 5.5, y: 4 };
+
+  /** Frames 16 ms apart until a heart has gone. */
+  function untilHurt(state: Play, fromMs: number): { state: Play; atMs: number } {
+    let [now, atMs] = [state, fromMs];
+    const { hearts } = state.world;
+    while (now.world.hearts === hearts && atMs < fromMs + 10_000) {
+      atMs += 16;
+      now = play(now, { kind: "frame", atMs });
+    }
+    expect(now.world.hearts).toBe(hearts - 1);
+    return { state: now, atMs };
+  }
+
+  it("stands where they were put back, with the key that took them over the edge still down", () => {
+    const { state, atMs } = untilHurt(play(begun(LEDGE), { kind: "held", by: "ArrowRight" }), 0);
+    // A key that is down repeats, and that is not going down again.
+    const later = through(
+      state,
+      { kind: "held", by: "ArrowRight" },
+      ...[1, 2, 3, 4].map((n): PlayEvent => ({ kind: "frame", atMs: atMs + n * 100 })),
+    );
+    expect(later.world.player).toMatchObject({ ...PUT_BACK, vx: 0 });
+    expect(later.world.hearts).toBe(STAGE_HEARTS - 1);
+  });
+
+  it("runs again with the key once it was let go, and at once with any other", () => {
+    const { state, atMs } = untilHurt(play(begun(LEDGE), { kind: "held", by: "ArrowRight" }), 0);
+    const pressed = (...events: PlayEvent[]) =>
+      frames(through(state, ...events), atMs + 50, atMs + 100).world.player.vx;
+    expect(
+      pressed({ kind: "let_go", by: "ArrowRight" }, { kind: "held", by: "ArrowRight" }),
+    ).toBeGreaterThan(0);
+    expect(pressed({ kind: "held", by: "ArrowLeft" })).toBeLessThan(0);
+  });
+
+  it("runs again with a finger that slides onto the other button", () => {
+    const { state, atMs } = untilHurt(play(begun(LEDGE), { kind: "held", by: BUTTONS.right }), 0);
+    const back = play(state, { kind: "slid", from: BUTTONS.right, to: BUTTONS.left });
+    expect(back.spent).toEqual([]);
+    expect(frames(back, atMs + 50, atMs + 100).world.player.vx).toBeLessThan(0);
+  });
+
+  it("is not who was hurt by a spike: what they held they hold", () => {
+    const spiked: Stage = {
+      ...WIDE,
+      tiles: WIDE.tiles.map((kind, at) => (at === 3 * WIDE.width + 6 ? "spike" : kind)),
+    };
+    const { state } = untilHurt(play(begun(spiked), { kind: "held", by: "ArrowRight" }), 0);
+    expect(state.held).toEqual(["ArrowRight"]);
+    expect(state.spent).toEqual([]);
+  });
+
+  it("holds what they held when the last heart went, for the run that is started over", () => {
+    let last = untilHurt(begun(bottomless()), 0);
+    while (last.state.world.hearts > 1) last = untilHurt(last.state, last.atMs);
+    const lost = untilHurt(play(last.state, { kind: "held", by: "ArrowRight" }), last.atMs).state;
+    expect(lost.world.status).toBe("lost");
+    expect(play(lost, { kind: "started_over" }).held).toEqual(["ArrowRight"]);
+  });
+});
+
 describe("starting over", () => {
   it("puts the world back at the start, with what is held still held", () => {
     const near = flat(8, 4, 3);
@@ -360,6 +456,23 @@ describe("starting over", () => {
     const again = play(state, { kind: "started_over" });
     expect(again.world).toEqual(startStage(busy));
     expect(starsLeft(busy, again.world.taken)).toEqual([at]);
+  });
+
+  it("has again what the stage was begun with, and nothing that was given on it", () => {
+    const state = begun(WIDE, ["flag-1"]);
+    expect(state.world.flags).toEqual(["flag-1"]);
+
+    const given: Play = {
+      ...state,
+      world: { ...state.world, flags: ["flag-1", "key", "flag-2"] },
+    };
+    const again = play(given, { kind: "started_over" });
+    expect(again.world.flags).toEqual(["flag-1"]);
+    // As often as it is started over.
+    expect(play(again, { kind: "started_over" }).world.flags).toEqual(["flag-1"]);
+    // A stage begun with nothing has nothing.
+    const alone: Play = { ...begun(WIDE), world: { ...begun(WIDE).world, flags: ["key"] } };
+    expect(play(alone, { kind: "started_over" }).world.flags).toEqual([]);
   });
 });
 
@@ -802,6 +915,54 @@ describe("what the figure is doing", () => {
   });
 });
 
+describe("the stride of an enemy", () => {
+  it("goes by the ground it covers, and in the way it is facing", () => {
+    expect(strideOf({ x: 0, facing: "right" })).toBe(0);
+    expect(strideOf({ x: ENEMY_STRIDE_TILES / 4, facing: "right" })).toBeCloseTo(0.25, 9);
+    // Walking to the left the place gets smaller, and the stride goes on all the same.
+    const at = 10 * ENEMY_STRIDE_TILES;
+    const further = at - ENEMY_STRIDE_TILES / 4;
+    expect(strideOf({ x: at, facing: "left" })).toBeCloseTo(0, 9);
+    expect(strideOf({ x: further, facing: "left" })).toBeCloseTo(0.25, 9);
+    expect(strideOf({ x: further, facing: "right" })).toBeCloseTo(0.75, 9);
+  });
+
+  it("is a place in a clip wherever the enemy is", () => {
+    for (const facing of ["left", "right"] as const) {
+      for (let x = 0; x < 9; x += 0.13) {
+        const phase = strideOf({ x, facing });
+        expect(phase).toBeGreaterThanOrEqual(0);
+        expect(phase).toBeLessThan(1);
+      }
+    }
+  });
+
+  it("is as long beside the enemy as the player's is beside the player", () => {
+    expect(ENEMY_STRIDE_TILES / ENEMY_TILES).toBe(STRIDE_TILES / FIGURE_TILES);
+  });
+});
+
+describe("whether an enemy may be in view", () => {
+  // The view shows the stage from the 10th tile to the 26th.
+  const seen = (x: number) => mayBeSeen({ x }, 10, 16);
+
+  it("is so for as long as any of its picture is, at either edge", () => {
+    expect([10, 18, 26].map(seen)).toEqual([true, true, true]);
+    // The picture is as wide on each side of the middle as this, and still sticks out into the view.
+    const half = ENEMY_TILES / 2;
+    expect([10 - half + 0.01, 26 + half - 0.01].map(seen)).toEqual([true, true]);
+  });
+
+  it("is not so further away", () => {
+    expect([0, 10 - 2 * ENEMY_TILES, 26 + 2 * ENEMY_TILES, 60].map(seen)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Talking
 // ---------------------------------------------------------------------------
@@ -1228,6 +1389,20 @@ describe("while the two talk", () => {
     expect(again.held).toEqual(["ArrowRight"]);
     expect(again.spent).toEqual([]);
     expect(frames(again, 1200).world.player.x).toBeGreaterThan(running.world.player.x);
+  });
+
+  it("is not gone on with by a finger that slides onto another button, which holds nothing till it is over", () => {
+    const talking = through(
+      begun(NEAR),
+      { kind: "held", by: BUTTONS.right },
+      { kind: "talked" },
+      { kind: "slid", from: BUTTONS.right, to: BUTTONS.jump },
+    );
+    expect(talking.talk).toEqual(play(begun(NEAR), { kind: "talked" }).talk);
+    expect({ held: talking.held, spent: talking.spent }).toEqual({
+      held: [],
+      spent: [BUTTONS.jump],
+    });
   });
 
   it("forgets what was down when the window loses the keyboard", () => {

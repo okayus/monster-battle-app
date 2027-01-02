@@ -17,17 +17,20 @@
  * if it is missing" is a different rule from any of these (seed.ts).
  */
 
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import type {
   BattleState,
   Checked,
+  Made,
   MapInput,
   MoveInput,
   OngoingBattle,
+  PersonInput,
   SaveData,
   SpeciesInput,
   StageDesign,
+  WorkDesign,
 } from "@mba/core";
 import {
   appearances,
@@ -42,11 +45,17 @@ import {
   species,
   speciesMoves,
   stages,
+  users,
+  workStages,
+  works,
 } from "@mba/db";
 import type { Tx } from "@mba/db";
 import type { Appearance, Parsed, Skin } from "@mba/sprite";
 
 import type { UserId } from "./auth.js";
+import { MADE_TABLES } from "./made.js";
+import type { OwnId } from "./made.js";
+import { starterMonsterRow } from "./monsters.js";
 import { RETIRABLE_TABLES } from "./retirement.js";
 import type { Retirable } from "./retirement.js";
 import { skinRow } from "./skins.js";
@@ -100,8 +109,29 @@ export type Change =
   | { kind: "skin_drawn"; id: string; ownerId: UserId; skin: Parsed<Skin> }
   /** A player kept a stage they made. It is a new stage: stages are never drawn over. */
   | { kind: "stage_made"; id: string; ownerId: UserId; stage: Checked<StageDesign> }
+  /** A player kept a work they put together, with its stages. */
+  | { kind: "work_made"; id: string; ownerId: UserId; work: Resolved<Checked<WorkDesign>> }
+  /** A player put one of their works together another way. */
+  | { kind: "work_changed"; id: OwnId; work: Resolved<Checked<WorkDesign>> }
+  /**
+   * A player mended a drawing or a stage of theirs: their works have the new
+   * one wherever they had the old one. Nobody else's do.
+   */
+  | {
+      kind: "works_repointed";
+      ownerId: UserId;
+      what: "skins" | "stages";
+      from: OwnId;
+      to: string;
+    }
+  /** A player put something of theirs away, or brought it out again. */
+  | { kind: "put_away_set"; what: Made; id: OwnId; putAway: boolean }
   /** A player chose what to wear: the recipe, replacing the one before. */
   | { kind: "look_chosen"; userId: UserId; appearance: Resolved<Parsed<Appearance>> }
+  /** Somebody new plays, and has the monster everybody begins with. */
+  | { kind: "person_added"; id: string; person: Checked<PersonInput>; monsterId: string }
+  /** Somebody goes by another name. */
+  | { kind: "person_renamed"; userId: UserId; person: Checked<PersonInput> }
   /** An admin created or replaced a move. A move refers to nothing, so "checked" is all it need be. */
   | { kind: "move_saved"; id: string; input: Checked<MoveInput> }
   /** An admin created or replaced a species, together with the moves it knows. */
@@ -189,6 +219,63 @@ function saveMap(tx: Tx, id: string, input: MapInput): void {
   }
 }
 
+/** What a work's own row says of it: everything but its stages, and whose it is. */
+function workColumns(work: WorkDesign, now: Date) {
+  const { skins: drawnIn, names } = work.cast;
+  return {
+    name: work.name,
+    meSkinId: drawnIn.me ?? null,
+    meName: names.me ?? null,
+    enemySkinId: drawnIn.enemy ?? null,
+    friendSkinId: drawnIn.friend ?? null,
+    friendName: names.friend ?? null,
+    updatedAt: now,
+  };
+}
+
+/**
+ * The stages a work is made of, in their order, which are edited as one thing
+ * with it as well. The list is replaced, so a stage that was taken out of it,
+ * or put somewhere else, is so afterwards.
+ */
+function lineUp(tx: Tx, workId: string, stageIds: readonly string[]): void {
+  tx.delete(workStages).where(eq(workStages.workId, workId)).run();
+  stageIds.forEach((stageId, position) => {
+    tx.insert(workStages).values({ workId, position, stageId }).run();
+  });
+}
+
+/**
+ * Puts one skin, or one stage, in the place of another in every work of one
+ * player. The works are as old as they were: nobody changed what they are
+ * made of.
+ */
+function repoint(
+  tx: Tx,
+  { ownerId, what, from, to }: Extract<Change, { kind: "works_repointed" }>,
+): void {
+  if (what === "stages") {
+    const theirs = tx.select({ id: works.id }).from(works).where(eq(works.ownerId, ownerId));
+    tx.update(workStages)
+      .set({ stageId: to })
+      .where(and(eq(workStages.stageId, from), inArray(workStages.workId, theirs)))
+      .run();
+    return;
+  }
+  // One of the three at a time: a work may have the skin for some of its cast and not for others.
+  const cast = [
+    { column: works.meSkinId, drawnIn: { meSkinId: to } },
+    { column: works.enemySkinId, drawnIn: { enemySkinId: to } },
+    { column: works.friendSkinId, drawnIn: { friendSkinId: to } },
+  ];
+  for (const { column, drawnIn } of cast) {
+    tx.update(works)
+      .set(drawnIn)
+      .where(and(eq(works.ownerId, ownerId), eq(column, from)))
+      .run();
+  }
+}
+
 function apply(tx: Tx, change: Change, now: Date): void {
   switch (change.kind) {
     case "player_placed": {
@@ -235,6 +322,24 @@ function apply(tx: Tx, change: Change, now: Date): void {
         .values(stageRow(change.id, change.ownerId, change.stage, now))
         .run();
       return;
+    case "work_made":
+      tx.insert(works)
+        .values({ id: change.id, ownerId: change.ownerId, ...workColumns(change.work, now) })
+        .run();
+      return lineUp(tx, change.id, change.work.stageIds);
+    case "work_changed":
+      tx.update(works).set(workColumns(change.work, now)).where(eq(works.id, change.id)).run();
+      return lineUp(tx, change.id, change.work.stageIds);
+    case "works_repointed":
+      return repoint(tx, change);
+    case "put_away_set": {
+      const table = MADE_TABLES[change.what];
+      tx.update(table)
+        .set({ putAwayAt: change.putAway ? now : null })
+        .where(eq(table.id, change.id))
+        .run();
+      return;
+    }
     case "look_chosen": {
       // One row per user, so choosing again never adds a second.
       const { skinId, parts, colours } = change.appearance;
@@ -250,6 +355,21 @@ function apply(tx: Tx, change: Change, now: Date): void {
         .run();
       return;
     }
+    case "person_added":
+      // Not an admin: that is whoever was there first (auth.ts).
+      tx.insert(users)
+        .values({ id: change.id, displayName: change.person.name, isAdmin: false, createdAt: now })
+        .run();
+      tx.insert(ownedMonsters)
+        .values(starterMonsterRow(change.monsterId, change.id, now))
+        .run();
+      return;
+    case "person_renamed":
+      tx.update(users)
+        .set({ displayName: change.person.name })
+        .where(eq(users.id, change.userId))
+        .run();
+      return;
     case "move_saved": {
       const row = { name: change.input.name, power: change.input.power };
       tx.insert(moves)

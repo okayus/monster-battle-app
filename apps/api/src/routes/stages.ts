@@ -1,13 +1,16 @@
 /**
  * Stage routes.
  *
- *   GET  /api/stages       every stage by name, for choosing one to play
- *   POST /api/stages       a stage that was made: checked, then kept
- *   GET  /api/stages/:id   a stage: its squares, and who and what is put on it
+ *   GET  /api/stages            every stage by name, for choosing one to play
+ *   POST /api/stages            a stage that was made: checked, then kept
+ *   GET  /api/stages/:id        a stage: its squares, and who and what is put on it
+ *   POST /api/stages/:id/mends  what became of a stage of one's own: kept as a new
+ *                               one, in its place
  *
  * Nothing is asked of these while a stage is played. Every step of a run is
- * taken in the browser (docs/05-roadmap.md, Step 17). There is no PUT: a
- * stage that was kept is not changed.
+ * taken in the browser (docs/05-roadmap.md, Step 17). There is no PUT for
+ * what a stage is: one that was kept is not changed. Putting one away is in
+ * made.ts.
  */
 
 import { Hono } from "hono";
@@ -18,6 +21,7 @@ import type { StageDesign, TalkLine } from "@mba/core";
 
 import { getUserId } from "../auth.js";
 import { jsonBodyLimit, readBody } from "../http.js";
+import { mendStage } from "../mending.js";
 import { refuse } from "../refusals.js";
 import type { Runtime } from "../runtime.js";
 import { findStage, listStages, makeStage } from "../stages.js";
@@ -92,13 +96,13 @@ const stageSchema: z.ZodType<StageDesign> = z.object({
 export function stageRoutes({ read, perform }: Runtime) {
   const routes = new Hono();
 
-  routes.get("/", (c) => c.json(listStages(read)));
+  routes.get("/", (c) => c.json(listStages(read, getUserId(read, c))));
 
   routes.post("/", jsonBodyLimit(MAX_STAGE_BYTES), async (c) => {
     const body = await readBody(c, stageSchema);
     if (!body.ok) return refuse(c, body.error);
 
-    const made = perform((world) => makeStage(world, getUserId(c), body.value));
+    const made = perform((world) => makeStage(world, getUserId(read, c), body.value));
     if (!made.ok) return refuse(c, made.error);
 
     const { id } = made.value;
@@ -106,9 +110,21 @@ export function stageRoutes({ read, perform }: Runtime) {
   });
 
   routes.get("/:id", (c) => {
-    const stage = findStage(read, c.req.param("id"));
+    const stage = findStage(read, getUserId(read, c), c.req.param("id"));
     if (stage === undefined) return refuse(c, { kind: "not_found" });
     return c.json(stage);
+  });
+
+  routes.post("/:id/mends", jsonBodyLimit(MAX_STAGE_BYTES), async (c) => {
+    // Read before it is asked whose the stage is, and looked at after (mending.ts).
+    const body = await readBody(c, stageSchema);
+    const mended = perform((world) =>
+      mendStage(world, getUserId(read, c), c.req.param("id"), body),
+    );
+    if (!mended.ok) return refuse(c, mended.error);
+
+    const { id } = mended.value;
+    return c.json({ id }, 201, { Location: `/api/stages/${id}` });
   });
 
   return routes;

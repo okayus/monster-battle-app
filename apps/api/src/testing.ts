@@ -4,10 +4,24 @@
  * it, so it is not part of the build.
  */
 
-import type { AdminMap, GameMap, MapExit, MapInput, Position, TileKind } from "@mba/core";
-import { createDb, runMigrations } from "@mba/db";
+import { eq } from "drizzle-orm";
+
+import type {
+  AdminMap,
+  GameMap,
+  Made,
+  MapExit,
+  MapInput,
+  Position,
+  StageDesign,
+  TileKind,
+} from "@mba/core";
+import { createDb, runMigrations, users } from "@mba/db";
+import { CELLS_PER_FRAME, PART_SLOTS, RIGS } from "@mba/sprite";
+import type { DotSkin, LineSkin, PaletteEntry, PartSlot } from "@mba/sprite";
 
 import { createApp } from "./app.js";
+import { MADE_TABLES } from "./made.js";
 import { START_MAP_ID, starterMap } from "./maps.js";
 import type { Sources } from "./runtime.js";
 import { seed } from "./seed.js";
@@ -36,6 +50,20 @@ export function setup(options: Partial<Sources> = {}) {
 
 export type TestApp = ReturnType<typeof setup>["app"];
 
+/** All that a helper needs of the app: a way to ask it something. */
+export type Asked = Pick<TestApp, "request">;
+
+/** The app as a browser asks it in which somebody was picked. */
+export function as(app: TestApp, userId: string): Asked {
+  return {
+    request: (path, init = {}) => {
+      const headers = new Headers(init.headers);
+      headers.set("Cookie", `mba-user=${userId}`);
+      return app.request(path, { ...init, headers });
+    },
+  };
+}
+
 /** The starter map, as the seed draws it. */
 export function starter(): GameMap {
   const map = starterMap();
@@ -55,6 +83,12 @@ export function firstTile(kind: TileKind): Position {
 export function rolls(...values: number[]): () => number {
   let next = 0;
   return () => values[Math.min(next++, values.length - 1)] ?? 0;
+}
+
+/** Ids in the order they are asked for, so that what is in the order of its id says so. */
+export function counted(): () => string {
+  let asked = 0;
+  return () => `id-${asked++}`;
 }
 
 function json(method: string, body: unknown): RequestInit {
@@ -100,4 +134,109 @@ export async function visit(app: TestApp, mapId: string, position: Position): Pr
   if (travelled.status !== 200) throw new Error(`going through: ${await travelled.text()}`);
 
   await setStarterExits(app, []);
+}
+
+// ---------------------------------------------------------------------------
+// What players make
+// ---------------------------------------------------------------------------
+
+/** Sends JSON. A string is sent as it is, for a body that is not. */
+export function send(
+  app: Asked,
+  method: string,
+  path: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+) {
+  return app.request(path, {
+    method,
+    headers: { "Content-Type": "application/json", ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+/** Sends something that is expected to be kept as something new, and returns its id. */
+export async function keep(app: Asked, path: string, body: unknown): Promise<string> {
+  const res = await send(app, "POST", path, body);
+  if (res.status !== 201) throw new Error(`POST ${path}: ${res.status} ${await res.text()}`);
+  return ((await res.json()) as { id: string }).id;
+}
+
+/**
+ * A skin in dots. `painted` says which of the colours a part is painted in,
+ * counted from 1. A part that is not named has nothing on it.
+ */
+export function dots(
+  name: string,
+  palette: PaletteEntry[],
+  painted: Partial<Record<PartSlot, number>>,
+): DotSkin {
+  return {
+    formatVersion: 1,
+    name,
+    palette,
+    parts: PART_SLOTS.map((slot) => ({
+      slot,
+      frames: [
+        {
+          durationMs: 120,
+          cells:
+            painted[slot] === undefined
+              ? [[0, CELLS_PER_FRAME]]
+              : [
+                  [painted[slot], 16],
+                  [0, CELLS_PER_FRAME - 16],
+                ],
+        },
+      ],
+    })),
+  };
+}
+
+/** A skin with one line on it, in the first of these colours. */
+export function lines(name: string, palette: PaletteEntry[]): LineSkin {
+  const line = { kind: "line" as const, colour: 1, width: 16, points: [400, 600, 600, 600] };
+  return {
+    formatVersion: 2,
+    name,
+    rig: "humanoid",
+    palette,
+    parts: RIGS.humanoid.parts.map(({ slot }) => ({
+      slot,
+      strokes: slot === "body" ? [line] : [],
+    })),
+  };
+}
+
+/** Three squares by one, with room for the start and the goal: as little as a stage can be. */
+export function smallStage(name: string): StageDesign {
+  return {
+    name,
+    width: 3,
+    height: 1,
+    tiles: ["empty", "empty", "empty"],
+    start: { x: 0, y: 0 },
+    goal: { x: 2, y: 0 },
+    enemies: [],
+  };
+}
+
+type Db = ReturnType<typeof setup>["db"];
+
+/** Somebody else who plays the game. */
+export const OTHER = "somebody-else";
+
+/** Puts that somebody in, unless they are there already. */
+export function another(db: Db): void {
+  db.insert(users)
+    .values({ id: OTHER, displayName: "べつのひと", createdAt: new Date() })
+    .onConflictDoNothing()
+    .run();
+}
+
+/** Hands something that was made over to them, as if they had made it. */
+export function giveAway(db: Db, what: Made, id: string): void {
+  another(db);
+  const table = MADE_TABLES[what];
+  db.update(table).set({ ownerId: OTHER }).where(eq(table.id, id)).run();
 }

@@ -10,8 +10,23 @@
  * keep the screen from sending something it could have known would be refused.
  */
 
-import { PART_SLOTS, coloursOf, partsFit } from "@mba/sprite";
+import type { WearableSkin } from "@mba/core";
+import { PART_SLOTS, coloursOf, partsFit, skinsNamedBy } from "@mba/sprite";
 import type { Appearance, PaletteEntry, PartSlot, RenderableSkin } from "@mba/sprite";
+
+/** What a skin is called that somebody chose, and that is not on the list any more. */
+export const UNLISTED = "いまは一覧に無い絵";
+
+/**
+ * What there is to choose from: the skins on the list, and after them those
+ * the look has and the list has not. A skin that was put away goes on being
+ * worn, and what is worn has to be among what can be chosen.
+ */
+export function choices(skins: readonly WearableSkin[], appearance: Appearance): WearableSkin[] {
+  const listed = new Set(skins.map((skin) => skin.id));
+  const others = skinsNamedBy(appearance).filter((id) => !listed.has(id));
+  return [...skins, ...others.map((id) => ({ id, name: UNLISTED, mine: false, maker: null }))];
+}
 
 /**
  * Wears a different skin. Parts taken from other skins stay as they are, and

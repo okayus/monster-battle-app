@@ -52,6 +52,12 @@ describe("parseRoute", () => {
     expect(parseRoute(hash)).toEqual({ screen: "map" });
   });
 
+  it("shows what the player made", () => {
+    expect(parseRoute(hrefs.made)).toEqual({ screen: "made" });
+    expect(parseRoute(hrefs.people)).toEqual({ screen: "people" });
+    expect(parseRoute("#/made/anything")).toEqual({ screen: "map" });
+  });
+
   it("shows the dressing screen", () => {
     expect(parseRoute("#/look")).toEqual({ screen: "look" });
   });
@@ -106,6 +112,24 @@ describe("parseRoute", () => {
     expect(parseRoute(hash)).toEqual({ screen: "map" });
   });
 
+  it("shows the works there are, one of them, and the editor they are made in", () => {
+    const id = "0c9f7c1e-6d1b-4a55-9a5e-1f2d3c4b5a69";
+    expect(parseRoute("#/works")).toEqual({ screen: "works" });
+    expect(parseRoute(`#/works/${id}`)).toEqual({ screen: "work", workId: id });
+    expect(parseRoute("#/work-editor")).toEqual({ screen: "workEditor" });
+  });
+
+  it.each([
+    ["an empty id", "#/works/"],
+    ["a path that climbs out", "#/works/../../cafe"],
+    ["something after the id", "#/works/abc/edit"],
+    ["an id longer than any id", `#/works/${"a".repeat(65)}`],
+    ["the singular", "#/work"],
+    ["a longer path that starts the same way", "#/work-editor/abc"],
+  ])("does not take %s for a work", (_label, hash) => {
+    expect(parseRoute(hash)).toEqual({ screen: "map" });
+  });
+
   it("shows a battle", () => {
     const id = "53ebc5e6-e3cb-48a9-9bc0-11a896fc57bc";
     expect(parseRoute(`#/battles/${id}`)).toEqual({ screen: "battle", battleId: id });
@@ -126,6 +150,9 @@ describe("parseRoute", () => {
     expect(hrefs.stageOf(SAMPLE_STAGE_ID)).toBe(hrefs.stage);
     expect(parseRoute(hrefs.stageOf("abc-123"))).toEqual({ screen: "stage", stageId: "abc-123" });
     expect(parseRoute(hrefs.stageEditor)).toEqual({ screen: "stageEditor" });
+    expect(parseRoute(hrefs.works)).toEqual({ screen: "works" });
+    expect(parseRoute(hrefs.work("abc-123"))).toEqual({ screen: "work", workId: "abc-123" });
+    expect(parseRoute(hrefs.workEditor)).toEqual({ screen: "workEditor" });
     expect(parseRoute(hrefs.look)).toEqual({ screen: "look" });
     expect(parseRoute(hrefs.editor)).toEqual({ screen: "editor", skinId: null });
     expect(parseRoute(hrefs.skin("abc-123"))).toEqual({ screen: "editor", skinId: "abc-123" });

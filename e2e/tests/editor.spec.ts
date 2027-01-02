@@ -10,7 +10,7 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
-import { failOnPageErrors, stroke } from "./helpers.js";
+import { closeAndOpen, failOnPageErrors, keepNothing, stroke } from "./helpers.js";
 
 function editor(page: Page): Locator {
   return page.getByRole("region", { name: "スキンエディタ" });
@@ -271,6 +271,39 @@ test.describe("the skin editor", () => {
     await expectPainted(page, { "2": 6 });
   });
 
+  test("is there when the page is opened again: the drawing, its name, and what was in hand", async ({
+    page,
+  }) => {
+    await editor(page).getByLabel("スキンの名前").fill("  とちゅう");
+    await part(page, "かみ").click();
+    await colour(page, "hair").click();
+    await stroke(page, cell(page, 4, 4), cell(page, 9, 4));
+    await editor(page).getByRole("button", { name: "コマを足す" }).click();
+    await colour(page, "shirt").click();
+    await cell(page, 0, 0).click();
+    await expectPainted(page, { 2: 6, 3: 1 });
+
+    await closeAndOpen(page);
+    await expectPainted(page, { 2: 6, 3: 1 });
+    await expect(editor(page).getByLabel("スキンの名前")).toHaveValue("  とちゅう");
+    await expect(part(page, "かみ")).toHaveAttribute("aria-pressed", "true");
+    await expect(colour(page, "shirt")).toHaveAttribute("aria-pressed", "true");
+    await expect(frame(page, 2)).toHaveAttribute("aria-pressed", "true");
+    await frame(page, 1).click();
+    await expectPainted(page, { 2: 6 });
+  });
+
+  test("opens, and says the drawing is not kept, in a browser that keeps nothing", async ({
+    page,
+  }) => {
+    await keepNothing(page);
+    await page.reload();
+    await cell(page, 4, 4).click();
+    await expect(editor(page).getByRole("alert")).toHaveText(
+      "このブラウザは、いまの絵を覚えておけない。ページを閉じると、残らない。",
+    );
+  });
+
   test("saves, shows the server's copy playing, and opens it again", async ({ page, request }) => {
     // Two frames that differ, so there is something to play.
     await drawSomething(page);
@@ -313,7 +346,7 @@ test.describe("the skin editor", () => {
     await expect(editor(page).getByLabel("スキンの名前")).toHaveValue("");
 
     // …and the saved skin comes back as it was drawn.
-    await saved.getByRole("button", { name: "このスキンをエディタで開く" }).click();
+    await saved.getByRole("button", { name: "このスキンをなおす" }).click();
     await expect(editor(page).getByLabel("スキンの名前")).toHaveValue("テストのスキン");
     await expect(editor(page).getByText("コマ（2 / 8）")).toBeVisible();
     await part(page, "かみ").click();

@@ -4,7 +4,7 @@
  *   GET /api/save   the saved position, or the starting point if there is none
  *   PUT /api/save   store a position — one the player could have walked to
  *
- * There is no id in either path. Whose save it is comes from `getUserId(c)`,
+ * There is no id in either path. Whose save it is comes from `getUserId(read, c)`,
  * never from the request (docs/04-api-design.md §認証と認可).
  *
  * What is here is the HTTP part only: read the body, hand it over, say what
@@ -42,7 +42,7 @@ export function saveRoutes({ read, perform }: Runtime) {
     // Always an answer for a known user: with no save, or one that no longer
     // makes sense, `loadSave` gives the starting point (see saves.ts). And
     // only an answer: this route was given nothing to write a row with.
-    const save = loadSave(read, getUserId(c));
+    const save = loadSave(read, getUserId(read, c));
     if (save === undefined) return refuse(c, { kind: "no_start_map" });
     return c.json(save);
   });
@@ -52,7 +52,7 @@ export function saveRoutes({ read, perform }: Runtime) {
     const body = await readBody(c, saveSchema);
     if (!body.ok) return refuse(c, body.error);
 
-    const saved = perform((world) => savePosition(world, getUserId(c), body.value));
+    const saved = perform((world) => savePosition(world, getUserId(read, c), body.value));
     return saved.ok ? c.json(saved.value) : refuse(c, saved.error);
   });
 

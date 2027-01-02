@@ -25,6 +25,7 @@ import type { Appearance } from "@mba/sprite";
 import { putAppearance } from "../api.js";
 import type { ApiError } from "../api.js";
 import { PART_NAMES } from "../editor/names.js";
+import { nameOf } from "../listed.js";
 import { Loaded } from "../loaded.js";
 import { Playing } from "../Playing.js";
 import { hrefs } from "../route.js";
@@ -32,7 +33,6 @@ import { fetchCloset } from "./load.js";
 import type { Closet } from "./load.js";
 import { colourWorn, dye, fitting, swappable, takePart, trimmed, undye, wear } from "./model.js";
 import { SkinFinder } from "./SkinFinder.js";
-import { nameOf } from "./SkinShelf.js";
 
 export function LookScreen() {
   const [loading] = useState(fetchCloset);
@@ -112,9 +112,9 @@ function Wardrobe({
   const [appearance, setAppearance] = useState(worn);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
 
-  // Every skin that can be chosen here is on the list, and the drawing of
-  // every skin on the list arrived with it (load.ts). So a choice never has
-  // anything to wait for, and there is nothing to fetch after the screen opens.
+  // The drawing of every skin that can be chosen here arrived with the list of
+  // them (load.ts). So a choice never has anything to wait for, and there is
+  // nothing to fetch after the screen opens.
   const look = composeAppearance(appearance, drawings);
   const colours = look === undefined ? [] : coloursOf(look);
   const fits = fitting(appearance, drawings);

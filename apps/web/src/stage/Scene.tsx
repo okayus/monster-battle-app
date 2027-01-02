@@ -31,6 +31,7 @@ import { Sprite } from "@mba/sprite-react";
 
 import type { WornLook } from "../look/load.js";
 import { poseIn } from "../stance.js";
+import type { Pictures } from "./cast.js";
 import {
   ENEMY_TILES,
   FIGURE_TILES,
@@ -38,24 +39,45 @@ import {
   cornerOf,
   faint,
   friendPlace,
+  mayBeSeen,
   soleOf,
   stanceOf,
   starsLeft,
+  strideOf,
 } from "./model.js";
 
-/** A tile is two rem across, as on the map. Every length on the stage is written by this, from a number. */
-export function rem(tiles: number): string {
-  return `${tiles * 2}rem`;
+/**
+ * So many tiles, as a length. Every length on the stage is written by this,
+ * from a number, and a tile is twice as wide as its text is high. That is two
+ * rem, as on the map, unless whoever puts the stage on the page makes the
+ * text in it smaller, and all of the stage with it (`StageView`).
+ *
+ * What has a length from here must not set a text size of its own. A tile
+ * that is a custom property would not mind, and costs a frame with many
+ * enemies in view a quarter more (docs/05-roadmap.md, Step 19).
+ */
+export function span(tiles: number): string {
+  return `${tiles * 2}em`;
 }
 
-/** Something in the stage, with its top left corner this many tiles from the stage's. */
+/** Something that moves about the stage, with its top left corner this many tiles from the stage's. */
 function placedAt(x: number, y: number): CSSProperties {
   return {
     position: "absolute",
     left: 0,
     top: 0,
-    transform: `translate3d(${rem(x)}, ${rem(y)}, 0)`,
+    transform: `translate3d(${span(x)}, ${span(y)}, 0)`,
   };
+}
+
+/**
+ * A square of the stage, that stays where it is. Not moved there as the rest
+ * is: where a tile is not a whole number of pixels, a browser draws the edges
+ * of what is moved between two of them, and the sky shows as a line between
+ * one square and the next. What is laid out has its edges on whole pixels.
+ */
+function squareAt(x: number, y: number): CSSProperties {
+  return { position: "absolute", left: span(x), top: span(y), width: span(1), height: span(1) };
 }
 
 /**
@@ -98,9 +120,7 @@ const Squares = memo(function Squares({ stage }: { stage: Stage }) {
             key={i}
             data-tile={kind}
             style={{
-              ...placedAt(i % stage.width, Math.floor(i / stage.width)),
-              width: rem(1),
-              height: rem(1),
+              ...squareAt(i % stage.width, Math.floor(i / stage.width)),
               ...look,
               ...(open ? GRASS : undefined),
             }}
@@ -138,9 +158,7 @@ const Doors = memo(function Doors({ stage, open }: { stage: Stage; open: boolean
             data-tile="door"
             data-open={open}
             style={{
-              ...placedAt(i % stage.width, Math.floor(i / stage.width)),
-              width: rem(1),
-              height: rem(1),
+              ...squareAt(i % stage.width, Math.floor(i / stage.width)),
               ...(open ? OPEN_DOOR : DOOR),
             }}
           />
@@ -170,9 +188,7 @@ const Stars = memo(function Stars({ stage, taken }: { stage: Stage; taken: reado
           key={at}
           data-tile="star"
           style={{
-            ...placedAt(at % stage.width, Math.floor(at / stage.width)),
-            width: rem(1),
-            height: rem(1),
+            ...squareAt(at % stage.width, Math.floor(at / stage.width)),
             ...STAR,
           }}
         />
@@ -202,7 +218,7 @@ const flag: CSSProperties = {
 /** Where the stage ends, drawn in its square: a flag on a pole. */
 const Goal = memo(function Goal({ at }: { at: Position }) {
   return (
-    <div data-goal style={{ ...placedAt(at.x, at.y), width: rem(1), height: rem(1) }}>
+    <div data-goal style={squareAt(at.x, at.y)}>
       <div style={pole} />
       <div style={flag} />
     </div>
@@ -253,8 +269,8 @@ function Figure({
         data-player
         style={{
           ...placedAt(box.x, box.y),
-          width: rem(box.width),
-          height: rem(box.height),
+          width: span(box.width),
+          height: span(box.height),
           opacity,
           ...PLAIN_PLAYER,
         }}
@@ -269,8 +285,8 @@ function Figure({
       data-player
       style={{
         ...placedAt(corner.x, corner.y),
-        width: rem(FIGURE_TILES),
-        height: rem(FIGURE_TILES),
+        width: span(FIGURE_TILES),
+        height: span(FIGURE_TILES),
         lineHeight: 0,
         opacity,
       }}
@@ -298,10 +314,30 @@ export const PLAIN_ENEMY: CSSProperties = {
   boxSizing: "border-box",
 };
 
-/** An enemy's picture. Remembered: it has one pose, so a frame only moves it. */
-const EnemyPicture = memo(function EnemyPicture({ skin }: { skin: RenderableSkin }) {
-  return <Sprite skin={skin} />;
+/**
+ * An enemy's picture, with its legs where they are at this point of a stride.
+ * Remembered: one that has not moved, and one whose legs nobody sees, is not
+ * put together again. Dots have no legs to move, and slide.
+ */
+const EnemyPicture = memo(function EnemyPicture({
+  skin,
+  phase,
+}: {
+  skin: RenderableSkin;
+  phase: number;
+}) {
+  if (skin.formatVersion !== 2) return <Sprite skin={skin} />;
+  return <Sprite skin={skin} pose={poseIn(RIGS[skin.rig], { kind: "walking", phase })} />;
 });
+
+/**
+ * Every enemy is drawn on a layer of its own, which the browser then moves
+ * without drawing it again. It is told as well that nothing an enemy is made
+ * of changes anything outside its box. With a hundred enemies in dots in
+ * view, that is what keeps a frame within its sixtieth of a second
+ * (docs/05-roadmap.md, Step 19).
+ */
+const ownLayer: CSSProperties = { willChange: "transform", contain: "strict" };
 
 /**
  * An enemy, where the world has it: in the picture all of them share, or as a
@@ -313,10 +349,13 @@ function Enemy({
   enemy,
   picture,
   sole,
+  seen,
 }: {
   enemy: StageEnemy;
   picture: RenderableSkin | null;
   sole: number;
+  /** Whether it may be in view. The legs of one that is not are left as they are drawn at the start of a stride. */
+  seen: boolean;
 }) {
   if (picture === null) {
     const box = boxOf(enemy, ENEMY_BOX);
@@ -325,8 +364,8 @@ function Enemy({
         data-enemy={enemy.id}
         style={{
           ...placedAt(box.x, box.y),
-          width: rem(box.width),
-          height: rem(box.height),
+          width: span(box.width),
+          height: span(box.height),
           ...PLAIN_ENEMY,
         }}
       />
@@ -339,27 +378,23 @@ function Enemy({
       data-enemy={enemy.id}
       style={{
         ...placedAt(corner.x, corner.y),
-        width: rem(ENEMY_TILES),
-        height: rem(ENEMY_TILES),
+        width: span(ENEMY_TILES),
+        height: span(ENEMY_TILES),
         lineHeight: 0,
+        ...ownLayer,
       }}
     >
       {/* Turned over as the player is: a picture faces right as it is drawn. */}
       <div style={enemy.facing === "left" ? turnedOver : asDrawn}>
-        <EnemyPicture skin={picture} />
+        {/* Dots are handed the same number every time, so that nothing is put together again for them. */}
+        <EnemyPicture
+          skin={picture}
+          phase={seen && picture.formatVersion === 2 ? strideOf(enemy) : 0}
+        />
       </div>
     </div>
   );
 }
-
-/**
- * The colours the friend wears over the picture's own. The picture is the
- * one a new player wears, and the two are told apart by these.
- */
-export const FRIEND_COLOURS: readonly PaletteEntry[] = [
-  { id: "hair", hex: "#2b2622" },
-  { id: "shirt", hex: "#e07b39" },
-];
 
 /** The box that stands in for the friend's picture. */
 export const PLAIN_FRIEND: CSSProperties = {
@@ -388,14 +423,20 @@ const callout: CSSProperties = {
 const unseen: CSSProperties = { ...callout, visibility: "hidden" };
 
 /** The friend's picture. Remembered: it has one pose, and it does not play. */
-const FriendPicture = memo(function FriendPicture({ skin }: { skin: RenderableSkin }) {
-  return <Sprite skin={skin} colours={FRIEND_COLOURS} />;
+const FriendPicture = memo(function FriendPicture({
+  skin,
+  colours,
+}: {
+  skin: RenderableSkin;
+  colours: readonly PaletteEntry[];
+}) {
+  return <Sprite skin={skin} colours={colours} />;
 });
 
 /**
- * The friend, where the stage has them, turned to the player: in the picture
- * every friend is drawn in, or as a plain box until that has loaded, and for
- * good if it cannot be.
+ * The friend, where the stage has them, turned to the player: in their
+ * picture, or as a plain box until that has loaded, and for good if it cannot
+ * be.
  *
  * Remembered: they do not move. A frame changes nothing about them, until
  * the player goes past them or comes within reach.
@@ -403,12 +444,15 @@ const FriendPicture = memo(function FriendPicture({ skin }: { skin: RenderableSk
 const Friend = memo(function Friend({
   friend,
   picture,
+  colours,
   sole,
   facing,
   within,
 }: {
   friend: StageFriend;
   picture: RenderableSkin | null;
+  /** Worn over the picture's own. */
+  colours: readonly PaletteEntry[];
   sole: number;
   facing: Facing;
   /** Whether the player could talk to them now. */
@@ -429,8 +473,8 @@ const Friend = memo(function Friend({
         data-friend
         style={{
           ...placedAt(box.x, box.y),
-          width: rem(box.width),
-          height: rem(box.height),
+          width: span(box.width),
+          height: span(box.height),
           ...PLAIN_FRIEND,
         }}
       >
@@ -445,13 +489,13 @@ const Friend = memo(function Friend({
       data-friend
       style={{
         ...placedAt(corner.x, corner.y),
-        width: rem(FIGURE_TILES),
-        height: rem(FIGURE_TILES),
+        width: span(FIGURE_TILES),
+        height: span(FIGURE_TILES),
         lineHeight: 0,
       }}
     >
       <div style={facing === "left" ? turnedOver : asDrawn}>
-        <FriendPicture skin={picture} />
+        <FriendPicture skin={picture} colours={colours} />
       </div>
       {mark}
     </div>
@@ -474,9 +518,7 @@ export function Scene({
   camera,
   across,
   about,
-  worn,
-  enemySkin,
-  friendSkin,
+  pictures: { worn, enemySkin, friendSkin, friendColours },
   within = false,
   talking = false,
   nowMs,
@@ -491,12 +533,8 @@ export function Scene({
   /** How wide the view is where there is room for it, in tiles. */
   across: number;
   about: string;
-  /** What the player looks like, or null for the plain box. */
-  worn: WornLook | null;
-  /** What every enemy looks like, likewise. */
-  enemySkin: RenderableSkin | null;
-  /** What the friend looks like, likewise, on a stage that has one. */
-  friendSkin: RenderableSkin | null;
+  /** What everybody looks like. */
+  pictures: Pictures;
   /** Whether the player could talk to the friend now: a mark over the friend says so. */
   within?: boolean;
   /** Whether the two are talking. */
@@ -522,9 +560,9 @@ export function Scene({
       style={{
         position: "relative",
         overflow: "hidden",
-        width: rem(across),
+        width: span(across),
         maxWidth: "100%",
-        height: rem(stage.height),
+        height: span(stage.height),
         background: "#bfe3f5",
         border: `${VIEW_BORDER_PX}px solid #888`,
       }}
@@ -534,8 +572,8 @@ export function Scene({
         data-world
         style={{
           ...placedAt(-camera, 0),
-          width: rem(stage.width),
-          height: rem(stage.height),
+          width: span(stage.width),
+          height: span(stage.height),
         }}
       >
         <Squares stage={stage} />
@@ -547,13 +585,20 @@ export function Scene({
           <Friend
             friend={friend}
             picture={friendSkin}
+            colours={friendColours}
             sole={friendSole}
             facing={world.player.x < friendPlace(friend).x ? "left" : "right"}
             within={within}
           />
         )}
         {world.enemies.map((enemy) => (
-          <Enemy key={enemy.id} enemy={enemy} picture={enemySkin} sole={enemySole} />
+          <Enemy
+            key={enemy.id}
+            enemy={enemy}
+            picture={enemySkin}
+            sole={enemySole}
+            seen={mayBeSeen(enemy, camera, across)}
+          />
         ))}
         <Figure worn={worn} sole={sole} player={world.player} nowMs={nowMs} talking={talking} />
       </div>

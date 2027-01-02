@@ -20,12 +20,15 @@ import type { Db } from "@mba/db";
 import { adminRoutes } from "./routes/admin.js";
 import { appearanceRoutes } from "./routes/appearance.js";
 import { battleRoutes } from "./routes/battles.js";
+import { madeRoutes } from "./routes/made.js";
 import { mapRoutes } from "./routes/maps.js";
 import { monsterRoutes } from "./routes/monsters.js";
+import { peopleRoutes } from "./routes/people.js";
 import { saveRoutes } from "./routes/save.js";
 import { skinRoutes } from "./routes/skins.js";
 import { stageRoutes } from "./routes/stages.js";
 import { travelRoutes } from "./routes/travel.js";
+import { workRoutes } from "./routes/works.js";
 import { createRuntime } from "./runtime.js";
 import type { Sources } from "./runtime.js";
 
@@ -60,13 +63,14 @@ export function createApp({ db, migrationsApplied, ...sources }: AppDeps) {
   app.route("/api/monsters", monsterRoutes(runtime.read));
   app.route("/api/battles", battleRoutes(runtime));
   app.route("/api/stages", stageRoutes(runtime));
+  app.route("/api/works", workRoutes(runtime));
+  // Its paths are under the three before it, and the same for each.
+  app.route("/api", madeRoutes(runtime));
+  app.route("/api", peopleRoutes(runtime));
 
   // Everything under this prefix goes through one authorization check, which
   // the admin router attaches to itself.
   app.route("/api/admin", adminRoutes(runtime));
-
-  // Not built: /api/me. Nothing on screen needs it yet
-  // (docs/04-api-design.md §ゲーム API).
 
   return app;
 }

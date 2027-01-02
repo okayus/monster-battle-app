@@ -41,7 +41,7 @@ export function battleRoutes({ read, perform }: Runtime) {
   const routes = new Hono();
 
   routes.post("/", (c) => {
-    const begun = perform((world) => beginBattle(world, getUserId(c)));
+    const begun = perform((world) => beginBattle(world, getUserId(read, c)));
     if (!begun.ok) return refuse(c, begun.error);
 
     // The same body either way, and the same place to fetch it from. The
@@ -51,7 +51,7 @@ export function battleRoutes({ read, perform }: Runtime) {
   });
 
   routes.get("/:id", (c) => {
-    const row = findBattle(read, getUserId(c), c.req.param("id"));
+    const row = findBattle(read, getUserId(read, c), c.req.param("id"));
     if (row === undefined) return refuse(c, { kind: "not_found" });
     return c.json(viewBattle(row.id, stateOf(row)));
   });
@@ -64,7 +64,7 @@ export function battleRoutes({ read, perform }: Runtime) {
     // synchronous call, so two turns cannot both be played from the same
     // state (runtime.ts).
     const outcome = perform((world) =>
-      takeTurn(world, getUserId(c), c.req.param("id"), body.value),
+      takeTurn(world, getUserId(read, c), c.req.param("id"), body.value),
     );
     return outcome.ok ? c.json(outcome.value) : refuse(c, outcome.error);
   });

@@ -17,8 +17,8 @@ import type { CSSProperties } from "react";
 import { TALK_FLAGS, TALK_LIMITS, TALK_SPEAKERS } from "@mba/core";
 import type { TalkLine } from "@mba/core";
 
+import { AskedTwice } from "../AskedTwice.js";
 import { FLAG_NAMES, SPEAKER_NAMES } from "../stage/names.js";
-import { AskedTwice } from "./AskedTwice.js";
 import {
   LINE_KINDS,
   canAdd,

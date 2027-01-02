@@ -119,6 +119,43 @@ export async function seen(page: Page): Promise<Seen> {
   return frame;
 }
 
+/** What the letters of a stage that is written down stand for. Any other letter is nothing, or somebody on it. */
+const KINDS: Record<string, string> = {
+  "#": "ground",
+  B: "block",
+  "*": "star",
+  "^": "spike",
+  D: "door",
+};
+
+/**
+ * A stage from rows of letters, in the form it is sent to the server in:
+ * `#` is ground, `B` a block, `*` a star, `^` a spike, `D` a door and `.`
+ * nothing. A run starts at `S`, the flag is at `G`, an enemy sets off from
+ * each `E`, and the friend stands at `F` with something to say, if there is
+ * anything.
+ */
+export function designOf(
+  name: string,
+  rows: readonly string[],
+  script: readonly unknown[] = [],
+): Record<string, unknown> {
+  const width = rows[0]?.length ?? 0;
+  const letters = rows.flatMap((row) => [...row]);
+  const squareAt = (index: number) => ({ x: index % width, y: Math.floor(index / width) });
+  const friend = letters.indexOf("F");
+  return {
+    name,
+    width,
+    height: rows.length,
+    tiles: letters.map((letter) => KINDS[letter] ?? "empty"),
+    start: squareAt(letters.indexOf("S")),
+    goal: squareAt(letters.indexOf("G")),
+    enemies: letters.flatMap((letter, index) => (letter === "E" ? [squareAt(index)] : [])),
+    ...(friend < 0 ? {} : { friend: { at: squareAt(friend), script } }),
+  };
+}
+
 /** Waits until the player is where they were a moment ago, and says where that is. */
 export async function atRest(page: Page): Promise<Seen> {
   let before = await seen(page);
@@ -268,6 +305,11 @@ export async function playUntil(page: Page, done: (now: Seen) => boolean): Promi
     }
     before = now;
     now = await seen(page);
+    // Put back out of a pit, they stand until the key goes down again.
+    if (now.hearts < before.hearts) {
+      await page.keyboard.up("ArrowRight");
+      await page.keyboard.down("ArrowRight");
+    }
   }
   if (jumping) await page.keyboard.up("Space");
   return now;

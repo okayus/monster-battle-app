@@ -129,11 +129,12 @@ const KEYS: Record<string, Direction> = {
   d: "right",
 };
 
+/** How wide a tile is, where the window has room for a row of them. Where it has not, they are all narrower. */
 const TILE_SIZE = "2rem";
 
 const tile: CSSProperties = {
-  width: TILE_SIZE,
-  height: TILE_SIZE,
+  // As wide as its column, and as tall as that is wide.
+  aspectRatio: "1",
   display: "grid",
   placeItems: "center",
 };
@@ -284,7 +285,7 @@ function MapView({
         aria-label={`${map.name}。現在地は (${position.x}, ${position.y})`}
         style={{
           display: "grid",
-          gridTemplateColumns: `repeat(${map.width}, ${TILE_SIZE})`,
+          gridTemplateColumns: `repeat(${map.width}, minmax(0, ${TILE_SIZE}))`,
           width: "fit-content",
           border: "1px solid #888",
         }}

@@ -1,5 +1,5 @@
 /**
- * What a brand-new database needs before the game can be played: the local
+ * What a brand-new database needs before the game can be played: the first
  * user, a map to stand on, something to wear, monsters to meet, and one
  * monster to start with.
  *
@@ -23,6 +23,7 @@ import { LOCAL_USER_ID, ensureLocalUser } from "./auth.js";
 import type { UserId } from "./auth.js";
 import { START_MAP_ID, ensureStarterMap } from "./maps.js";
 import type { MapArtError } from "./maps.js";
+import { starterMonsterRow } from "./monsters.js";
 import { skinRow } from "./skins.js";
 
 export type SeedError =
@@ -151,9 +152,6 @@ const SPECIES: SpeciesSeed[] = [
     ],
   },
 ];
-
-/** The monster a new player is given. */
-const STARTER_SPECIES_ID = "moss";
 
 /** These drawings have one pose, so the duration never shows. Any valid value will do. */
 const FRAME_MS = 120;
@@ -338,7 +336,10 @@ function seedMonsters(db: Db, now: Date): Result<void, SeedError> {
   return ok(undefined);
 }
 
-/** Gives a player their first monster, if they have none. */
+/**
+ * Gives a player their first monster, if they have none. Whoever is added
+ * later is given theirs as they are added (people.ts).
+ */
 function ensureStarterMonster(db: Db, userId: UserId, now: Date): void {
   const owned = db
     .select({ id: ownedMonsters.id })
@@ -348,13 +349,7 @@ function ensureStarterMonster(db: Db, userId: UserId, now: Date): void {
   if (owned !== undefined) return;
 
   db.insert(ownedMonsters)
-    .values({
-      id: crypto.randomUUID(),
-      userId,
-      speciesId: STARTER_SPECIES_ID,
-      nickname: null,
-      createdAt: now,
-    })
+    .values(starterMonsterRow(crypto.randomUUID(), userId, now))
     .run();
 }
 

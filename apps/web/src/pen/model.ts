@@ -26,6 +26,10 @@ import type {
   Stroke,
 } from "@mba/sprite";
 
+import { idIn, oneOf, recordIn } from "../draft.js";
+import type { Drafted } from "../draft.js";
+import type { Keeping } from "../keeping.js";
+
 export type Tool = "pen" | "fill" | "dots" | "eraser";
 
 /** A tool that puts something on the sheet: every one but the eraser. */
@@ -78,6 +82,8 @@ const HISTORY = 100;
 type Parts = readonly LinePart[];
 
 export interface PenState {
+  /** The skin that is being mended, or none for one that has not been saved. */
+  keeping: Keeping;
   name: string;
   rig: RigId;
   palette: readonly PaletteEntry[];
@@ -106,6 +112,7 @@ export interface PenState {
 
 export function newPen(rig: RigId = "humanoid"): PenState {
   return {
+    keeping: { id: null },
     name: "",
     rig,
     palette: PEN_PALETTE,
@@ -859,9 +866,13 @@ export function toSkin(state: PenState): LineSkin {
 /**
  * The editor, opened on a skin that was saved. There is nothing to take back:
  * how the drawing came to be was never stored.
+ *
+ * `id` is the skin it is to be saved in the place of. Without one, what is
+ * saved is a new skin.
  */
-export function fromSkin(skin: LineSkin): PenState {
-  return { ...newPen(skin.rig), name: skin.name, palette: skin.palette, parts: skin.parts };
+export function fromSkin(skin: LineSkin, id: string | null = null): PenState {
+  const { name, palette, parts } = skin;
+  return { ...newPen(skin.rig), keeping: { id }, name, palette, parts };
 }
 
 /** The drawing as it will be drawn once it is saved. */
@@ -908,16 +919,18 @@ const UNNAMED = "-";
 
 /**
  * The editor as text, to be kept while the page is closed: the drawing as the
- * skin it would be sent as, the name typed so far, and what is in hand. Null
- * when the drawing is too large for `fromDraft` to take back.
+ * skin it would be sent as, the name typed so far, which skin is being
+ * mended, and what is in hand. Null when the drawing is too large for
+ * `fromDraft` to take back.
  *
  * What can be taken back and put back is not kept. It is a copy of the
  * drawing for every change, up to `HISTORY` of them.
  */
-export function toDraft(state: PenState): string | null {
+function toDraft(state: PenState): string | null {
   const skin: LineSkin = { ...toSkin(state), name: UNNAMED };
   if (bytesOf(skin) > SKIN_SPEC.maxBytes) return null;
   return JSON.stringify({
+    mending: state.keeping.id,
     name: state.name,
     skin,
     slot: state.slot,
@@ -928,10 +941,6 @@ export function toDraft(state: PenState): string | null {
   });
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
 /**
  * The editor as `toDraft` wrote it out, or null if the text is not a drawing.
  *
@@ -939,28 +948,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * is read as anything from outside is. The drawing goes through `parseSkin`:
  * its colours end up in the page's CSS. The name and what is in hand go
  * through the operations that take them from the screen, which keep only
- * what can be chosen there.
+ * what can be chosen there. The id of the skin that is being mended goes into
+ * the address of a request, so it has to look like one. Whether there is such
+ * a skin, and whose it is, is asked by the server when the drawing is saved.
  */
-export function fromDraft(text: string): PenState | null {
-  let kept: unknown;
-  try {
-    kept = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (!isRecord(kept)) return null;
-  const { name, skin, slot, tool, erasing, colour, width } = kept;
+function fromDraft(text: string): PenState | null {
+  const kept = recordIn(text);
+  if (kept === null) return null;
+  const { mending, name, skin, slot, tool, erasing, colour, width } = kept;
   const drawing = parseSkin(skin);
   if (!drawing.ok || drawing.value.formatVersion !== 2) return null;
 
-  let state = rename(fromSkin(drawing.value), typeof name === "string" ? name : "");
+  let state = fromSkin(drawing.value, idIn(mending));
+  state = rename(state, typeof name === "string" ? name : "");
   const part = state.parts.find((each) => each.slot === slot);
   if (part !== undefined) state = selectPart(state, part.slot);
   // Each of the next three puts the eraser down, and a width takes the pen
   // up. In this order, none undoes one before it.
   if (typeof colour === "number") state = pickColour(state, colour);
   if (typeof width === "number") state = pickWidth(state, width);
-  const inHand = DRAWING_TOOLS.find((each) => each === tool);
-  if (inHand !== undefined) state = pickTool(state, inHand);
+  const inHand = oneOf(DRAWING_TOOLS, tool);
+  if (inHand !== null) state = pickTool(state, inHand);
   return erasing === true ? pickTool(state, "eraser") : state;
 }
+
+export const PEN_DRAFT: Drafted<PenState> = {
+  of: "pen",
+  anew: () => newPen(),
+  toDraft,
+  fromDraft,
+};

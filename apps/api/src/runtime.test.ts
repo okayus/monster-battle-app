@@ -1,3 +1,4 @@
+import type { Context } from "hono";
 import { describe, expect, it } from "vitest";
 
 import { err, ok } from "@mba/core";
@@ -6,18 +7,21 @@ import type {
   FinishedBattle,
   MoveInput,
   OngoingBattle,
+  PersonInput,
   Result,
   SaveData,
   SpeciesInput,
   StageDesign,
+  WorkDesign,
 } from "@mba/core";
 import { saves } from "@mba/db";
 import type { Appearance, Parsed, Skin } from "@mba/sprite";
 
-import { LOCAL_USER_ID } from "./auth.js";
+import { LOCAL_USER_ID, pickUser } from "./auth.js";
 import type { UserId } from "./auth.js";
 import { resolved } from "./changes.js";
 import type { Change } from "./changes.js";
+import type { OwnId } from "./made.js";
 import { START_MAP_ID } from "./maps.js";
 import { createRuntime, unchanged } from "./runtime.js";
 import type { Decision, Runtime, Sources, World } from "./runtime.js";
@@ -25,6 +29,7 @@ import { savePosition } from "./saves.js";
 import { skinRow } from "./skins.js";
 import { makeStage, stageRow } from "./stages.js";
 import { firstTile, setup, starter } from "./testing.js";
+import { changeWork } from "./works.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -172,6 +177,10 @@ describe("what the types refuse", () => {
     recipe: Parsed<Appearance>,
     master: { move: MoveInput; species: Checked<SpeciesInput>; unchecked: SpeciesInput },
     stage: { made: StageDesign; checked: Checked<StageDesign> },
+    work: { made: WorkDesign; checked: Checked<WorkDesign> },
+    own: OwnId,
+    person: PersonInput,
+    c: Context,
   ): void => {
     // @ts-expect-error — a route is handed `read`, and there is nothing on it to write with
     runtime.read.insert(saves);
@@ -228,6 +237,31 @@ describe("what the types refuse", () => {
     makeStage(world, "local", stage.made);
     makeStage(world, userId, stage.made);
 
+    const id = "a-work";
+    const ownerId = userId;
+    // @ts-expect-error — a work that passed the rules has still to have what it points at looked up
+    const adrift: Change = { kind: "work_made", id, ownerId, work: work.checked };
+    const whole: Change = { kind: "work_made", id, ownerId, work: resolved(work.checked) };
+    // @ts-expect-error — and looking it up does not make up for the rules
+    const unruly: Change = { kind: "work_made", id, ownerId, work: resolved(work.made) };
+    // @ts-expect-error — whose work it is cannot be a string that came from somewhere
+    changeWork(world, "local", id, ok(work.made));
+    changeWork(world, userId, id, ok(work.made));
+
+    // @ts-expect-error — a work is written over only once somebody has asked whose it is
+    const taken: Change = { kind: "work_changed", id, work: resolved(work.checked) };
+    const theirs: Change = { kind: "work_changed", id: own, work: resolved(work.checked) };
+    // @ts-expect-error — and so is anything that was made, before it is put away
+    const hidden: Change = { kind: "put_away_set", what: "skins", id, putAway: true };
+    // @ts-expect-error — or has another put in its place
+    const moved: Change = { kind: "works_repointed", ownerId, what: "stages", from: id, to: id };
+
+    // @ts-expect-error — somebody is called by a name only once it passed the rule for one
+    const nameless: Change = { kind: "person_renamed", userId, person };
+    const picked = pickUser(world.read, c, id);
+    // @ts-expect-error — and that a browser picked somebody does not make it theirs that is written
+    if (picked.ok) savePosition(world, picked.value.id, ON_GRASS);
+
     return void [
       unknown,
       begun,
@@ -239,6 +273,14 @@ describe("what the types refuse", () => {
       kept,
       smuggled,
       unplayable,
+      adrift,
+      whole,
+      unruly,
+      taken,
+      theirs,
+      hidden,
+      moved,
+      nameless,
     ];
   };
 

@@ -6,35 +6,29 @@
  *   settings — account / preferences, and the entry point to the skin editor
  *   editor   — the dot-art editor that produces a skin
  *
- * Eight slices are wired up so far: the map you can walk on, battles against
+ * Eleven slices are wired up so far: the map you can walk on, battles against
  * what lives in the grass, the monsters you own, a stage you run and jump
  * through and the editor that makes one, the two editors that produce a skin
- * — one paints dots, one draws lines — and choosing what to wear. See
- * docs/05-roadmap.md for the order they were built in.
+ * — one paints dots, one draws lines — choosing what to wear, the works that
+ * drawings and stages are put together into, the list of all that was made,
+ * and who plays. See docs/05-roadmap.md for the order they were built in.
+ *
+ * The screens themselves are in Screens.tsx. This is what is around them, and
+ * what comes before them: knowing who plays.
  */
 
-import { useReducer, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 
-import type { StageDesign } from "@mba/core";
-import type { Skin } from "@mba/sprite";
+import type { People } from "@mba/core";
 
-import { BattleScreen } from "./battle/BattleScreen.js";
-import { fromSkin, newEditor } from "./editor/model.js";
-import { SkinEditor } from "./editor/SkinEditor.js";
+import { fetchPeople } from "./api.js";
 import { useSettled } from "./loaded.js";
-import { LookScreen } from "./look/LookScreen.js";
-import { MapScreen } from "./map/MapScreen.js";
-import { MonstersScreen } from "./MonstersScreen.js";
-import { startingPen, useDraft } from "./pen/draft.js";
-import { fromSkin as penFromSkin } from "./pen/model.js";
-import { PenEditor } from "./pen/PenEditor.js";
+import { mustPick, myName } from "./people/model.js";
+import { PeopleScreen } from "./people/PeopleScreen.js";
 import { hrefs, parseRoute } from "./route.js";
 import type { Route } from "./route.js";
-import { SavedSkin } from "./SavedSkin.js";
-import { made, newStage } from "./stage-editor/model.js";
-import { StageEditor } from "./stage-editor/StageEditor.js";
-import { StageScreen } from "./stage/StageScreen.js";
+import { Screens } from "./Screens.js";
 
 function subscribeToHash(onChange: () => void): () => void {
   window.addEventListener("hashchange", onChange);
@@ -69,138 +63,99 @@ const page: CSSProperties = {
   lineHeight: 1.8,
 };
 
-const nav: CSSProperties = { display: "flex", gap: "1.5rem" };
-
-const columns: CSSProperties = { display: "flex", gap: "3rem", flexWrap: "wrap" };
+/** Onto another line where the window is narrow, and a name of a screen is never broken in two. */
+const nav: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  gap: "0 1.5rem",
+  whiteSpace: "nowrap",
+};
 
 export function App() {
   const [checking] = useState(checkHealth);
   const health = useSettled(checking) ?? "...";
   const route = useRoute();
-  // The drawings in progress are kept up here, above the screens, so that a
-  // look at the map does not throw them away. The pen editor's is kept in the
-  // browser as well, and is there after a reload. The dot editor's is not.
-  const [editor, setEditor] = useState(newEditor);
-  const [pen, setPen] = useState(startingPen);
-  const unkept = useDraft(pen);
-  // The stage in the making is up here for the same reason. It is not kept
-  // in the browser: a reload begins a new one.
-  const [making, tellMaking] = useReducer(made, undefined, newStage);
-
-  /**
-   * Opens a saved skin in the editor that draws its kind, and goes there. A
-   * skin is dots or lines for good, so there is only ever one editor for it.
-   */
-  const open = (id: string, skin: Skin) => {
-    if (skin.formatVersion === 1) {
-      setEditor(fromSkin(skin));
-      window.location.hash = hrefs.skin(id);
-    } else {
-      setPen(penFromSkin(skin));
-      window.location.hash = hrefs.drawn(id);
-    }
-  };
-
-  /**
-   * Opens a kept stage in the stage editor, in place of the one in the
-   * making, and goes there. What is kept of it afterwards is a new stage.
-   */
-  const openStage = (stage: StageDesign) => {
-    tellMaking({ kind: "opened", design: stage });
-    window.location.hash = hrefs.stageEditor;
-  };
+  // Whose the screens are has to be known before there is one: the first
+  // thing the pen editor does is to look for what this person left in it.
+  const [asking, setAsking] = useState(fetchPeople);
+  const answer = useSettled(asking);
+  // What was changed on this page since that was asked.
+  const [since, setSince] = useState<People | null>(null);
+  const people = since ?? (answer?.ok === true ? answer.value : null);
+  const asked = people !== null && mustPick(people);
 
   return (
     <main style={page}>
       <h1>Monster Battle</h1>
-      <nav style={nav} aria-label="画面">
-        <a href={hrefs.map} aria-current={route.screen === "map" ? "page" : undefined}>
-          マップ
-        </a>
-        <a href={hrefs.monsters} aria-current={route.screen === "monsters" ? "page" : undefined}>
-          なかま
-        </a>
-        <a href={hrefs.stage} aria-current={route.screen === "stage" ? "page" : undefined}>
-          ステージ
-        </a>
-        <a
-          href={hrefs.stageEditor}
-          aria-current={route.screen === "stageEditor" ? "page" : undefined}
-        >
-          ステージエディタ
-        </a>
-        <a href={hrefs.look} aria-current={route.screen === "look" ? "page" : undefined}>
-          きがえ
-        </a>
-        <a href={hrefs.editor} aria-current={route.screen === "editor" ? "page" : undefined}>
-          スキンエディタ
-        </a>
-        <a href={hrefs.pen} aria-current={route.screen === "pen" ? "page" : undefined}>
-          ペンエディタ
-        </a>
-      </nav>
+      <Nav route={route} who={people === null || asked ? null : myName(people)} />
       <p>
         API 疎通: <strong>{health}</strong>
       </p>
 
-      {route.screen === "map" && <MapScreen />}
-
-      {route.screen === "battle" && <BattleScreen key={route.battleId} id={route.battleId} />}
-
-      {route.screen === "monsters" && <MonstersScreen />}
-
-      {route.screen === "stage" && (
-        <StageScreen key={route.stageId} id={route.stageId} onOpen={openStage} />
+      {answer?.ok === false && (
+        <p role="alert">
+          だれが使うかを読み込めなかった（{answer.error.kind}）{" "}
+          <button type="button" onClick={() => setAsking(fetchPeople())}>
+            もういちど読み込む
+          </button>
+        </p>
       )}
-
-      {route.screen === "stageEditor" && (
-        <StageEditor
-          state={making}
-          dispatch={tellMaking}
-          // As with a skin: the address shows the stage that came back out of the database.
-          onSaved={(id) => {
-            window.location.hash = hrefs.stageOf(id);
-          }}
-        />
-      )}
-
-      {route.screen === "look" && <LookScreen />}
-
-      {route.screen === "editor" && (
-        <div style={columns}>
-          <SkinEditor
-            state={editor}
-            onChange={setEditor}
-            onSaved={(id) => {
-              // Saving a skin navigates to its address. That address shows the
-              // same skin after a reload, which is the evidence that it came
-              // back out of the database and not out of memory.
-              window.location.hash = hrefs.skin(id);
-            }}
-          />
-          {route.skinId !== null && (
-            <SavedSkin key={route.skinId} id={route.skinId} onOpen={open} />
-          )}
-        </div>
-      )}
-
-      {route.screen === "pen" && (
-        <div style={columns}>
-          <PenEditor
-            state={pen}
-            onChange={setPen}
-            unkept={unkept}
-            // The same evidence as the dot editor's: the address shows what
-            // came back out of the database.
-            onSaved={(id) => {
-              window.location.hash = hrefs.drawn(id);
-            }}
-          />
-          {route.skinId !== null && (
-            <SavedSkin key={route.skinId} id={route.skinId} onOpen={open} />
-          )}
-        </div>
-      )}
+      {people !== null &&
+        (asked ? (
+          <PeopleScreen people={people} first onChange={setSince} />
+        ) : (
+          <Screens route={route} people={people} onPeople={setSince} />
+        ))}
     </main>
+  );
+}
+
+function Nav({
+  route,
+  who,
+}: {
+  route: Route;
+  /** What whoever plays is called. Null while nobody knows. */
+  who: string | null;
+}) {
+  const inWorks =
+    route.screen === "works" || route.screen === "work" || route.screen === "workEditor";
+  return (
+    <nav style={nav} aria-label="画面">
+      <a href={hrefs.map} aria-current={route.screen === "map" ? "page" : undefined}>
+        マップ
+      </a>
+      <a href={hrefs.monsters} aria-current={route.screen === "monsters" ? "page" : undefined}>
+        なかま
+      </a>
+      {/* One link for the three screens a work has: the list leads to the other two. */}
+      <a href={hrefs.works} aria-current={inWorks ? "page" : undefined}>
+        さくひん
+      </a>
+      <a href={hrefs.made} aria-current={route.screen === "made" ? "page" : undefined}>
+        つくったもの
+      </a>
+      <a href={hrefs.stage} aria-current={route.screen === "stage" ? "page" : undefined}>
+        ステージ
+      </a>
+      <a
+        href={hrefs.stageEditor}
+        aria-current={route.screen === "stageEditor" ? "page" : undefined}
+      >
+        ステージエディタ
+      </a>
+      <a href={hrefs.look} aria-current={route.screen === "look" ? "page" : undefined}>
+        きがえ
+      </a>
+      <a href={hrefs.editor} aria-current={route.screen === "editor" ? "page" : undefined}>
+        スキンエディタ
+      </a>
+      <a href={hrefs.pen} aria-current={route.screen === "pen" ? "page" : undefined}>
+        ペンエディタ
+      </a>
+      <a href={hrefs.people} aria-current={route.screen === "people" ? "page" : undefined}>
+        つかう人{who === null ? "" : `: ${who}`}
+      </a>
+    </nav>
   );
 }

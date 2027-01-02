@@ -14,7 +14,16 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
 import { DEFAULT_LOOK, failOnPageErrors, keepPicture, wear } from "./helpers.js";
-import { HALF_BODY, atRest, figure, picture, pressE, seen, stage } from "./stage-helpers.js";
+import {
+  HALF_BODY,
+  atRest,
+  designOf,
+  figure,
+  picture,
+  pressE,
+  seen,
+  stage,
+} from "./stage-helpers.js";
 
 /**
  * As `SAMPLE` in stage.spec.ts is written: `S` is where a run starts, `F`
@@ -35,8 +44,8 @@ const GATE = [
 /** Where the left side of the door is. */
 const DOOR = 6;
 
-/** The same stage with nothing where the door was: there is a gap in the wall. */
-const GAP = GATE.map((row) => row.replace("D", "."));
+/** The same stage with no friend on it, and nothing where the door was: there is a gap in the wall. */
+const GAP = GATE.map((row) => row.replace(/[DF]/g, "."));
 
 /** What is drawn of a stage as squares: the start, the friend and the flag are not. */
 const squaresOf = (rows: readonly string[]) => rows.map((row) => row.replace(/[SFG]/g, "."));
@@ -55,36 +64,14 @@ const OFFER = [
   say(GO),
 ];
 
-/** A stage from a picture like `GATE`, with what its friend says, as the server would answer for it. */
-function stageOf(rows: readonly string[], script: readonly unknown[] | null) {
-  const names: Record<string, string> = { "#": "ground", B: "block", D: "door" };
-  const width = rows[0]?.length ?? 0;
-  const letters = rows.flatMap((row) => [...row]);
-  const squareOf = (letter: string) => {
-    const at = letters.indexOf(letter);
-    return { x: at % width, y: Math.floor(at / width) };
-  };
-  return {
-    id: "sample",
-    name: "もん",
-    width,
-    height: rows.length,
-    tiles: letters.map((letter) => names[letter] ?? "empty"),
-    start: squareOf("S"),
-    goal: squareOf("G"),
-    enemies: [],
-    ...(script === null ? {} : { friend: { at: squareOf("F"), script } }),
-  };
-}
-
 /** Opens a stage in the sample's place, and waits for the player to be drawn. */
 async function openStage(
   page: Page,
   rows: readonly string[] = GATE,
-  script: readonly unknown[] | null = OFFER,
+  script: readonly unknown[] = OFFER,
 ): Promise<void> {
   await page.route("**/api/stages/sample", (route) =>
-    route.fulfill({ json: stageOf(rows, script) }),
+    route.fulfill({ json: { id: "sample", ...designOf("もん", rows, script) } }),
   );
   await page.goto("/#/stage");
   await expect(figure(page).locator("svg rect").first()).toBeAttached();
@@ -224,7 +211,7 @@ test.describe("what is said of the doors of a stage", () => {
   });
 
   test("is nothing on a stage that has none", async ({ page }) => {
-    await openStage(page, GAP, null);
+    await openStage(page, GAP);
     await expect(stage(page).locator("[data-view]")).toHaveAccessibleName(/てき 0 ひき$/);
     await expect(stage(page).locator("[data-about-doors]")).toHaveCount(0);
   });

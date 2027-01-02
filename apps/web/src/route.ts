@@ -9,6 +9,10 @@
  *   #/              the map (and anything unrecognised)
  *   #/battles/<id>  a battle
  *   #/monsters      the monsters the player owns
+ *   #/works         the works there are to play
+ *   #/works/<id>    a work being played
+ *   #/work-editor   the work editor
+ *   #/made          what the player made, to mend it and to put it away
  *   #/stage         the stage that comes with the game, to run and jump through
  *   #/stages/<id>   a stage that was made
  *   #/stage-editor  the stage editor
@@ -17,6 +21,7 @@
  *   #/skins/<id>    the skin editor, showing a saved skin
  *   #/pen           the pen editor
  *   #/pen/<id>      the pen editor, showing a saved skin
+ *   #/people        who plays, to be somebody else or to add somebody
  */
 
 import { SAMPLE_STAGE_ID } from "@mba/core";
@@ -25,11 +30,16 @@ export type Route =
   | { screen: "map" }
   | { screen: "battle"; battleId: string }
   | { screen: "monsters" }
+  | { screen: "works" }
+  | { screen: "work"; workId: string }
+  | { screen: "workEditor" }
+  | { screen: "made" }
   | { screen: "stage"; stageId: string }
   | { screen: "stageEditor" }
   | { screen: "look" }
   | { screen: "editor"; skinId: string | null }
-  | { screen: "pen"; skinId: string | null };
+  | { screen: "pen"; skinId: string | null }
+  | { screen: "people" };
 
 /**
  * Only admits the characters an id is made of, so whatever else someone types
@@ -39,12 +49,17 @@ const SKIN_HASH = /^#\/skins\/([0-9a-f-]{1,64})$/;
 const PEN_HASH = /^#\/pen\/([0-9a-f-]{1,64})$/;
 const BATTLE_HASH = /^#\/battles\/([0-9a-f-]{1,64})$/;
 const STAGE_HASH = /^#\/stages\/([0-9a-f-]{1,64})$/;
+const WORK_HASH = /^#\/works\/([0-9a-f-]{1,64})$/;
 
 export function parseRoute(hash: string): Route {
   if (hash === "#/editor") return { screen: "editor", skinId: null };
   if (hash === "#/pen") return { screen: "pen", skinId: null };
   if (hash === "#/look") return { screen: "look" };
   if (hash === "#/monsters") return { screen: "monsters" };
+  if (hash === "#/works") return { screen: "works" };
+  if (hash === "#/work-editor") return { screen: "workEditor" };
+  if (hash === "#/made") return { screen: "made" };
+  if (hash === "#/people") return { screen: "people" };
   // The stage that comes with the game has an address of its own, and an id
   // that none of the others can have.
   if (hash === "#/stage") return { screen: "stage", stageId: SAMPLE_STAGE_ID };
@@ -57,6 +72,8 @@ export function parseRoute(hash: string): Route {
   if (battleId !== undefined) return { screen: "battle", battleId };
   const stageId = STAGE_HASH.exec(hash)?.[1];
   if (stageId !== undefined) return { screen: "stage", stageId };
+  const workId = WORK_HASH.exec(hash)?.[1];
+  if (workId !== undefined) return { screen: "work", workId };
   return { screen: "map" };
 }
 
@@ -64,6 +81,10 @@ export function parseRoute(hash: string): Route {
 export const hrefs = {
   map: "#/",
   monsters: "#/monsters",
+  works: "#/works",
+  work: (id: string) => `#/works/${id}`,
+  workEditor: "#/work-editor",
+  made: "#/made",
   stage: "#/stage",
   stageOf: (id: string) => (id === SAMPLE_STAGE_ID ? "#/stage" : `#/stages/${id}`),
   stageEditor: "#/stage-editor",
@@ -73,4 +94,5 @@ export const hrefs = {
   pen: "#/pen",
   drawn: (id: string) => `#/pen/${id}`,
   battle: (id: string) => `#/battles/${id}`,
+  people: "#/people",
 } as const;
