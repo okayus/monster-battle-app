@@ -571,7 +571,7 @@ export async function finishBattle(request: APIRequestContext): Promise<void> {
  * who is fought. Each of these comes out the same whatever is rolled, and
  * whatever level the player's monster has reached by the time the test runs.
  */
-const OPPONENTS = {
+export const OPPONENTS = {
   /** Faints at the first hit, before it can answer. A win, with nothing lost. */
   pushover: { name: "よわダマ", maxHp: 1, attack: 1, defense: 1, power: 1 },
   /**
