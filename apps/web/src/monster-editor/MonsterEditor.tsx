@@ -5,8 +5,9 @@
  *
  * The state lives in the caller, and everything done to it is `shaped` in
  * `model.ts`. This file asks for what there is to choose from when it opens,
- * and again once something was kept, decides when to say what happened, and
- * lays it out.
+ * and again once something was kept, says what happened, and lays it out.
+ * "保存した" is said of the monster as it was sent, and of no other
+ * (`isAsSaved`).
  *
  * A monster is not met by itself. It is put in the grass of a map, in the map
  * editor, or given to whoever plays a work, in the work editor: so keeping
@@ -26,6 +27,8 @@ import type { OfferedMove, OfferedSpecies } from "@mba/core";
 import { AskedTwice } from "../AskedTwice.js";
 import { fetchMoves, fetchOffered, keepMove, keepSpecies } from "../api.js";
 import type { ApiError } from "../api.js";
+import { asSent, isAsSaved } from "../keeping.js";
+import type { SaveState } from "../keeping.js";
 import { nameOf } from "../listed.js";
 import { Loaded, remember, useSettled } from "../loaded.js";
 import { fetchShelf } from "../look/load.js";
@@ -36,12 +39,6 @@ import { Portrait } from "../Portrait.js";
 import { hrefs } from "../route.js";
 import { STATS, canToggle, toInput, toMove, whyMoveNotKept, whyNotKept } from "./model.js";
 import type { ShapeEvent, Shaping, Stat } from "./model.js";
-
-type SaveState =
-  | { kind: "idle" }
-  | { kind: "saving" }
-  | { kind: "saved" }
-  | { kind: "failed"; error: ApiError };
 
 const row: CSSProperties = {
   display: "flex",
@@ -67,28 +64,24 @@ export function MonsterEditor({
   const [shelf] = useState(() => fetchShelf([]));
   const [moves, setMoves] = useState(fetchMoves);
   const [monsters, setMonsters] = useState(fetchOffered);
-  const [save, setSave] = useState<SaveState>({ kind: "idle" });
-  const [moveSave, setMoveSave] = useState<SaveState>({ kind: "idle" });
+  const [save, setSave] = useState<SaveState<ApiError>>({ kind: "idle" });
+  const [moveSave, setMoveSave] = useState<SaveState<ApiError>>({ kind: "idle" });
   const blocked = whyNotKept(state);
   // A monster that is opened is held to the moves there are to choose, so none is opened before they are known.
   const known = useSettled(moves);
   const choosable = known?.ok === true ? known.value.map((move) => move.id) : null;
 
-  /** Says to the model what happened, and takes back "保存した": it was said of the monster as it was. */
-  const tell = (event: ShapeEvent) => {
-    setSave((now) => (now.kind === "saved" ? { kind: "idle" } : now));
-    dispatch(event);
-  };
-
   const onSave = async () => {
     setSave({ kind: "saving" });
     const { keeping } = state;
-    const result = await keepSpecies(keeping.id, toInput(state));
+    const input = toInput(state);
+    const result = await keepSpecies(keeping.id, input);
     if (!result.ok) {
       setSave({ kind: "failed", error: result.error });
       return;
     }
-    setSave({ kind: "saved" });
+    // Of what was sent. What was changed since is not kept, and is not said to be.
+    setSave({ kind: "saved", sent: asSent(input) });
     dispatch({ kind: "kept", saved: keeping, id: result.value.id });
     // The list is the server's: what it shows after this is what came back out of the database.
     asked(fetchOffered, setMonsters);
@@ -103,7 +96,7 @@ export function MonsterEditor({
       return;
     }
     setMoveSave({ kind: "idle" });
-    tell({ kind: "move_kept", saved: keeping, id: result.value.id });
+    dispatch({ kind: "move_kept", saved: keeping, id: result.value.id });
     // The monsters are not asked for again: what is shown of one here has none of its moves in it,
     // and a move that was written over has the id it had.
     asked(fetchMoves, setMoves);
@@ -123,7 +116,7 @@ export function MonsterEditor({
           <input
             value={state.name}
             maxLength={SPECIES_LIMITS.maxNameLength}
-            onChange={(event) => tell({ kind: "named", name: event.target.value })}
+            onChange={(event) => dispatch({ kind: "named", name: event.target.value })}
           />
         </label>
       </p>
@@ -135,7 +128,7 @@ export function MonsterEditor({
           waiting={<p>読み込み中…</p>}
           failed={(error) => <p role="alert">絵を読み込めなかった（{error.kind}）</p>}
         >
-          {(loaded) => <Drawing state={state} tell={tell} shelf={loaded} />}
+          {(loaded) => <Drawing state={state} tell={dispatch} shelf={loaded} />}
         </Loaded>
       </section>
 
@@ -152,7 +145,7 @@ export function MonsterEditor({
                 value={state[stat]}
                 style={number}
                 onChange={(event) =>
-                  tell({ kind: "stat_set", stat, value: Number(event.target.value) })
+                  dispatch({ kind: "stat_set", stat, value: Number(event.target.value) })
                 }
               />
             </label>
@@ -171,7 +164,7 @@ export function MonsterEditor({
           waiting={<p>読み込み中…</p>}
           failed={(error) => <p role="alert">わざを読み込めなかった（{error.kind}）</p>}
         >
-          {(all) => <Moves state={state} tell={tell} moves={all} />}
+          {(all) => <Moves state={state} tell={dispatch} moves={all} />}
         </Loaded>
 
         <section aria-label="わざを作る">
@@ -182,7 +175,7 @@ export function MonsterEditor({
               <input
                 value={state.move.name}
                 maxLength={MOVE_LIMITS.maxNameLength}
-                onChange={(event) => tell({ kind: "move_named", name: event.target.value })}
+                onChange={(event) => dispatch({ kind: "move_named", name: event.target.value })}
               />
             </label>
             <label>
@@ -194,7 +187,7 @@ export function MonsterEditor({
                 value={state.move.power}
                 style={number}
                 onChange={(event) =>
-                  tell({ kind: "move_power_set", power: Number(event.target.value) })
+                  dispatch({ kind: "move_power_set", power: Number(event.target.value) })
                 }
               />
             </label>
@@ -206,7 +199,7 @@ export function MonsterEditor({
               {state.move.keeping.id === null ? "わざを作る" : "わざを書きかえる"}
             </button>
             {state.move.keeping.id !== null && (
-              <button type="button" onClick={() => tell({ kind: "move_left" })}>
+              <button type="button" onClick={() => dispatch({ kind: "move_left" })}>
                 やめる
               </button>
             )}
@@ -232,10 +225,10 @@ export function MonsterEditor({
           of={state}
           label="新しく作る"
           really="本当に全部消す"
-          onYes={() => tell({ kind: "started_anew" })}
+          onYes={() => dispatch({ kind: "started_anew" })}
         />
       </div>
-      {save.kind === "saved" && (
+      {isAsSaved(save, toInput(state)) && (
         <p>
           <span role="status">保存した。</span> <a href={hrefs.mapEditor}>マップエディタ</a>
           で、草むらに出せる。<a href={hrefs.workEditor}>さくひんエディタ</a>
@@ -261,7 +254,7 @@ export function MonsterEditor({
               onOpen={
                 choosable === null
                   ? null
-                  : (species) => tell({ kind: "opened", species, offered: choosable })
+                  : (species) => dispatch({ kind: "opened", species, offered: choosable })
               }
             />
           )}

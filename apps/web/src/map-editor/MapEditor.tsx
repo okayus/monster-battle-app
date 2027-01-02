@@ -4,7 +4,8 @@
  *
  * The state lives in the caller, and everything done to it is `paint` in
  * `model.ts`. This file asks for what there is to choose from, once, when it
- * opens, decides when to say what happened, and draws.
+ * opens, says what happened, and draws. "保存した" is said of the map as it
+ * was sent, and of no other (`isAsSaved`).
  *
  * A map is not played by itself. It is lined up in a work, in the work
  * editor, and walked on there: so keeping one leads nowhere, and says where
@@ -25,7 +26,8 @@ import type { KeptMap, MapSummary, OfferedSpecies, Position, Result } from "@mba
 import { AskedTwice } from "../AskedTwice.js";
 import { fetchMapDesign, fetchOffered, fetchOwnMaps, fetchSkin, keepMap } from "../api.js";
 import type { ApiError } from "../api.js";
-import type { Saved } from "../keeping.js";
+import { asSent, isAsSaved } from "../keeping.js";
+import type { SaveState, Saved } from "../keeping.js";
 import { Loaded, useSettled } from "../loaded.js";
 import { DOOR, DOT, TILE_COLOURS, TILE_NAMES } from "../map/tiles.js";
 import { MonsterSprite } from "../MonsterSprite.js";
@@ -43,12 +45,6 @@ import {
   whyNotKept,
 } from "./model.js";
 import type { Brush, Frequency, PaintEvent, Painting } from "./model.js";
-
-type SaveState =
-  | { kind: "idle" }
-  | { kind: "saving" }
-  | { kind: "saved" }
-  | { kind: "failed"; error: ApiError };
 
 /** A monster there is to choose, and its picture on the way. */
 interface Offered {
@@ -91,7 +87,7 @@ export function MapEditor({
     return asked;
   });
   const [kept, setKept] = useState(fetchOwnMaps);
-  const [save, setSave] = useState<SaveState>({ kind: "idle" });
+  const [save, setSave] = useState<SaveState<ApiError>>({ kind: "idle" });
   const blocked = whyNotKept(state);
   const canSave = blocked === null && save.kind !== "saving";
   // A map that is opened is held to the monsters there are to choose, so none is opened before they are known.
@@ -109,18 +105,12 @@ export function MapEditor({
       return;
     }
     const { id } = result.value;
-    setSave({ kind: "saved" });
-    // Not through `tell`: that it is kept is what "保存した" says.
+    // Of what was sent. What was painted since is not kept, and is not said to be.
+    setSave({ kind: "saved", sent: asSent(design) });
     dispatch({ kind: "kept", saved: keeping, id });
     // The list is the server's: what it shows after this is what came back out of the database.
     setKept(fetchOwnMaps());
     onSaved({ id, from, name: design.name });
-  };
-
-  /** Says to the model what happened, and takes back "保存した": it was said of the map as it was. */
-  const tell = (event: PaintEvent) => {
-    setSave((now) => (now.kind === "saved" ? { kind: "idle" } : now));
-    dispatch(event);
   };
 
   return (
@@ -137,12 +127,12 @@ export function MapEditor({
           <input
             value={state.name}
             maxLength={MAP_LIMITS.maxNameLength}
-            onChange={(event) => tell({ kind: "named", name: event.target.value })}
+            onChange={(event) => dispatch({ kind: "named", name: event.target.value })}
           />
         </label>
       </p>
 
-      <Tiles state={state} tell={tell} />
+      <Tiles state={state} tell={dispatch} />
 
       <section aria-label="草むらに出るモンスター">
         <h3>草むらに出るモンスター</h3>
@@ -151,7 +141,7 @@ export function MapEditor({
           waiting={<p>読み込み中…</p>}
           failed={(error) => <p role="alert">モンスターを読み込めなかった（{error.kind}）</p>}
         >
-          {(all) => <Meetings state={state} tell={tell} offered={all} />}
+          {(all) => <Meetings state={state} tell={dispatch} offered={all} />}
         </Loaded>
       </section>
 
@@ -168,10 +158,10 @@ export function MapEditor({
           of={state}
           label="新しく作る"
           really="本当に全部消す"
-          onYes={() => tell({ kind: "started_anew" })}
+          onYes={() => dispatch({ kind: "started_anew" })}
         />
       </div>
-      {save.kind === "saved" && (
+      {isAsSaved(save, toDesign(state)) && (
         <p>
           <span role="status">保存した。</span> <a href={hrefs.workEditor}>さくひんエディタ</a>
           で、さくひんに入れると、歩ける。
@@ -200,7 +190,7 @@ export function MapEditor({
               onOpen={
                 choosable === null
                   ? null
-                  : (map) => tell({ kind: "opened", map, offered: choosable })
+                  : (map) => dispatch({ kind: "opened", map, offered: choosable })
               }
             />
           )}
