@@ -13,11 +13,14 @@ import type { KeptStage, KeptWork, People } from "@mba/core";
 import type { Skin } from "@mba/sprite";
 
 import { BattleScreen } from "./battle/BattleScreen.js";
+import type { Back } from "./battle/BattleScreen.js";
 import { DOTS_DRAFT, fromSkin } from "./editor/model.js";
 import { SkinEditor } from "./editor/SkinEditor.js";
 import type { Saved } from "./keeping.js";
 import { LookScreen } from "./look/LookScreen.js";
 import { MadeScreen } from "./made/MadeScreen.js";
+import { MapEditor } from "./map-editor/MapEditor.js";
+import { newMap, paint } from "./map-editor/model.js";
 import { MapScreen } from "./map/MapScreen.js";
 import { MonstersScreen } from "./MonstersScreen.js";
 import { PEN_DRAFT, fromSkin as penFromSkin } from "./pen/model.js";
@@ -38,6 +41,13 @@ import { WorksScreen } from "./work/WorksScreen.js";
 
 const columns: CSSProperties = { display: "flex", gap: "3rem", flexWrap: "wrap" };
 
+/** Where a battle leads back to: the map it began on, or the work it is in. */
+function backFrom(workId: string | undefined): Back {
+  return workId === undefined
+    ? { href: hrefs.map, label: "マップに戻る" }
+    : { href: hrefs.work(workId), label: "さくひんに戻る" };
+}
+
 export function Screens({
   route,
   people,
@@ -56,6 +66,8 @@ export function Screens({
   const [pen, setPen] = useState(() => asLeft(PEN_DRAFT, me));
   const [making, tellMaking] = useReducer(made, me, () => asLeft(STAGE_DRAFT, me));
   const [arranging, tellArranging] = useReducer(arranged, me, () => asLeft(WORK_DRAFT, me));
+  // The map in the making is kept for as long as the page is open, and no longer.
+  const [painting, tellPainting] = useReducer(paint, undefined, newMap);
   const unkept = {
     dots: useDraft(DOTS_DRAFT, editor, me),
     pen: useDraft(PEN_DRAFT, pen, me),
@@ -110,7 +122,9 @@ export function Screens({
     <>
       {route.screen === "map" && <MapScreen />}
 
-      {route.screen === "battle" && <BattleScreen key={route.battleId} id={route.battleId} />}
+      {route.screen === "battle" && (
+        <BattleScreen key={route.battleId} id={route.battleId} back={backFrom(route.workId)} />
+      )}
 
       {route.screen === "monsters" && <MonstersScreen />}
 
@@ -131,6 +145,8 @@ export function Screens({
           }}
         />
       )}
+
+      {route.screen === "mapEditor" && <MapEditor state={painting} dispatch={tellPainting} />}
 
       {route.screen === "made" && (
         <MadeScreen onSkin={open} onStage={openStage} onWork={openWork} />

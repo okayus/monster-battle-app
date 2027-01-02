@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import { WORK_LIMITS } from "@mba/core";
-import type { KeptWork, StageSummary } from "@mba/core";
+import type { KeptWork, MapSummary, StageSummary } from "@mba/core";
 
-import { WORK_DRAFT, arranged, canAddStage, newWork, toDesign, whyNotKept } from "./model.js";
+import {
+  WORK_DRAFT,
+  arranged,
+  canAddMap,
+  canAddStage,
+  newWork,
+  toDesign,
+  whyNotKept,
+} from "./model.js";
 import type { ArrangeEvent, Arranging } from "./model.js";
 
 const HILL: StageSummary = { id: "stage-hill", name: "やま" };
@@ -298,5 +306,164 @@ describe("the work kept while the page is closed", () => {
     [{ stages: [{ ...HILL, mine: true }] }, { stages: [HILL] }],
   ])("takes what is not to be had out of %j, and opens the rest", (over, instead) => {
     expect(fromDraft(written(over))).toEqual({ ...busy, ...instead });
+  });
+});
+
+describe("a work of maps", () => {
+  const FIELD: MapSummary = { id: "map-field", name: "はらっぱ" };
+  const CAVE: MapSummary = { id: "map-cave", name: "どうくつ" };
+  const LAKE: MapSummary = { id: "map-lake", name: "みずうみ" };
+
+  const addMap = (map: MapSummary): ArrangeEvent => ({ kind: "map_added", map });
+  const OF_MAPS: ArrangeEvent = { kind: "kind_picked", of: "maps" };
+  const OF_STAGES: ArrangeEvent = { kind: "kind_picked", of: "stages" };
+  const lying = (state: Arranging) => state.maps.map((map) => map.name);
+
+  /** A work of the three maps, in this order, with the three stages still in the editor. */
+  const WALKED = through(THREE, OF_MAPS, addMap(FIELD), addMap(CAVE), addMap(LAKE));
+
+  it("wants for a map before it can be kept, whatever stages the editor has", () => {
+    const state = arranged(THREE, OF_MAPS);
+    expect(whyNotKept(THREE)).toBeNull();
+    expect(whyNotKept(state)).toBe("bad_map_count");
+    expect(whyNotKept(arranged(state, addMap(FIELD)))).toBeNull();
+    // And the other way round: maps are no stages.
+    expect(whyNotKept(through(newWork(), addMap(FIELD)))).toBe("bad_stage_count");
+  });
+
+  it("is sent with its maps in the order they lie, and with none of the stages", () => {
+    const state = arranged(WALKED, addMap(FIELD));
+    expect(toDesign(state).places).toEqual({
+      kind: "maps",
+      mapIds: [FIELD.id, CAVE.id, LAKE.id, FIELD.id],
+    });
+  });
+
+  it("is sent with nobody in it but whoever plays, and has lost nothing of the others", () => {
+    const cast = through(
+      THREE,
+      { kind: "cast_picked", role: "me", skinId: "skin-1" },
+      { kind: "cast_picked", role: "enemy", skinId: "skin-2" },
+      { kind: "cast_picked", role: "friend", skinId: "skin-3" },
+      { kind: "cast_named", who: "me", name: "ぼく" },
+      { kind: "cast_named", who: "friend", name: "はかせ" },
+    );
+    const walked = through(cast, OF_MAPS, addMap(FIELD));
+    expect(JSON.parse(JSON.stringify(toDesign(walked))).cast).toEqual({
+      skins: { me: "skin-1" },
+      names: {},
+    });
+    // As a work of stages again, it is sent as it was before.
+    expect(toDesign(arranged(walked, OF_STAGES))).toEqual(toDesign(cast));
+  });
+
+  it("is the very state when the kind that is picked is the one it has", () => {
+    expect(arranged(WALKED, OF_MAPS)).toBe(WALKED);
+    expect(arranged(THREE, OF_STAGES)).toBe(THREE);
+  });
+
+  it("keeps of what a list says of a map its id and its name", () => {
+    const listed = { ...FIELD, mine: true, tiles: ["path"] };
+    expect(through(newWork(), addMap(listed)).maps).toEqual([FIELD]);
+  });
+
+  it("has maps change places with their neighbours, and leaves the stages as they were", () => {
+    const state = through(
+      WALKED,
+      { kind: "map_moved", at: 0, by: 1 },
+      { kind: "map_moved", at: 2, by: -1 },
+    );
+    expect(lying(state)).toEqual(["どうくつ", "みずうみ", "はらっぱ"]);
+    expect(state.stages).toBe(WALKED.stages);
+    // The same the other way: what is done to the stages is nothing to the maps.
+    expect(arranged(WALKED, { kind: "stage_moved", at: 0, by: 1 }).maps).toBe(WALKED.maps);
+  });
+
+  it("lets no map past either end, and is the very state then", () => {
+    expect(arranged(WALKED, { kind: "map_moved", at: 0, by: -1 })).toBe(WALKED);
+    expect(arranged(WALKED, { kind: "map_moved", at: 2, by: 1 })).toBe(WALKED);
+    expect(arranged(WALKED, { kind: "map_moved", at: 7, by: -1 })).toBe(WALKED);
+  });
+
+  it("takes out the map at a place, and only that one of a map that is in twice", () => {
+    const twice = arranged(WALKED, addMap(FIELD));
+    expect(lying(arranged(twice, { kind: "map_removed", at: 0 }))).toEqual([
+      "どうくつ",
+      "みずうみ",
+      "はらっぱ",
+    ]);
+    expect(arranged(twice, { kind: "map_removed", at: 4 })).toBe(twice);
+  });
+
+  it("has no more maps than there may be", () => {
+    const { maxMaps } = WORK_LIMITS;
+    const full = through(newWork(), OF_MAPS, ...new Array(maxMaps).fill(addMap(FIELD)));
+    expect(full.maps).toHaveLength(maxMaps);
+    expect(canAddMap(full)).toBe(false);
+    expect(arranged(full, addMap(CAVE))).toBe(full);
+    expect(whyNotKept(full)).toBeNull();
+    expect(canAddMap(arranged(full, { kind: "map_removed", at: 0 }))).toBe(true);
+  });
+
+  it("is opened as it was kept, and is sent back as it was", () => {
+    const kept: KeptWork = {
+      id: "work-7",
+      name: "もりのぼうけん",
+      mine: true,
+      cast: { skins: { me: "skin-1" }, names: {} },
+      places: { kind: "maps", maps: [CAVE, FIELD] },
+    };
+    const state = arranged(WALKED, { kind: "opened", work: kept });
+    expect(state).toMatchObject({ keeping: { id: "work-7" }, kind: "maps", stages: [] });
+    expect(lying(state)).toEqual(["どうくつ", "はらっぱ"]);
+    expect(JSON.parse(JSON.stringify(toDesign(state)))).toEqual({
+      name: kept.name,
+      cast: kept.cast,
+      places: { kind: "maps", mapIds: [CAVE.id, FIELD.id] },
+    });
+    // A work of stages that is opened after it has none of these maps.
+    expect(arranged(state, { kind: "opened", work: KEPT })).toMatchObject({
+      kind: "stages",
+      maps: [],
+    });
+  });
+
+  describe("kept while the page is closed", () => {
+    const { toDraft, fromDraft } = WORK_DRAFT;
+    const written = (over: Record<string, unknown>): string =>
+      JSON.stringify({ ...JSON.parse(toDraft(WALKED) ?? ""), ...over });
+
+    it("is the editor as it was left: which kind it is, and both of its lists", () => {
+      expect(fromDraft(toDraft(WALKED) ?? "")).toEqual(WALKED);
+      const back = arranged(WALKED, OF_STAGES);
+      expect(fromDraft(toDraft(back) ?? "")).toEqual(back);
+    });
+
+    it("is a work of stages where the text says nothing of maps, as before there were any", () => {
+      const { kind: _kind, maps: _maps, ...old } = JSON.parse(toDraft(THREE) ?? "");
+      expect(fromDraft(JSON.stringify(old))).toEqual(THREE);
+    });
+
+    it.each([
+      ["a kind there is none of", "pictures"],
+      ["no kind", undefined],
+      ["a number", 7],
+    ])("is a work of stages for %s", (_what, kind) => {
+      expect(fromDraft(written({ kind }))).toEqual(arranged(WALKED, OF_STAGES));
+    });
+
+    it("holds as many maps as a work may have, and no more", () => {
+      const full = Array.from({ length: WORK_LIMITS.maxMaps }, () => FIELD);
+      expect(fromDraft(written({ maps: full }))?.maps).toEqual(full);
+      expect(fromDraft(written({ maps: [...full, CAVE] }))?.maps).toEqual(full);
+    });
+
+    it.each([
+      ["maps that are no list", written({ maps: {} })],
+      ["a map without a name", written({ maps: [FIELD, { id: "map-cave" }] })],
+      ["a map whose id is an address", written({ maps: [{ id: "../maps", name: "はらっぱ" }] })],
+    ])("is not read out of text that holds %s", (_what, text) => {
+      expect(fromDraft(text)).toBeNull();
+    });
   });
 });

@@ -11,7 +11,9 @@
  *   #/monsters      the monsters the player owns
  *   #/works         the works there are to play
  *   #/works/<id>    a work being played
+ *   #/works/<id>/battles/<id>   a battle in a work of maps
  *   #/work-editor   the work editor
+ *   #/map-editor    the map editor
  *   #/made          what the player made, to mend it and to put it away
  *   #/stage         the stage that comes with the game, to run and jump through
  *   #/stages/<id>   a stage that was made
@@ -28,11 +30,13 @@ import { SAMPLE_STAGE_ID } from "@mba/core";
 
 export type Route =
   | { screen: "map" }
-  | { screen: "battle"; battleId: string }
+  /** `workId` is there for a battle in a work: it says where the way back leads, and nothing else. */
+  | { screen: "battle"; battleId: string; workId?: string }
   | { screen: "monsters" }
   | { screen: "works" }
   | { screen: "work"; workId: string }
   | { screen: "workEditor" }
+  | { screen: "mapEditor" }
   | { screen: "made" }
   | { screen: "stage"; stageId: string }
   | { screen: "stageEditor" }
@@ -50,6 +54,7 @@ const PEN_HASH = /^#\/pen\/([0-9a-f-]{1,64})$/;
 const BATTLE_HASH = /^#\/battles\/([0-9a-f-]{1,64})$/;
 const STAGE_HASH = /^#\/stages\/([0-9a-f-]{1,64})$/;
 const WORK_HASH = /^#\/works\/([0-9a-f-]{1,64})$/;
+const WORK_BATTLE_HASH = /^#\/works\/([0-9a-f-]{1,64})\/battles\/([0-9a-f-]{1,64})$/;
 
 export function parseRoute(hash: string): Route {
   if (hash === "#/editor") return { screen: "editor", skinId: null };
@@ -58,6 +63,7 @@ export function parseRoute(hash: string): Route {
   if (hash === "#/monsters") return { screen: "monsters" };
   if (hash === "#/works") return { screen: "works" };
   if (hash === "#/work-editor") return { screen: "workEditor" };
+  if (hash === "#/map-editor") return { screen: "mapEditor" };
   if (hash === "#/made") return { screen: "made" };
   if (hash === "#/people") return { screen: "people" };
   // The stage that comes with the game has an address of its own, and an id
@@ -74,6 +80,10 @@ export function parseRoute(hash: string): Route {
   if (stageId !== undefined) return { screen: "stage", stageId };
   const workId = WORK_HASH.exec(hash)?.[1];
   if (workId !== undefined) return { screen: "work", workId };
+  const inWork = WORK_BATTLE_HASH.exec(hash);
+  if (inWork?.[1] !== undefined && inWork[2] !== undefined) {
+    return { screen: "battle", battleId: inWork[2], workId: inWork[1] };
+  }
   return { screen: "map" };
 }
 
@@ -84,6 +94,7 @@ export const hrefs = {
   works: "#/works",
   work: (id: string) => `#/works/${id}`,
   workEditor: "#/work-editor",
+  mapEditor: "#/map-editor",
   made: "#/made",
   stage: "#/stage",
   stageOf: (id: string) => (id === SAMPLE_STAGE_ID ? "#/stage" : `#/stages/${id}`),
@@ -94,5 +105,6 @@ export const hrefs = {
   pen: "#/pen",
   drawn: (id: string) => `#/pen/${id}`,
   battle: (id: string) => `#/battles/${id}`,
+  workBattle: (workId: string, id: string) => `#/works/${workId}/battles/${id}`,
   people: "#/people",
 } as const;

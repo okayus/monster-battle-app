@@ -4,23 +4,30 @@
  *
  * A work is ids and names, so this is a small file. What is chosen is chosen
  * from lists the server handed out, and the editor holds to how many stages
- * there may be and how long a name may be. All that can be missing is a name
- * and a first stage. None of this is a defence: a work that is sent is checked
- * again by the server, and that check is the one that counts.
+ * or maps there may be and how long a name may be. All that can be missing is
+ * a name and a first stage, or a first map. None of this is a defence: a work
+ * that is sent is checked again by the server, and that check is the one that
+ * counts.
+ *
+ * A work is of stages or of maps, and the editor has a list of each. Only
+ * the one of its kind is sent. The other is kept here while the work is in
+ * hand, so that somebody who changes their mind, and back, has lost nothing.
  */
 
-import { CAST_ROLES, TALK_SPEAKERS, WORK_LIMITS, checkWork } from "@mba/core";
+import { CAST_ROLES, TALK_SPEAKERS, WORK_KINDS, WORK_LIMITS, checkWork } from "@mba/core";
 import type {
   CastRole,
   KeptWork,
+  MapSummary,
   StageSummary,
   TalkSpeaker,
   WorkCast,
   WorkDesign,
   WorkError,
+  WorkKind,
 } from "@mba/core";
 
-import { idIn, isRecord, listIn, recordIn } from "../draft.js";
+import { idIn, isRecord, listIn, oneOf, recordIn } from "../draft.js";
 import type { Drafted } from "../draft.js";
 import { keptUnder } from "../keeping.js";
 import type { Keeping } from "../keeping.js";
@@ -32,8 +39,12 @@ export interface Arranging {
   skins: WorkCast["skins"];
   /** As they are typed. With nothing typed, the two who talk are called what they are called anywhere. */
   names: Readonly<Record<TalkSpeaker, string>>;
+  /** Which of the two the work is: the list that is sent when it is kept. */
+  kind: WorkKind;
   /** In the order they are played. */
   stages: readonly StageSummary[];
+  /** In the order they lie, from the one a player begins on. */
+  maps: readonly MapSummary[];
 }
 
 /** A work to begin from: with a name, as a new stage has one, and nothing chosen. */
@@ -43,7 +54,9 @@ export function newWork(): Arranging {
     name: "あたらしいさくひん",
     skins: {},
     names: { me: "", friend: "" },
+    kind: "stages",
     stages: [],
+    maps: [],
   };
 }
 
@@ -56,6 +69,12 @@ export type ArrangeEvent =
   /** A stage changed places with the one before it or after it. */
   | { kind: "stage_moved"; at: number; by: -1 | 1 }
   | { kind: "stage_removed"; at: number }
+  /** The work is to be of stages, or of maps. */
+  | { kind: "kind_picked"; of: WorkKind }
+  | { kind: "map_added"; map: MapSummary }
+  /** A map changed places with the one before it or after it. */
+  | { kind: "map_moved"; at: number; by: -1 | 1 }
+  | { kind: "map_removed"; at: number }
   /** A drawing or a stage was mended: the new one is under another id, and may have another name. */
   | { kind: "mended"; what: "skins" | "stages"; from: string; to: string; name: string }
   /** What was in hand as this has been kept, under this id: from here on it is that work that is changed. */
@@ -67,6 +86,26 @@ export type ArrangeEvent =
 /** Whether there is room for another stage. */
 export function canAddStage({ stages }: Pick<Arranging, "stages">): boolean {
   return stages.length < WORK_LIMITS.maxStages;
+}
+
+/** Whether there is room for another map. */
+export function canAddMap({ maps }: Pick<Arranging, "maps">): boolean {
+  return maps.length < WORK_LIMITS.maxMaps;
+}
+
+/** A list with two neighbours having changed places, or the list it was given where there are no two. */
+function swapped<T>(list: readonly T[], at: number, by: -1 | 1): readonly T[] {
+  const [one, other] = [list[at], list[at + by]];
+  if (one === undefined || other === undefined) return list;
+  const next = list.slice();
+  next[at] = other;
+  next[at + by] = one;
+  return next;
+}
+
+/** A list without what was at a place in it, or the list it was given where nothing was. */
+function without<T>(list: readonly T[], at: number): readonly T[] {
+  return list[at] === undefined ? list : list.filter((_, i) => i !== at);
 }
 
 /**
@@ -111,17 +150,28 @@ export function arranged(state: Arranging, event: ArrangeEvent): Arranging {
       return { ...state, stages: [...state.stages, { id, name }] };
     }
     case "stage_moved": {
-      const { at, by } = event;
-      const [stage, other] = [state.stages[at], state.stages[at + by]];
-      if (stage === undefined || other === undefined) return state;
-      const stages = state.stages.slice();
-      stages[at] = other;
-      stages[at + by] = stage;
-      return { ...state, stages };
+      const stages = swapped(state.stages, event.at, event.by);
+      return stages === state.stages ? state : { ...state, stages };
     }
-    case "stage_removed":
-      if (state.stages[event.at] === undefined) return state;
-      return { ...state, stages: state.stages.filter((_, i) => i !== event.at) };
+    case "stage_removed": {
+      const stages = without(state.stages, event.at);
+      return stages === state.stages ? state : { ...state, stages };
+    }
+    case "kind_picked":
+      return state.kind === event.of ? state : { ...state, kind: event.of };
+    case "map_added": {
+      if (!canAddMap(state)) return state;
+      const { id, name } = event.map;
+      return { ...state, maps: [...state.maps, { id, name }] };
+    }
+    case "map_moved": {
+      const maps = swapped(state.maps, event.at, event.by);
+      return maps === state.maps ? state : { ...state, maps };
+    }
+    case "map_removed": {
+      const maps = without(state.maps, event.at);
+      return maps === state.maps ? state : { ...state, maps };
+    }
     case "mended":
       return mended(state, event);
     case "kept":
@@ -133,7 +183,9 @@ export function arranged(state: Arranging, event: ArrangeEvent): Arranging {
         name,
         skins: cast.skins,
         names: { me: cast.names.me ?? "", friend: cast.names.friend ?? "" },
+        kind: places.kind,
         stages: places.kind === "stages" ? places.stages : [],
+        maps: places.kind === "maps" ? places.maps : [],
       };
     }
     case "started_anew":
@@ -141,13 +193,27 @@ export function arranged(state: Arranging, event: ArrangeEvent): Arranging {
   }
 }
 
-/** The work as it would be sent to be kept, with every name without the spaces round it. */
-export function toDesign({ name, skins, names, stages }: Arranging): WorkDesign {
+/**
+ * The work as it would be sent to be kept, with every name without the
+ * spaces round it.
+ *
+ * A work of maps is sent with nobody in it but whoever plays. On a map there
+ * is no enemy to draw and nobody who talks, and what was chosen for them
+ * while the work was one of stages stays here, in the editor.
+ */
+export function toDesign({ name, skins, names, kind, stages, maps }: Arranging): WorkDesign {
+  if (kind === "maps") {
+    return {
+      name: name.trim(),
+      cast: { skins: { me: skins.me }, names: {} },
+      places: { kind, mapIds: maps.map((map) => map.id) },
+    };
+  }
   const called = (who: TalkSpeaker): string | undefined => names[who].trim() || undefined;
   return {
     name: name.trim(),
     cast: { skins, names: { me: called("me"), friend: called("friend") } },
-    places: { kind: "stages", stageIds: stages.map((stage) => stage.id) },
+    places: { kind, stageIds: stages.map((stage) => stage.id) },
   };
 }
 
@@ -162,10 +228,11 @@ export function whyNotKept(state: Arranging): WorkError["kind"] | null {
 // ---------------------------------------------------------------------------
 
 /** The editor as text: all there is in it, and which work is being changed. */
-function toDraft({ keeping, name, skins, names, stages }: Arranging): string {
-  return JSON.stringify({ changing: keeping.id, name, skins, names, stages });
+function toDraft({ keeping, name, skins, names, kind, stages, maps }: Arranging): string {
+  return JSON.stringify({ changing: keeping.id, name, skins, names, kind, stages, maps });
 }
 
+/** What a list says of a stage, or of a map: the two are the same two things. */
 function summaryIn(value: unknown): StageSummary | null {
   if (!isRecord(value)) return null;
   const id = idIn(value.id);
@@ -179,15 +246,18 @@ function summaryIn(value: unknown): StageSummary | null {
  * requests, so each has to look like one. Whether there is anything behind
  * them is asked by the server when the work is kept, as it is of what was
  * chosen a minute ago. The rest goes through what takes it from the screen.
+ *
+ * What was written out before a work could be of maps says nothing of maps,
+ * and is a work of stages.
  */
 function fromDraft(text: string): Arranging | null {
   const kept = recordIn(text);
   if (kept === null) return null;
   const { changing, name, skins, names } = kept;
   const stages = listIn(kept.stages, summaryIn);
-  if (typeof name !== "string" || !isRecord(skins) || !isRecord(names) || stages === null) {
-    return null;
-  }
+  const maps = kept.maps === undefined ? [] : listIn(kept.maps, summaryIn);
+  if (typeof name !== "string" || !isRecord(skins) || !isRecord(names)) return null;
+  if (stages === null || maps === null) return null;
 
   let state = arranged({ ...newWork(), keeping: { id: idIn(changing) } }, { kind: "named", name });
   for (const role of CAST_ROLES) {
@@ -199,7 +269,8 @@ function fromDraft(text: string): Arranging | null {
       state = arranged(state, { kind: "cast_named", who, name: called });
   }
   for (const stage of stages) state = arranged(state, { kind: "stage_added", stage });
-  return state;
+  for (const map of maps) state = arranged(state, { kind: "map_added", map });
+  return arranged(state, { kind: "kind_picked", of: oneOf(WORK_KINDS, kept.kind) ?? "stages" });
 }
 
 export const WORK_DRAFT: Drafted<Arranging> = { of: "work", anew: newWork, toDraft, fromDraft };
