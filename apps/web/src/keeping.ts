@@ -38,9 +38,9 @@ export function keptUnder<S extends { readonly keeping: Keeping }>(
 }
 
 /**
- * What an editor that stays where it is after a save has to say about it: the
- * map editor and the monster editor, which go on with what was kept. `sent`
- * is what went to the server, as text.
+ * What a screen that stays where it is after a save has to say about it: the
+ * map editor and the monster editor, which go on with what was kept, and the
+ * dressing screen. `sent` is what went to the server, as text.
  */
 export type SaveState<E> =
   | { kind: "idle" }
