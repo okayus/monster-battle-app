@@ -1,13 +1,15 @@
 /**
  * What a player made, wherever they made it.
  *
- *   GET /api/made                                   all of it, put away or not
- *   PUT /api/{skins|stages|works}/:id/put-away      take one off the lists, or put it back
+ *   GET /api/made                    all of it, put away or not
+ *   PUT /api/<kind>/:id/put-away     take one off the lists, or put it back. The kinds
+ *                                    are the ones in MADE: skins, stages, works, maps,
+ *                                    species and moves
  *
- * Everything else about a drawing, a stage or a work is under its own name
- * (skins.ts, stages.ts, works.ts). These are the same for all three, so they
- * are here once. As with a save, whose things these are is not in the
- * request.
+ * Everything else about each of them is under its own name (skins.ts,
+ * stages.ts, works.ts, maps.ts, species.ts, moves.ts). These are the same for
+ * all of them, so they are here once. As with a save, whose things these are
+ * is not in the request.
  */
 
 import { Hono } from "hono";

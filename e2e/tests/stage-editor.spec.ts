@@ -260,7 +260,7 @@ test.describe("the stage editor", () => {
     await put(page, "ブロック", [5, 5]);
 
     const screens = page.getByRole("navigation", { name: "画面" });
-    await screens.getByRole("link", { name: "マップ" }).click();
+    await screens.getByRole("link", { name: "マップ", exact: true }).click();
     await expect(page.getByRole("region", { name: "マップ" })).toBeVisible();
     await screens.getByRole("link", { name: "ステージエディタ" }).click();
 

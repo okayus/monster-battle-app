@@ -191,6 +191,31 @@ export async function closeAndOpen(page: Page): Promise<void> {
   await page.reload();
 }
 
+/**
+ * Holds every request of one kind to an address until the function that
+ * comes back is called: for what a page does between asking and the answer.
+ */
+export async function hold(
+  page: Page,
+  method: "GET" | "POST" | "PUT",
+  url: string,
+): Promise<() => void> {
+  let letThrough: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    letThrough = resolve;
+  });
+  await page.route(url, async (route) => {
+    if (route.request().method() === method) await held;
+    await route.continue();
+  });
+  return () => letThrough();
+}
+
+/** Holds every POST to an address: for what a page does between a save and its answer. */
+export function holdPosts(page: Page, url: string): Promise<() => void> {
+  return hold(page, "POST", url);
+}
+
 /** Has the browser keep nothing for the page, from the next time it is loaded on. */
 export async function keepNothing(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -571,7 +596,7 @@ export async function finishBattle(request: APIRequestContext): Promise<void> {
  * who is fought. Each of these comes out the same whatever is rolled, and
  * whatever level the player's monster has reached by the time the test runs.
  */
-const OPPONENTS = {
+export const OPPONENTS = {
   /** Faints at the first hit, before it can answer. A win, with nothing lost. */
   pushover: { name: "よわダマ", maxHp: 1, attack: 1, defense: 1, power: 1 },
   /**

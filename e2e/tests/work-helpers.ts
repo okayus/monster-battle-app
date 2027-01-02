@@ -40,7 +40,11 @@ export async function makeWork(
   stageIds: readonly string[],
   cast: { skins?: Record<string, string>; names?: Record<string, string> } = {},
 ): Promise<string> {
-  return made(request, "/api/works", { name, stageIds, cast: { skins: {}, names: {}, ...cast } });
+  return made(request, "/api/works", {
+    name,
+    places: { kind: "stages", stageIds },
+    cast: { skins: {}, names: {}, ...cast },
+  });
 }
 
 /** A work that is being played: the stage, and what there is round it. */

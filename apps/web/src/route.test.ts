@@ -143,6 +143,58 @@ describe("parseRoute", () => {
     expect(parseRoute(hash)).toEqual({ screen: "map" });
   });
 
+  it("shows a battle in a work, and knows which work to lead back to", () => {
+    const [work, battle] = [
+      "0c9f7c1e-6d1b-4a55-9a5e-1f2d3c4b5a69",
+      "53ebc5e6-e3cb-48a9-9bc0-11a896fc57bc",
+    ];
+    expect(parseRoute(`#/works/${work}/battles/${battle}`)).toEqual({
+      screen: "battle",
+      battleId: battle,
+      workId: work,
+    });
+    // A battle in the game that comes with the app says nothing of a work.
+    expect(parseRoute(`#/battles/${battle}`)).not.toHaveProperty("workId");
+  });
+
+  it.each([
+    ["no battle id", "#/works/abc/battles/"],
+    ["no work id", "#/works//battles/abc"],
+    ["a work id that climbs out", "#/works/../battles/abc"],
+    ["a battle id that climbs out", "#/works/abc/battles/../../cafe"],
+    ["something after the battle id", "#/works/abc/battles/def/turn"],
+    ["another word between the two", "#/works/abc/fights/def"],
+    ["a battle id longer than any id", `#/works/abc/battles/${"a".repeat(65)}`],
+  ])("does not take %s for a battle in a work", (_label, hash) => {
+    expect(parseRoute(hash)).toEqual({ screen: "map" });
+  });
+
+  it("shows the map editor", () => {
+    expect(parseRoute("#/map-editor")).toEqual({ screen: "mapEditor" });
+  });
+
+  it.each([
+    ["a longer path that starts the same way", "#/map-editor/abc"],
+    ["a longer word that starts the same way", "#/map-editors"],
+    ["a shorter word", "#/map"],
+  ])("does not take %s for the map editor", (_label, hash) => {
+    expect(parseRoute(hash)).toEqual({ screen: "map" });
+  });
+
+  it("shows the monster editor", () => {
+    expect(parseRoute("#/monster-editor")).toEqual({ screen: "monsterEditor" });
+    // The monsters the player owns are at an address that begins the same.
+    expect(parseRoute("#/monsters")).toEqual({ screen: "monsters" });
+  });
+
+  it.each([
+    ["a longer path that starts the same way", "#/monster-editor/abc"],
+    ["a longer word that starts the same way", "#/monster-editors"],
+    ["a shorter word", "#/monster"],
+  ])("does not take %s for the monster editor", (_label, hash) => {
+    expect(parseRoute(hash)).toEqual({ screen: "map" });
+  });
+
   it("round-trips every link the app can produce", () => {
     expect(parseRoute(hrefs.map)).toEqual({ screen: "map" });
     expect(parseRoute(hrefs.monsters)).toEqual({ screen: "monsters" });
@@ -159,5 +211,12 @@ describe("parseRoute", () => {
     expect(parseRoute(hrefs.pen)).toEqual({ screen: "pen", skinId: null });
     expect(parseRoute(hrefs.drawn("abc-123"))).toEqual({ screen: "pen", skinId: "abc-123" });
     expect(parseRoute(hrefs.battle("abc-123"))).toEqual({ screen: "battle", battleId: "abc-123" });
+    expect(parseRoute(hrefs.workBattle("abc-123", "def-456"))).toEqual({
+      screen: "battle",
+      battleId: "def-456",
+      workId: "abc-123",
+    });
+    expect(parseRoute(hrefs.mapEditor)).toEqual({ screen: "mapEditor" });
+    expect(parseRoute(hrefs.monsterEditor)).toEqual({ screen: "monsterEditor" });
   });
 });

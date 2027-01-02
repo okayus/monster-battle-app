@@ -10,11 +10,12 @@
  */
 
 import { FIRST_PERSON_ID } from "@mba/core";
+import type { Position } from "@mba/core";
 
 /** An editor that what is in hand in can be kept of. */
 export interface Drafted<S> {
   /** What sort of thing it makes. The name it is kept under has this in it. */
-  of: "pen" | "dots" | "stage" | "work";
+  of: "pen" | "dots" | "stage" | "work" | "map";
   /** The editor with something new in hand: how it opens where nothing was kept. */
   anew: () => S;
   /** The editor as text, or null for one that `fromDraft` would not take back. */
@@ -59,6 +60,13 @@ export function listIn<T>(value: unknown, read: (item: unknown) => T | null): T[
     list.push(one);
   }
   return list;
+}
+
+/** A place on a grid, or null for what has not the two numbers of one. Whether it is on the grid is not asked here. */
+export function positionIn(value: unknown): Position | null {
+  if (!isRecord(value)) return null;
+  const { x, y } = value;
+  return typeof x === "number" && typeof y === "number" ? { x, y } : null;
 }
 
 /** The one of these it is, or null for anything else. */

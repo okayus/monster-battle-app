@@ -18,6 +18,17 @@
  * map, a look that wears a retired skin, a monster of a retired species: none
  * of them stops a retire. An admin cannot edit them, so refusing would leave
  * no way forward. They are handled where they are read instead.
+ *
+ * What players make is not part of it either, and is not master data at all.
+ * A map, a monster and a move that somebody made are rows of the tables the
+ * game's own are in, with an owner on them. To this file such a row is not
+ * there: it cannot be retired or brought back, nothing of the admin's can be
+ * pointed at it, and that it points at something of the game's does not stand
+ * in the way of retiring that. A monster somebody made goes on knowing a move
+ * that was retired, and being drawn in a skin that was. Whoever made it puts
+ * it away themselves (made.ts). A skin is the exception, and was before there
+ * was anything else to make: one that a player drew is the admin's to retire,
+ * because it is on a list everybody chooses from.
  */
 
 import { and, asc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
@@ -44,10 +55,25 @@ export type Liveness = "missing" | "retired" | "live";
  */
 export const RETIRABLE_TABLES = { species, moves, maps, skins } as const;
 
+/**
+ * What a row of this kind has to be for this file to look at it: nobody's,
+ * where a kind has rows that somebody made among its own.
+ */
+function asMaster(kind: Retirable) {
+  if (kind === "maps") return isNull(maps.ownerId);
+  if (kind === "species") return isNull(species.ownerId);
+  if (kind === "moves") return isNull(moves.ownerId);
+  return undefined;
+}
+
 /** Whether something exists, and if it does, whether it is still in use. */
 export function livenessOf(read: Read, kind: Retirable, id: string): Liveness {
   const table = RETIRABLE_TABLES[kind];
-  const row = read.select({ retiredAt: table.retiredAt }).from(table).where(eq(table.id, id)).get();
+  const row = read
+    .select({ retiredAt: table.retiredAt })
+    .from(table)
+    .where(and(eq(table.id, id), asMaster(kind)))
+    .get();
   if (row === undefined) return "missing";
   return row.retiredAt === null ? "live" : "retired";
 }
@@ -56,36 +82,36 @@ export function livenessOf(read: Read, kind: Retirable, id: string): Liveness {
 // What is in the way
 // ---------------------------------------------------------------------------
 
-/** Live species that know this move. */
+/** Live species that know this move. One somebody made is not one: it is not the admin's to change. */
 function speciesKnowing(read: Read, moveId: string): MasterReference[] {
   return read
     .select({ id: species.id, name: species.name })
     .from(speciesMoves)
     .innerJoin(species, eq(speciesMoves.speciesId, species.id))
-    .where(and(eq(speciesMoves.moveId, moveId), isNull(species.retiredAt)))
+    .where(and(eq(speciesMoves.moveId, moveId), isNull(species.retiredAt), asMaster("species")))
     .orderBy(asc(species.name), asc(species.id))
     .all()
     .map((row) => ({ kind: "species", id: row.id, name: row.name }));
 }
 
-/** Live species drawn with this skin. */
+/** Live species drawn with this skin, of the game's own. */
 function speciesWearing(read: Read, skinId: string): MasterReference[] {
   return read
     .select({ id: species.id, name: species.name })
     .from(species)
-    .where(and(eq(species.skinId, skinId), isNull(species.retiredAt)))
+    .where(and(eq(species.skinId, skinId), isNull(species.retiredAt), asMaster("species")))
     .orderBy(asc(species.name), asc(species.id))
     .all()
     .map((row) => ({ kind: "species", id: row.id, name: row.name }));
 }
 
-/** Live maps this species turns up on. */
+/** Live maps this species turns up on. A map somebody made is not one: it is not the admin's to change. */
 function mapsListing(read: Read, speciesId: string): MasterReference[] {
   return read
     .select({ id: maps.id, name: maps.name })
     .from(mapEncounters)
     .innerJoin(maps, eq(mapEncounters.mapId, maps.id))
-    .where(and(eq(mapEncounters.speciesId, speciesId), isNull(maps.retiredAt)))
+    .where(and(eq(mapEncounters.speciesId, speciesId), isNull(maps.retiredAt), asMaster("maps")))
     .orderBy(asc(maps.name), asc(maps.id))
     .all()
     .map((row) => ({ kind: "map", id: row.id, name: row.name }));
@@ -211,7 +237,7 @@ export function setRetired(
  *
  * This is the other half of the rule at the top: saving master data that
  * points at something retired is refused, the same as retiring something that
- * is pointed at.
+ * is pointed at. What somebody made does not exist here either.
  */
 export function firstUnusable(
   read: Read,
@@ -223,7 +249,7 @@ export function firstUnusable(
   const rows = read
     .select({ id: table.id, retiredAt: table.retiredAt })
     .from(table)
-    .where(inArray(table.id, [...ids]))
+    .where(and(inArray(table.id, [...ids]), asMaster(kind)))
     .all();
   const found = new Map(rows.map((row) => [row.id, row.retiredAt]));
   for (const id of ids) {

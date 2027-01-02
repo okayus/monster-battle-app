@@ -8,9 +8,9 @@
  */
 
 import { STAGE_TILE_KINDS, TALK_FLAGS, TALK_LIMITS, TALK_SPEAKERS, checkStage } from "@mba/core";
-import type { Position, Stage, StageFriend, TalkAnswer, TalkLine } from "@mba/core";
+import type { Stage, StageFriend, TalkAnswer, TalkLine } from "@mba/core";
 
-import { idIn, isRecord, listIn, oneOf, recordIn } from "../draft.js";
+import { idIn, isRecord, listIn, oneOf, positionIn, recordIn } from "../draft.js";
 import type { Drafted } from "../draft.js";
 import { BRUSHES, made, newStage } from "./model.js";
 import type { Making } from "./model.js";
@@ -87,12 +87,6 @@ function stageIn(value: unknown): Stage | null {
   const stage: Stage = { width, height, tiles, start, goal, enemies, friend };
   const complete = friend && { at: friend.at, script: filledIn(friend.script) };
   return checkStage({ ...stage, name: UNSAID, friend: complete }).ok ? stage : null;
-}
-
-function positionIn(value: unknown): Position | null {
-  if (!isRecord(value)) return null;
-  const { x, y } = value;
-  return typeof x === "number" && typeof y === "number" ? { x, y } : null;
 }
 
 function friendIn(value: unknown): StageFriend | null {

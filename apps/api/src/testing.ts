@@ -9,12 +9,19 @@ import { eq } from "drizzle-orm";
 import type {
   AdminMap,
   GameMap,
+  KeptWork,
   Made,
+  MapDesign,
   MapExit,
   MapInput,
+  MapSummary,
+  MoveInput,
   Position,
+  SpeciesInput,
   StageDesign,
+  StageSummary,
   TileKind,
+  WorkPlaces,
 } from "@mba/core";
 import { createDb, runMigrations, users } from "@mba/db";
 import { CELLS_PER_FRAME, PART_SLOTS, RIGS } from "@mba/sprite";
@@ -218,6 +225,71 @@ export function smallStage(name: string): StageDesign {
     start: { x: 0, y: 0 },
     goal: { x: 2, y: 0 },
     enemies: [],
+  };
+}
+
+/** Where a work of stages is played, as it is sent. */
+export function ofStages(stageIds: readonly string[]): WorkPlaces {
+  return { kind: "stages", stageIds };
+}
+
+/** Where a work of maps is played, as it is sent. */
+export function ofMaps(mapIds: readonly string[]): WorkPlaces {
+  return { kind: "maps", mapIds };
+}
+
+/** The stages of a work that is one of stages, in the order they are played. */
+export function stagesIn({ places }: KeptWork): readonly StageSummary[] {
+  if (places.kind !== "stages") throw new Error(`a work of ${places.kind}, not of stages`);
+  return places.stages;
+}
+
+/** The maps of a work that is one of maps, in the order they lie. */
+export function mapsIn({ places }: KeptWork): readonly MapSummary[] {
+  if (places.kind !== "maps") throw new Error(`a work of ${places.kind}, not of maps`);
+  return places.maps;
+}
+
+/**
+ * A map of four tiles by two, as small as one can be with everything on it:
+ * a path along the top from where it is come in on to the way out, with
+ * grass on the way, and a tree and water under it.
+ *
+ *   @ . g >      @ (0,0) where a player comes in, > (3,0) the way out
+ *   T w . .
+ */
+export function smallMap(name: string, overrides: Partial<MapDesign> = {}): MapDesign {
+  return {
+    name,
+    width: 4,
+    height: 2,
+    tiles: ["path", "path", "grass", "path", "tree", "water", "path", "path"],
+    spawn: { x: 0, y: 0 },
+    exit: { x: 3, y: 0 },
+    encounters: [{ speciesId: "moss", weight: 1 }],
+    ...overrides,
+  };
+}
+
+/** A move as somebody makes one: a name, and a power that is none of the game's own moves'. */
+export function smallMove(name: string, overrides: Partial<MoveInput> = {}): MoveInput {
+  return { name, power: 9, ...overrides };
+}
+
+/**
+ * A monster as somebody makes one, with numbers that are none of the game's
+ * own monsters': drawn in a skin that comes with the game, and knowing a move
+ * that does.
+ */
+export function smallMonster(name: string, overrides: Partial<SpeciesInput> = {}): SpeciesInput {
+  return {
+    name,
+    maxHp: 17,
+    attack: 4,
+    defense: 3,
+    skinId: "species-rock",
+    moveIds: ["bite"],
+    ...overrides,
   };
 }
 

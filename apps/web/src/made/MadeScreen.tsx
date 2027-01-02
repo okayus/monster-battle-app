@@ -1,25 +1,37 @@
 /**
- * What the player made: their drawings, their stages and their works, to mend
- * them and to put them away.
+ * What the player made: their drawings, their stages, their works, their
+ * maps, their monsters and their moves, to mend them and to put them away.
  *
  * Nothing is thrown away here. What is put away is off the lists, goes on
  * being shown by what has it in it, and can be brought out again
- * (docs/03-data-model.md §しまう). Every time a drawing or a stage is mended
- * the one before is put away, so there can be a good many of them: they are
- * under a heading of their own, and their pictures are asked for once it is
- * opened.
+ * (docs/03-data-model.md §しまう). Every time a drawing, a stage or a map is
+ * mended the one before is put away, so there can be a good many of them:
+ * they are under a heading of their own, and their pictures are asked for
+ * once it is opened.
  */
 
 import { useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 
 import { MADE } from "@mba/core";
-import type { KeptStage, KeptWork, Made, MadeThing, MadeThings } from "@mba/core";
+import type {
+  KeptMap,
+  KeptStage,
+  KeptWork,
+  Made,
+  MadeThing,
+  MadeThings,
+  OfferedMove,
+  OfferedSpecies,
+} from "@mba/core";
 import type { Skin } from "@mba/sprite";
 import { Sprite } from "@mba/sprite-react";
 
 import {
   fetchMade,
+  fetchMapDesign,
+  fetchMoves,
+  fetchOffered,
   fetchSkin,
   fetchSkinSource,
   fetchStage,
@@ -31,11 +43,16 @@ import { Loaded, useSettled } from "../loaded.js";
 import { hrefs } from "../route.js";
 import { apart, whenKept, withPutAway } from "./model.js";
 
-/** Where each of the three is opened to be mended. Each goes to its editor. */
+/** Where each is opened to be mended. Each goes to its editor. */
 export interface Openers {
   onSkin: (id: string, skin: Skin, mine: boolean) => void;
   onStage: (stage: KeptStage) => void;
   onWork: (work: KeptWork) => void;
+  /** With the monsters there are to choose: a map is opened with those in its grass that are among them. */
+  onMap: (map: KeptMap, offered: readonly OfferedSpecies[]) => void;
+  /** With the moves there are to choose: a monster is opened with those of its moves that are among them. */
+  onMonster: (species: OfferedSpecies, moves: readonly OfferedMove[]) => void;
+  onMove: (move: OfferedMove) => void;
 }
 
 export function MadeScreen(openers: Openers) {
@@ -89,7 +106,37 @@ const KINDS: Record<Made, { title: string; none: ReactNode }> = {
       </>
     ),
   },
+  maps: {
+    title: "マップ",
+    none: (
+      <>
+        まだ、作ったマップが無い。マップは、<a href={hrefs.mapEditor}>マップエディタ</a>
+        で作れる。
+      </>
+    ),
+  },
+  species: {
+    title: "モンスター",
+    none: (
+      <>
+        まだ、作ったモンスターが無い。モンスターは、
+        <a href={hrefs.monsterEditor}>モンスターエディタ</a>で作れる。
+      </>
+    ),
+  },
+  moves: {
+    title: "わざ",
+    none: (
+      <>
+        まだ、作ったわざが無い。わざは、<a href={hrefs.monsterEditor}>モンスターエディタ</a>
+        で作れる。
+      </>
+    ),
+  },
 };
+
+/** The answer to a list that does not have what it was asked for: it is gone from it since the page was opened. */
+const GONE: ApiError = { kind: "not_found" };
 
 /** What could not be done, and why. */
 interface Failure {
@@ -103,7 +150,15 @@ const FAILED: Record<Failure["doing"], string> = {
   bringing_out: "戻せなかった",
 };
 
-function Things({ first, onSkin, onStage, onWork }: Openers & { first: MadeThings }) {
+function Things({
+  first,
+  onSkin,
+  onStage,
+  onWork,
+  onMap,
+  onMonster,
+  onMove,
+}: Openers & { first: MadeThings }) {
   const [made, setMade] = useState(first);
   const [failure, setFailure] = useState<Failure | null>(null);
   // What is a day ago is told from when the page was opened.
@@ -120,8 +175,27 @@ function Things({ first, onSkin, onStage, onWork }: Openers & { first: MadeThing
       const stage = await fetchStage(id);
       return stage.ok ? onStage(stage.value) : failed(stage.error);
     }
-    const work = await fetchWork(id);
-    return work.ok ? onWork(work.value) : failed(work.error);
+    if (what === "works") {
+      const work = await fetchWork(id);
+      return work.ok ? onWork(work.value) : failed(work.error);
+    }
+    if (what === "maps") {
+      // Asked for side by side: neither answer is needed for the other request.
+      const [map, choosable] = await Promise.all([fetchMapDesign(id), fetchOffered()]);
+      if (!map.ok) return failed(map.error);
+      return choosable.ok ? onMap(map.value, choosable.value) : failed(choosable.error);
+    }
+    // A monster and a move are not read one at a time. Each is on the list it is chosen from.
+    const moves = await fetchMoves();
+    if (!moves.ok) return failed(moves.error);
+    if (what === "moves") {
+      const move = moves.value.find((each) => each.id === id);
+      return move === undefined ? failed(GONE) : onMove(move);
+    }
+    const monsters = await fetchOffered();
+    if (!monsters.ok) return failed(monsters.error);
+    const monster = monsters.value.find((each) => each.id === id);
+    return monster === undefined ? failed(GONE) : onMonster(monster, moves.value);
   };
 
   const move = async (what: Made, id: string, putAway: boolean) => {
@@ -245,7 +319,7 @@ function Thing({
   );
 }
 
-/** A stage and a work are played at an address of their own. A drawing is looked at right here. */
+/** A stage and a work are played at an address of their own. A drawing is looked at right here, and the rest has a name. */
 function Name({ what, id, name }: { what: Made; id: string; name: string }) {
   if (what === "stages") return <a href={hrefs.stageOf(id)}>{name}</a>;
   if (what === "works") return <a href={hrefs.work(id)}>{name}</a>;

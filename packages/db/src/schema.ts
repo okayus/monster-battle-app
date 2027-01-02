@@ -80,8 +80,8 @@ export type SkinRow = typeof skins.$inferSelect;
 export type NewSkinRow = typeof skins.$inferInsert;
 
 /**
- * A map — master data, to be edited from the admin screen
- * (docs/03-data-model.md).
+ * A map (docs/03-data-model.md): one that comes with the game, which is
+ * master data and edited from the admin screen, or one that somebody made.
  *
  * `tiles` is a JSON array of tile kind names, row-major, `width * height` long.
  * Not an image: the same array answers "what is drawn here" and "can I walk
@@ -89,17 +89,33 @@ export type NewSkinRow = typeof skins.$inferInsert;
  *
  * As with skins, this package stores the text without knowing its shape. The
  * tile kinds and the movement rules live in `@mba/core`.
+ *
+ * `ownerId` null means the map comes with the game, as it does for a skin.
+ * Those are joined by the exits in `map_exits`, which say where they lead. A
+ * map that was made has none of those. It has, at most, the one way out
+ * below, and where that leads follows from where the map is in a work
+ * (`work_maps`).
+ *
+ * What was made is not changed once it is kept, as a stage is not: a map
+ * that is mended is a new row. So the time it has is the one it was kept
+ * at, and a map that comes with the game has none.
  */
 export const maps = sqliteTable("maps", {
   id: text("id").primaryKey(),
+  ownerId: text("owner_id").references(() => users.id),
   name: text("name").notNull(),
   width: integer("width").notNull(),
   height: integer("height").notNull(),
   tiles: text("tiles").notNull(),
-  /** Where a player with no save starts. */
+  /** Where a player with no save starts. On a map that was made, where they come in. */
   spawnX: integer("spawn_x").notNull(),
   spawnY: integer("spawn_y").notNull(),
+  /** The way out of a map that was made, if its maker put one down. Both, or neither. */
+  exitX: integer("exit_x"),
+  exitY: integer("exit_y"),
+  createdAt: integer("created_at", { mode: "timestamp" }),
   retiredAt: retiredAt(),
+  putAwayAt: putAwayAt(),
 });
 
 export type MapRow = typeof maps.$inferSelect;
@@ -176,25 +192,48 @@ export const appearances = sqliteTable("appearances", {
 export type AppearanceRow = typeof appearances.$inferSelect;
 
 // ---------------------------------------------------------------------------
-// Monsters — master data, to be edited from the admin screen
+// Monsters — the ones that come with the game, which are master data and
+// edited from the admin screen, and the ones somebody made
 // ---------------------------------------------------------------------------
 
-/** A move. What it does in a battle is decided by `@mba/core`, from `power`. */
+/**
+ * When whoever made a monster or a move last wrote over it. Those are
+ * written over, as a work is: they are a name, some numbers and what they
+ * point at, and nothing is lost by it. One that comes with the game has no
+ * such time.
+ */
+const madeAt = () => integer("updated_at", { mode: "timestamp" });
+
+/**
+ * A move. What it does in a battle is decided by `@mba/core`, from `power`.
+ *
+ * `ownerId` null means the move comes with the game, as it does for a skin
+ * and a map. One that somebody made is theirs alone to give a monster.
+ */
 export const moves = sqliteTable("moves", {
   id: text("id").primaryKey(),
+  ownerId: text("owner_id").references(() => users.id),
   name: text("name").notNull(),
   power: integer("power").notNull(),
+  updatedAt: madeAt(),
   retiredAt: retiredAt(),
+  putAwayAt: putAwayAt(),
 });
 
 export type MoveRow = typeof moves.$inferSelect;
 
 /**
  * A kind of monster. What it looks like is a reference to a skin, never the
- * art itself — the same skins players draw, with no owner.
+ * art itself — the same skins players draw.
+ *
+ * `ownerId` null means the species comes with the game. One that somebody
+ * made is theirs alone to put in the grass of a map, and to give to whoever
+ * plays a work: its maker writes over it, and nobody else's game is to
+ * change under them for that (docs/05-roadmap.md, Step 20).
  */
 export const species = sqliteTable("species", {
   id: text("id").primaryKey(),
+  ownerId: text("owner_id").references(() => users.id),
   name: text("name").notNull(),
   maxHp: integer("max_hp").notNull(),
   attack: integer("attack").notNull(),
@@ -202,7 +241,9 @@ export const species = sqliteTable("species", {
   skinId: text("skin_id")
     .notNull()
     .references(() => skins.id),
+  updatedAt: madeAt(),
   retiredAt: retiredAt(),
+  putAwayAt: putAwayAt(),
 });
 
 export type SpeciesRow = typeof species.$inferSelect;
@@ -256,21 +297,39 @@ export const mapEncounters = sqliteTable(
  * earned nothing and lost nothing — so the columns could be added to rows
  * that already existed without deciding anything for them.
  */
-export const ownedMonsters = sqliteTable("owned_monsters", {
-  id: text("id").primaryKey(),
-  userId: text("user_id")
-    .notNull()
-    .references(() => users.id),
-  speciesId: text("species_id")
-    .notNull()
-    .references(() => species.id),
-  nickname: text("nickname"),
-  /** Experience earned so far. */
-  exp: integer("exp").notNull().default(0),
-  /** Health lost and not yet got back. */
-  damage: integer("damage").notNull().default(0),
-  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
-});
+export const ownedMonsters = sqliteTable(
+  "owned_monsters",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    speciesId: text("species_id")
+      .notNull()
+      .references(() => species.id),
+    nickname: text("nickname"),
+    /** Experience earned so far. */
+    exp: integer("exp").notNull().default(0),
+    /** Health lost and not yet got back. */
+    damage: integer("damage").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    /**
+     * The work this monster is the player's monster in, or null for one of
+     * the game that comes with the app. What it earns in a work stays in
+     * that work: how strong the monsters there are is up to whoever made it,
+     * and nobody else's game is to be thrown off by it
+     * (docs/05-roadmap.md, Step 20).
+     */
+    workId: text("work_id").references(() => works.id),
+  },
+  (table) => [
+    // One monster a player, in a work. "The monster they have there" then
+    // means one thing, whoever writes the row. SQLite counts every null as
+    // different from every other, so the monsters of the game that comes
+    // with the app are not held to this: a player may have any number.
+    uniqueIndex("owned_monsters_one_per_work").on(table.userId, table.workId),
+  ],
+);
 
 export type OwnedMonsterRow = typeof ownedMonsters.$inferSelect;
 export type NewOwnedMonsterRow = typeof ownedMonsters.$inferInsert;
@@ -370,7 +429,9 @@ export type NewStageRow = typeof stages.$inferInsert;
 
 /**
  * A work somebody made (docs/03-data-model.md §作品): what it is called, who
- * plays the three parts, and, in `work_stages`, the stages in order.
+ * plays the three parts, and where it is played: in `work_stages` the stages
+ * in order, or in `work_maps` the maps. A work has rows in one of the two
+ * and never in both, so which kind of work it is needs no column.
  *
  * A work points and copies nothing. A part is the id of a skin, and null
  * where nobody was chosen for it: then the player is in the look they wear,
@@ -391,6 +452,12 @@ export const works = sqliteTable("works", {
   enemySkinId: text("enemy_skin_id").references(() => skins.id),
   friendSkinId: text("friend_skin_id").references(() => skins.id),
   friendName: text("friend_name"),
+  /**
+   * The species of the monster a player is given when they begin a work of
+   * maps, or null where its maker chose none: then it is the one everybody
+   * begins the game with. A work of stages has nobody to give.
+   */
+  partnerSpeciesId: text("partner_species_id").references(() => species.id),
   updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   putAwayAt: putAwayAt(),
 });
@@ -408,6 +475,52 @@ export const workStages = sqliteTable(
       .references(() => stages.id),
   },
   (table) => [primaryKey({ columns: [table.workId, table.position] })],
+);
+
+/**
+ * Which map lies at which place of a work, from 0. One map may be at
+ * several. There are no exits to keep: the way out of the map at one place
+ * leads to the map at the next.
+ */
+export const workMaps = sqliteTable(
+  "work_maps",
+  {
+    workId: text("work_id")
+      .notNull()
+      .references(() => works.id),
+    position: integer("position").notNull(),
+    mapId: text("map_id")
+      .notNull()
+      .references(() => maps.id),
+  },
+  (table) => [primaryKey({ columns: [table.workId, table.position] })],
+);
+
+/**
+ * Where each player is in each work of maps: one row a player and a work, as
+ * `saves` has one a player for the game that comes with the app.
+ *
+ * `place` is which of the work's maps they are on, and not the id of one:
+ * the same map may lie at two places, and a map that was mended is another
+ * row at the same place. A work is written over by its maker, so a row here
+ * can come to say a place the work no longer has, or a tile that is a tree
+ * now. That is put right where it is read, as it is for `saves`.
+ */
+export const workSaves = sqliteTable(
+  "work_saves",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    workId: text("work_id")
+      .notNull()
+      .references(() => works.id),
+    place: integer("place").notNull(),
+    x: integer("x").notNull(),
+    y: integer("y").notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.workId] })],
 );
 
 export type WorkRow = typeof works.$inferSelect;

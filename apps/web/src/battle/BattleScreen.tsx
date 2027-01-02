@@ -15,6 +15,9 @@
  * The two figures act out the turn the server played, one blow after another
  * (`stanceOf`). The numbers do not wait for them: health is what the server
  * said as soon as it said it.
+ *
+ * A battle in a work somebody made is the same battle, played by the same
+ * screen. What differs is where the way back leads, and the caller says that.
  */
 
 import { useReducer, useState } from "react";
@@ -28,7 +31,6 @@ import type { ApiError } from "../api.js";
 import { Loaded } from "../loaded.js";
 import { MonsterSprite } from "../MonsterSprite.js";
 import type { Picture } from "../MonsterSprite.js";
-import { hrefs } from "../route.js";
 import type { Stance } from "../stance.js";
 import { fight, isBehind, isGoingOn, namesOf, opened, stanceOf } from "./model.js";
 
@@ -49,11 +51,17 @@ async function open(id: string): Promise<Result<Opening, ApiError>> {
   return ok({ battle: battle.value, pictures });
 }
 
+/** Where a battle leads back to: the address, and what the link says. */
+export interface Back {
+  href: string;
+  label: string;
+}
+
 /**
  * The caller keys this component by `id`, so a different battle is a fresh
  * mount with a request of its own.
  */
-export function BattleScreen({ id }: { id: string }) {
+export function BattleScreen({ id, back }: { id: string; back: Back }) {
   const [opening] = useState(() => open(id));
 
   return (
@@ -63,11 +71,11 @@ export function BattleScreen({ id }: { id: string }) {
       failed={(error) => (
         <section aria-label="バトル">
           <p role="alert">バトルを読み込めなかった（{error.kind}）</p>
-          <a href={hrefs.map}>マップに戻る</a>
+          <a href={back.href}>{back.label}</a>
         </section>
       )}
     >
-      {({ battle, pictures }) => <Battle initial={battle} pictures={pictures} />}
+      {({ battle, pictures }) => <Battle initial={battle} pictures={pictures} back={back} />}
     </Loaded>
   );
 }
@@ -110,7 +118,15 @@ function Fighter({
   );
 }
 
-function Battle({ initial, pictures }: { initial: BattleView; pictures: Record<Side, Picture> }) {
+function Battle({
+  initial,
+  pictures,
+  back,
+}: {
+  initial: BattleView;
+  pictures: Record<Side, Picture>;
+  back: Back;
+}) {
   const [state, dispatch] = useReducer(fight, opened(initial));
   const { battle } = state;
   const names = namesOf(battle);
@@ -173,7 +189,7 @@ function Battle({ initial, pictures }: { initial: BattleView; pictures: Record<S
             <strong role="status">
               {battle.status === "won" ? "勝った！" : "負けてしまった…"}
             </strong>{" "}
-            <a href={hrefs.map}>マップに戻る</a>
+            <a href={back.href}>{back.label}</a>
           </p>
           {/* What the server has already done. Nothing here makes it happen. */}
           <p data-aftermath>

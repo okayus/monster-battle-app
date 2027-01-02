@@ -265,7 +265,7 @@ test.describe("the skin editor", () => {
 
   test("keeps the drawing while another screen is open", async ({ page }) => {
     await drawSomething(page);
-    await page.getByRole("navigation").getByRole("link", { name: "マップ" }).click();
+    await page.getByRole("navigation").getByRole("link", { name: "マップ", exact: true }).click();
     await expect(page.getByRole("region", { name: "マップ" })).toBeVisible();
     await page.getByRole("navigation").getByRole("link", { name: "スキンエディタ" }).click();
     await expectPainted(page, { "2": 6 });

@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 
 import { CAST_ROLES, SAMPLE_STAGE_ID, WORK_LIMITS, checkWork } from "@mba/core";
 import type { KeptWork, Listed, WorkDesign } from "@mba/core";
-import { workStages, works } from "@mba/db";
+import { workMaps, workStages, works } from "@mba/db";
 
 import { LOCAL_USER_ID } from "./auth.js";
-import { OTHER, counted, giveAway, keep, send, setup, smallStage } from "./testing.js";
+import { OTHER, counted, giveAway, keep, send, setup, smallStage, stagesIn } from "./testing.js";
 import type { TestApp as App } from "./testing.js";
 import { changeWork, makeWork } from "./works.js";
 
@@ -41,17 +41,24 @@ function workOf(stageIds: readonly string[], overrides: Partial<WorkDesign> = {}
       skins: { me: ROCK, enemy: DROP, friend: MOSS },
       names: { me: "ぼく", friend: "はかせ" },
     },
-    stageIds,
+    places: { kind: "stages", stageIds },
     ...overrides,
   };
 }
 
 const NOBODY: WorkDesign["cast"] = { skins: {}, names: {} };
 
-/** Everything the two tables hold, to be compared with what they held before. */
+/** Everything the three tables hold, to be compared with what they held before. */
 function kept(db: Db) {
-  return { works: db.select().from(works).all(), stages: db.select().from(workStages).all() };
+  return {
+    works: db.select().from(works).all(),
+    stages: db.select().from(workStages).all(),
+    maps: db.select().from(workMaps).all(),
+  };
 }
+
+/** The stages of a work, in the order they are played. */
+const stagesOf = async (app: App, id: string) => stagesIn(await readWork(app, id));
 
 /** A clock that says a second later every time it is asked. */
 function ticking(from: Date): () => Date {
@@ -82,10 +89,13 @@ describe("POST /api/works", () => {
         skins: { me: ROCK, enemy: DROP, friend: MOSS },
         names: { me: "ぼく", friend: "はかせ" },
       },
-      stages: [
-        { id: river, name: "かわ" },
-        { id: hill, name: "やま" },
-      ],
+      places: {
+        kind: "stages",
+        stages: [
+          { id: river, name: "かわ" },
+          { id: hill, name: "やま" },
+        ],
+      },
     });
   });
 
@@ -105,11 +115,13 @@ describe("POST /api/works", () => {
           enemySkinId: DROP,
           friendSkinId: MOSS,
           friendName: "はかせ",
+          partnerSpeciesId: null,
           updatedAt: THEN,
           putAwayAt: null,
         },
       ],
       stages: [{ workId: id, position: 0, stageId: hill }],
+      maps: [],
     });
   });
 
@@ -141,7 +153,7 @@ describe("POST /api/works", () => {
     const { app } = setup();
     const [hill, river] = [await keepStage(app, "やま"), await keepStage(app, "かわ")];
     const id = await keepWork(app, workOf([hill, river, hill, hill]));
-    expect((await readWork(app, id)).stages.map((stage) => stage.name)).toEqual([
+    expect((await stagesOf(app, id)).map((stage) => stage.name)).toEqual([
       "やま",
       "かわ",
       "やま",
@@ -154,8 +166,8 @@ describe("POST /api/works", () => {
     const hill = await keepStage(app, "やま");
     const first = await keepWork(app, workOf([hill]));
     const second = await keepWork(app, workOf([hill, hill], { name: "にばんめ" }));
-    expect((await readWork(app, first)).stages).toHaveLength(1);
-    expect((await readWork(app, second)).stages).toHaveLength(2);
+    expect(await stagesOf(app, first)).toHaveLength(1);
+    expect(await stagesOf(app, second)).toHaveLength(2);
   });
 
   it("keeps nothing the body carried beside the work, and decides the owner and the id itself", async () => {
@@ -214,7 +226,10 @@ describe("POST /api/works", () => {
           skins: { me: drawn, enemy: drawn, friend: drawn },
           names: { me: long, friend: long },
         },
-        stageIds: new Array<string>(WORK_LIMITS.maxStages).fill(hill),
+        places: {
+          kind: "stages",
+          stageIds: new Array<string>(WORK_LIMITS.maxStages).fill(hill),
+        },
       };
       expect(checkWork(largest).ok).toBe(true);
 
@@ -284,8 +299,24 @@ const REFUSED: [string, (hill: string) => unknown, Record<string, unknown>][] = 
   ],
   [
     "stages that are not a list of ids",
-    (hill) => ({ ...workOf([hill]), stageIds: [{ id: hill }] }),
-    { kind: "malformed", at: "$.stageIds[0]" },
+    (hill) => ({ ...workOf([hill]), places: { kind: "stages", stageIds: [{ id: hill }] } }),
+    { kind: "malformed", at: "$.places.stageIds[0]" },
+  ],
+  [
+    "a work that does not say where it is played",
+    (hill) => ({ ...workOf([hill]), places: undefined }),
+    { kind: "malformed", at: "$.places" },
+  ],
+  [
+    "a work that is of neither stages nor maps",
+    (hill) => ({ ...workOf([hill]), places: { kind: "rooms", stageIds: [hill] } }),
+    { kind: "malformed", at: "$.places.kind" },
+  ],
+  // The way a work was sent before there were two kinds of it.
+  [
+    "stages beside the work, and not in it",
+    (hill) => ({ ...workOf([hill]), places: undefined, stageIds: [hill] }),
+    { kind: "malformed", at: "$.places" },
   ],
   ["a body that is not JSON", () => "{ not json", { kind: "bad_json" }],
 ];
@@ -350,10 +381,13 @@ describe("PUT /api/works/:id", () => {
       name: "なおした",
       mine: true,
       cast: { skins: { friend: PLAYER }, names: { me: "わたし" } },
-      stages: [
-        { id: town, name: "まち" },
-        { id: hill, name: "やま" },
-      ],
+      places: {
+        kind: "stages",
+        stages: [
+          { id: town, name: "まち" },
+          { id: hill, name: "やま" },
+        ],
+      },
     });
 
     const [row] = db.select().from(works).where(eq(works.id, id)).all();

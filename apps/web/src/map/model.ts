@@ -21,8 +21,8 @@
  * the position the server has" are each a single `===`.
  */
 
-import { exitAt, hasWildMonsters, step, tileAt } from "@mba/core";
-import type { Direction, GameMap, Position, TileKind } from "@mba/core";
+import { hasWildMonsters, step, tileAt } from "@mba/core";
+import type { Direction, Position, TileKind, TileMap, WayKind } from "@mba/core";
 
 import type { ApiError } from "../api.js";
 import type { SaveStatus } from "../saver.js";
@@ -38,8 +38,27 @@ export const STRIDE_MS = 480;
 /** Something the screen asks the server for, one at a time. */
 export type Attempt = { kind: "idle" } | { kind: "asking" } | { kind: "failed"; error: ApiError };
 
+/**
+ * What is walked on: the tiles, and where on them the ways out are.
+ *
+ * A map of the game that comes with the app is one of these, and so is a map
+ * somebody made, with the ways out that its place in a work gives it
+ * (`waysOf` in `@mba/core`). Where a way leads is the server's to say. Of a
+ * made map's ways the screen is told which is which, to draw them by.
+ */
+export interface Ground extends TileMap {
+  exits: readonly { at: Position; leads?: WayKind }[];
+}
+
+/**
+ * Going through a way out. Besides what any attempt comes to, it can turn
+ * out that the way leads out of the game: then the server has taken the
+ * player nowhere, and they are where they were.
+ */
+export type Travel = Attempt | { kind: "ended" };
+
 export interface Walk {
-  map: GameMap;
+  map: Ground;
   /** Where the server had the player when this map was loaded. */
   start: Position;
   /** Where the player is on screen. */
@@ -54,7 +73,7 @@ export interface Walk {
   /** Looking for a wild monster in the grass. */
   search: Attempt;
   /** Going through the exit the player stepped onto. */
-  travel: Attempt;
+  travel: Travel;
   /**
    * The step onto an exit that the server has already been asked about. One
    * step is asked about once: going through an exit is not safe to repeat,
@@ -71,7 +90,7 @@ export interface Walk {
 }
 
 /** A player who has just arrived: on the map, where the server put them, with nothing going on. */
-export function arrived(map: GameMap, start: Position): Walk {
+export function arrived(map: Ground, start: Position): Walk {
   return {
     map,
     start,
@@ -95,7 +114,9 @@ export type WalkEvent =
   | { kind: "search_started" }
   | { kind: "search_failed"; error: ApiError }
   | { kind: "travel_started" }
-  | { kind: "travel_failed"; error: ApiError };
+  | { kind: "travel_failed"; error: ApiError }
+  /** The way the player is on leads out of the game, so they stay where they are. */
+  | { kind: "travel_ended" };
 
 /**
  * The next state. When nothing changes it is the state it was given, the very
@@ -123,6 +144,8 @@ export function walk(state: Walk, event: WalkEvent): Walk {
       return { ...state, travel: { kind: "asking" }, asked: state.position };
     case "travel_failed":
       return { ...state, travel: { kind: "failed", error: event.error } };
+    case "travel_ended":
+      return { ...state, travel: { kind: "ended" } };
   }
 }
 
@@ -202,7 +225,8 @@ export function canSearch(state: Walk): boolean {
 }
 
 export function onExit(state: Walk): boolean {
-  return exitAt(state.map, state.position) !== undefined;
+  const { x, y } = state.position;
+  return state.map.exits.some(({ at }) => at.x === x && at.y === y);
 }
 
 /** Whether the server is taking the player through an exit at this moment. */
@@ -229,4 +253,9 @@ export function wantsExit(state: Walk): boolean {
 /** The refusal to show: only while still standing on the exit that was refused. */
 export function exitRefused(state: Walk): ApiError | null {
   return state.travel.kind === "failed" && onExit(state) ? state.travel.error : null;
+}
+
+/** Whether to say that the game ends here: only while still standing on the way out of it. */
+export function atEnd(state: Walk): boolean {
+  return state.travel.kind === "ended" && onExit(state);
 }

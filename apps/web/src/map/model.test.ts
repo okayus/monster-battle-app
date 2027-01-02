@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import type { Direction, GameMap, Position } from "@mba/core";
+import { waysOf } from "@mba/core";
+import type { Direction, GameMap, MadeMap, Position } from "@mba/core";
 
 import type { ApiError } from "../api.js";
 import {
   STRIDE_MS,
   arrived,
+  atEnd,
   canSearch,
   exitRefused,
   hasMoved,
@@ -302,6 +304,68 @@ describe("going through an exit", () => {
       expect(wantsExit(on)).toBe(false);
       expect(wantsExit(confirmed(on))).toBe(true);
     });
+  });
+
+  describe("when the way leads out of the game", () => {
+    const ended = () =>
+      walk(walk(onTheExit(), { kind: "travel_started" }), { kind: "travel_ended" });
+
+    it("says so, for as long as the player stands on it", () => {
+      expect(atEnd(ended())).toBe(true);
+      expect(atEnd(stepped(ended(), "right"))).toBe(false);
+    });
+
+    it("has nothing to say before the server said so, or when it refused", () => {
+      expect(atEnd(onTheExit())).toBe(false);
+      expect(atEnd(walk(onTheExit(), { kind: "travel_started" }))).toBe(false);
+      const refused = walk(walk(onTheExit(), { kind: "travel_started" }), {
+        kind: "travel_failed",
+        error: REFUSED,
+      });
+      expect(atEnd(refused)).toBe(false);
+      expect(exitRefused(ended())).toBeNull();
+    });
+
+    it("leaves the player where they were, free to walk on", () => {
+      expect(leaving(ended())).toBe(false);
+      expect(ended().position).toEqual(EXIT);
+      expect(stepped(ended(), "right").position).toEqual({ x: 2, y: 1 });
+    });
+
+    it("does not ask again for the same step, and asks again for the next one onto it", () => {
+      expect(wantsExit(ended())).toBe(false);
+      const back = confirmed(stepped(confirmed(stepped(ended(), "right")), "left"));
+      expect(wantsExit(back)).toBe(true);
+    });
+  });
+});
+
+describe("a map somebody made", () => {
+  // The same tiles, come in on at (0,1) and left at (1,1).
+  const MADE: MadeMap = {
+    name: "つくった",
+    width: MAP.width,
+    height: MAP.height,
+    tiles: MAP.tiles,
+    spawn: { x: 0, y: 1 },
+    exit: EXIT,
+  };
+  /** Walked on as the `place`-th of three. */
+  const lying = (place: number, start: Position): Walk =>
+    arrived({ ...MADE, exits: waysOf(MADE, place, 3) }, start);
+
+  it("is walked on as a map of the game is, with the ways its place in a work gives it", () => {
+    const state = confirmed(stepped(lying(1, MADE.spawn), "right"));
+    expect(onExit(state)).toBe(true);
+    expect(wantsExit(state)).toBe(true);
+    expect(tileUnder(stepped(lying(1, { x: 0, y: 0 }), "right"))).toBe("grass");
+  });
+
+  it("has a way back where it is come in on, and none on the first map", () => {
+    expect(onExit(lying(1, MADE.spawn))).toBe(true);
+    expect(onExit(lying(0, MADE.spawn))).toBe(false);
+    // Coming in is not stepping onto it: nobody is sent straight back.
+    expect(wantsExit(lying(1, MADE.spawn))).toBe(false);
   });
 });
 

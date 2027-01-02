@@ -13,6 +13,9 @@
  * changes which picture comes first and nothing else, and is not part of the
  * recipe (`shapes.ts`).
  *
+ * "保存した" is said of the recipe as it was sent, and of no other
+ * (`isAsSaved`).
+ *
  * Nothing here is a defence. The server validates every recipe again.
  */
 
@@ -25,6 +28,8 @@ import type { Appearance } from "@mba/sprite";
 import { putAppearance } from "../api.js";
 import type { ApiError } from "../api.js";
 import { PART_NAMES } from "../editor/names.js";
+import { asSent, isAsSaved } from "../keeping.js";
+import type { SaveState } from "../keeping.js";
 import { nameOf } from "../listed.js";
 import { Loaded } from "../loaded.js";
 import { Playing } from "../Playing.js";
@@ -55,12 +60,6 @@ export function LookScreen() {
 }
 
 // ---------------------------------------------------------------------------
-
-type SaveState =
-  | { kind: "idle" }
-  | { kind: "saving" }
-  | { kind: "saved" }
-  | { kind: "failed"; error: ApiError };
 
 const columns: CSSProperties = {
   display: "flex",
@@ -110,7 +109,7 @@ function Wardrobe({
   drawings: Closet["drawings"];
 }) {
   const [appearance, setAppearance] = useState(worn);
-  const [save, setSave] = useState<SaveState>({ kind: "idle" });
+  const [save, setSave] = useState<SaveState<ApiError>>({ kind: "idle" });
 
   // The drawing of every skin that can be chosen here arrived with the list of
   // them (load.ts). So a choice never has anything to wait for, and there is
@@ -123,16 +122,14 @@ function Wardrobe({
   const wornWhole = drawings.get(appearance.skinId)?.formatVersion === 2;
   const partSkins = swappable(skins, appearance.skinId, drawings);
 
-  /** Every choice goes through here: what is on screen is no longer what was saved. */
-  const choose = (next: Appearance) => {
-    setAppearance(next);
-    setSave({ kind: "idle" });
-  };
-
   const onSave = async () => {
     setSave({ kind: "saving" });
-    const result = await putAppearance(toSend);
-    setSave(result.ok ? { kind: "saved" } : { kind: "failed", error: result.error });
+    const sent = toSend;
+    const result = await putAppearance(sent);
+    // Of what was sent. What was chosen since is not saved, and is not said to be.
+    setSave(
+      result.ok ? { kind: "saved", sent: asSent(sent) } : { kind: "failed", error: result.error },
+    );
   };
 
   return (
@@ -145,7 +142,7 @@ function Wardrobe({
           skins={skins}
           drawings={drawings}
           wornId={appearance.skinId}
-          onWear={(skinId) => choose(wear(appearance, skinId))}
+          onWear={(skinId) => setAppearance(wear(appearance, skinId))}
         />
         <p style={note}>
           絵を押すと、そのスキンを着る。下の「着るスキン」で選ぶのと同じ。絵は描いたときの色のまま。
@@ -169,7 +166,7 @@ function Wardrobe({
             >
               {save.kind === "saving" ? "保存中…" : "この見た目にする"}
             </button>
-            <span role="status">{save.kind === "saved" ? "保存した" : ""}</span>
+            <span role="status">{isAsSaved(save, toSend) ? "保存した" : ""}</span>
           </div>
           {save.kind === "failed" && <p role="alert">保存できなかった（{save.error.kind}）</p>}
           <p style={{ margin: 0 }}>
@@ -182,7 +179,7 @@ function Wardrobe({
             着るスキン{" "}
             <select
               value={appearance.skinId}
-              onChange={(event) => choose(wear(appearance, event.target.value))}
+              onChange={(event) => setAppearance(wear(appearance, event.target.value))}
             >
               {skins.map((skin) => (
                 <option key={skin.id} value={skin.id}>
@@ -207,7 +204,7 @@ function Wardrobe({
                       <select
                         value={appearance.parts[slot] ?? ""}
                         onChange={(event) =>
-                          choose(takePart(appearance, slot, event.target.value || null))
+                          setAppearance(takePart(appearance, slot, event.target.value || null))
                         }
                       >
                         <option value="">着ているスキンのもの</option>
@@ -237,14 +234,16 @@ function Wardrobe({
                     type="color"
                     aria-label={`${entry.id} の色`}
                     value={colourWorn(appearance.colours, entry.id) ?? entry.hex}
-                    onChange={(event) => choose(dye(appearance, entry.id, event.target.value))}
+                    onChange={(event) =>
+                      setAppearance(dye(appearance, entry.id, event.target.value))
+                    }
                   />
                 </label>
               ))}
               <button
                 type="button"
                 disabled={appearance.colours.length === 0}
-                onClick={() => choose(undye(appearance))}
+                onClick={() => setAppearance(undye(appearance))}
               >
                 描いた色に戻す
               </button>

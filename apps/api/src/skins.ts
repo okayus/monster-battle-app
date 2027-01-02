@@ -92,11 +92,12 @@ export function listWearable(read: Read, userId: UserId): WearableSkin[] {
  * an admin has to be able to see one to bring it back.
  *
  * One that whoever drew it put away is left out here as well, and with it
- * every drawing that was mended since. Not so while a species is drawn in
- * it: the form a species is edited in has to have what the species has.
+ * every drawing that was mended since. Not so while a species of the game's
+ * own is drawn in it: the form a species is edited in has to have what the
+ * species has. A monster somebody made is not edited there.
  */
 export function listSkins(read: Read): SkinSummary[] {
-  const worn = read.select({ id: species.skinId }).from(species);
+  const worn = read.select({ id: species.skinId }).from(species).where(isNull(species.ownerId));
   return read
     .select({
       id: skins.id,

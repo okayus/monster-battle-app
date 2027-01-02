@@ -15,19 +15,29 @@ import { err, ok } from "@mba/core";
 import type {
   BattleView,
   GameMap,
+  KeptMap,
   KeptStage,
   KeptWork,
   Listed,
   Made,
   MadeThings,
+  MapDesign,
+  MapSummary,
   MonsterView,
+  MoveInput,
+  OfferedMove,
+  OfferedSpecies,
   People,
   Result,
   SaveData,
+  SpeciesInput,
   StageDesign,
   TurnOutcome,
   WearableSkin,
   WorkDesign,
+  WorkPlay,
+  WorkSave,
+  WorkTravel,
 } from "@mba/core";
 import type { Appearance, RenderableSkin, Skin } from "@mba/sprite";
 
@@ -184,8 +194,77 @@ export function putSave(save: SaveData): Promise<Result<SaveData, ApiError>> {
   });
 }
 
+/** A map of the game that comes with the app. A map somebody made is not read here (`fetchMapDesign`). */
 export function fetchMap(id: string): Promise<Result<GameMap, ApiError>> {
   return request(`/api/maps/${encodeURIComponent(id)}`);
+}
+
+/** The maps the player made, by name, the newest first: what there is to line up in a work of theirs. */
+export function fetchOwnMaps(): Promise<Result<MapSummary[], ApiError>> {
+  return request("/api/maps");
+}
+
+/** A map somebody made, as it was kept: its tiles, and who turns up in its grass. */
+export function fetchMapDesign(id: string): Promise<Result<KeptMap, ApiError>> {
+  return request(`/api/maps/${encodeURIComponent(id)}/design`);
+}
+
+/**
+ * Keeps a map, and returns the id it is kept under: a new one, as for a stage
+ * (`keepStage`). Kept in the place of one of the player's own, it is there
+ * wherever their works had that one.
+ */
+export function keepMap(
+  from: string | null,
+  map: MapDesign,
+): Promise<Result<{ id: string }, ApiError>> {
+  return request(from === null ? "/api/maps" : `/api/maps/${encodeURIComponent(from)}/mends`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(map),
+  });
+}
+
+/**
+ * The monsters there are to put in the grass of a map, and to give to whoever
+ * plays a work: the player's own first, and then the ones that come with the
+ * game.
+ */
+export function fetchOffered(): Promise<Result<OfferedSpecies[], ApiError>> {
+  return request("/api/species");
+}
+
+/**
+ * Keeps a monster that was made, and returns the id it is kept under: as a
+ * new one, or in place of the one that has the id it is given. The server
+ * refuses to replace anybody else's, and the ones that come with the game.
+ */
+export function keepSpecies(
+  id: string | null,
+  species: SpeciesInput,
+): Promise<Result<{ id: string }, ApiError>> {
+  return request(id === null ? "/api/species" : `/api/species/${encodeURIComponent(id)}`, {
+    method: id === null ? "POST" : "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(species),
+  });
+}
+
+/** The moves there are to give a monster: the player's own first, and then the ones that come with the game. */
+export function fetchMoves(): Promise<Result<OfferedMove[], ApiError>> {
+  return request("/api/moves");
+}
+
+/** Keeps a move that was made, as `keepSpecies` keeps a monster. */
+export function keepMove(
+  id: string | null,
+  move: MoveInput,
+): Promise<Result<{ id: string }, ApiError>> {
+  return request(id === null ? "/api/moves" : `/api/moves/${encodeURIComponent(id)}`, {
+    method: id === null ? "POST" : "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(move),
+  });
 }
 
 /** Every stage there is, by name: what there is to play. The squares are fetched one stage at a time. */
@@ -234,6 +313,41 @@ export function keepWork(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(work),
   });
+}
+
+/**
+ * Opens a work of maps: where the player is in it, the map they are on, and
+ * their monster there. It is a POST, because the first time it is what gives
+ * them that monster.
+ */
+export function playWork(id: string): Promise<Result<WorkPlay, ApiError>> {
+  return request(`/api/works/${encodeURIComponent(id)}/play`, { method: "POST" });
+}
+
+/** Stores where the player is in a work. The server refuses anywhere they cannot have walked to. */
+export function putWorkSave(id: string, save: WorkSave): Promise<Result<WorkSave, ApiError>> {
+  return request(`/api/works/${encodeURIComponent(id)}/save`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(save),
+    // Lets the request finish even if the page is closed right after the last step.
+    keepalive: true,
+  });
+}
+
+/**
+ * Goes through the way out the server has the player on, in a work. As in
+ * the game that comes with the app there is nothing to send. The answer says
+ * whether that was the end of the work, and no more: where the player is now
+ * is asked by opening the work again.
+ */
+export function travelInWork(id: string): Promise<Result<WorkTravel, ApiError>> {
+  return request(`/api/works/${encodeURIComponent(id)}/travel`, { method: "POST" });
+}
+
+/** Starts a battle on the tile the server has the player on in a work, for their monster there. */
+export function startWorkBattle(id: string): Promise<Result<BattleView, ApiError>> {
+  return request(`/api/works/${encodeURIComponent(id)}/battles`, { method: "POST" });
 }
 
 /** Everything the player made, by name, whether or not it is put away. */

@@ -1,10 +1,13 @@
 /**
- * A work being played: its stages one after another, from the first to the
- * last, in the pictures it was given.
+ * A work being played.
  *
- * Everything it needs is asked for when it opens (`load.ts`). A stage is
- * played by the same `StageView` that plays one by itself. All this screen
- * adds is what comes after a stage that was cleared.
+ * A work of stages is its stages one after another, from the first to the
+ * last, in the pictures it was given. Everything it needs is asked for when
+ * it opens (`load.ts`). A stage is played by the same `StageView` that plays
+ * one by itself. All this screen adds is what comes after a stage that was
+ * cleared.
+ *
+ * A work of maps is walked through, and is `MapWork.tsx`'s.
  */
 
 import { useState } from "react";
@@ -18,7 +21,8 @@ import { describeStage } from "../stage/model.js";
 import { StageView } from "../stage/StageScreen.js";
 import type { Onward } from "../stage/StageScreen.js";
 import { openWork } from "./load.js";
-import type { OpenedWork } from "./load.js";
+import type { OpenedStages } from "./load.js";
+import { MapWork } from "./MapWork.js";
 import { BEGINNING, startedOver, wentOn } from "./model.js";
 
 /** The caller keys this by `id`, so another work is a fresh mount, begun from its first stage. */
@@ -44,7 +48,13 @@ export function WorkScreen({
         </section>
       )}
     >
-      {(opened) => <Playthrough opened={opened} onOpen={onOpen} />}
+      {(opened) =>
+        opened.kind === "maps" ? (
+          <MapWork opened={opened} onOpen={onOpen} />
+        ) : (
+          <Playthrough opened={opened} onOpen={onOpen} />
+        )
+      }
     </Loaded>
   );
 }
@@ -56,7 +66,7 @@ function Playthrough({
   opened: { work, stages, cast },
   onOpen,
 }: {
-  opened: OpenedWork;
+  opened: OpenedStages;
   onOpen: (work: KeptWork) => void;
 }) {
   const [place, setPlace] = useState(BEGINNING);

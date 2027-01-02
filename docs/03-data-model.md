@@ -19,12 +19,15 @@
 
 | テーブル | 主な列 | 補足 |
 |---|---|---|
-| `species` | id, name, max_hp, attack, defense, skin_id, retired_at | モンスターの種族。能力値はレベル 1 のときの値。絵は `skin_id` の参照だけ |
-| `moves` | id, name, power, retired_at | 技 |
+| `species` | id, name, max_hp, attack, defense, skin_id, retired_at, owner_id, updated_at, put_away_at | モンスターの種族。能力値はレベル 1 のときの値。絵は `skin_id` の参照だけ |
+| `moves` | id, name, power, retired_at, owner_id, updated_at, put_away_at | 技 |
 | `species_moves` | species_id, move_id | 種族が覚える技 |
-| `maps` | id, name, width, height, tiles, spawn_x, spawn_y, retired_at | `tiles` はタイル ID の配列（JSON を TEXT で） |
+| `maps` | id, name, width, height, tiles, spawn_x, spawn_y, retired_at, owner_id, exit_x, exit_y, created_at, put_away_at | `tiles` はタイル ID の配列（JSON を TEXT で） |
 | `map_encounters` | map_id, species_id, weight | どのマップに何が出るか |
 | `map_exits` | map_id, x, y, to_map_id, to_x, to_y | マップの出口。どのタイルから、どのマップのどこへ |
+
+**`owner_id` のある行は、使う人が作ったもの**（下の「作ったマップ・モンスター・技」）。同じ表に入っているが、
+マスターデータではない。管理画面が編集するのは、持ち主のいない行だけ。
 
 ### ユーザーデータ
 
@@ -32,12 +35,14 @@
 |---|---|---|
 | `users` | id, display_name, is_admin, created_at | 使う人。名前を選ぶだけで、パスワードは無い（[docs/04](04-api-design.md) §だれが使うか）。`is_admin` は管理 API を使ってよいか。最初の人だけ |
 | `saves` | user_id, map_id, x, y, updated_at | セーブデータ。1 ユーザー 1 行（`user_id` が主キー）なので、保存は上書きになる |
-| `owned_monsters` | id, user_id, species_id, nickname, exp, damage, created_at | 所持モンスター。レベルと HP の列は無い（下の「モンスターとバトル」） |
+| `owned_monsters` | id, user_id, species_id, nickname, exp, damage, created_at, work_id | 所持モンスター。レベルと HP の列は無い（下の「モンスターとバトル」）。`work_id` があれば、その作品の中だけのなかま |
 | `battles` | id, user_id, monster_id, status, state, created_at, updated_at | バトル。`state` が状態のすべて（JSON）。進行中は 1 体につき 1 つ |
 | `appearances` | user_id, skin_id, part_overrides, colour_overrides, updated_at | **見た目のレシピ**。数十バイト。1 ユーザー 1 行 |
 | `stages` | id, owner_id, name, width, height, tiles, start_x, start_y, goal_x, goal_y, enemies, friend, created_at, put_away_at | 作った面（横スクロール）。`tiles` はますの種類の名前の配列、`enemies` はてきのいるますの配列、`friend` はともだちのいるますと台本（どれも JSON を TEXT で）。`friend` は、いなければ NULL。書き換えないので、`updated_at` は無い（下の「面」） |
-| `works` | id, owner_id, name, me_skin_id, me_name, enemy_skin_id, friend_skin_id, friend_name, updated_at, put_away_at | 作品。名前と配役。選んでいない役は NULL。持ち主が書き換える（下の「作品」） |
+| `works` | id, owner_id, name, me_skin_id, me_name, enemy_skin_id, friend_skin_id, friend_name, partner_species_id, updated_at, put_away_at | 作品。名前と配役。選んでいない役は NULL。持ち主が書き換える（下の「作品」）。`partner_species_id` は、マップの作品で、遊ぶ人に渡すなかま |
 | `work_stages` | work_id, position, stage_id | 作品の何番めに、どの面を遊ぶか。`position` は 0 から |
+| `work_maps` | work_id, position, map_id | 作品の何番めに、どのマップを歩くか。面の作品には、行が無い |
+| `work_saves` | user_id, work_id, place, x, y, updated_at | マップの作品の中で、いる場所。人ごと、作品ごとに 1 行。`place` は、何番めのマップか |
 
 ### スキン
 
@@ -171,6 +176,71 @@ retire されたスキンも、しまってある絵と面も、指していて�
 
 **持ち主が、書き換える。** 面やスキンと違って、書き換えて失われるのは、並べ方だけ。
 だから `created_at` ではなく `updated_at` を持ち、一覧は、あとから触ったものが先に並ぶ。
+
+**作品は、2 種類ある。面を並べたものと、マップを並べたもの**（[docs/05](05-roadmap.md) Step 20）。
+どちらの作品かは、列にしていない。`work_stages` に行があるか、`work_maps` に行があるかで分かる。
+1 つの作品に、両方は入らない。`@mba/core` の `WorkDesign` の並びは、判別共用体
+（`{ kind: "stages" }`・`{ kind: "maps" }`）で、書き換えるときは、2 つの表の行を、どちらも入れ直す。
+種類を変える書き換えも、同じ道を通る。
+
+### 作ったマップ・モンスター・技
+
+使う人が作ったものは、はじめからあるものと、同じ表に入る（`maps`・`species`・`moves`）。違うのは、
+`owner_id` があること。スキンと同じ形。表を分けなかったのは、読む側（歩く、草むらで出会う、バトル）が、
+どちらも同じように読むから。
+
+**読む口は、分けた。** はじめからあるマップを読む `maps.ts` は、持ち主のいない行だけを見て、作ったマップを読む
+`made-maps.ts` は、持ち主のいる行だけを見る。付属のゲームが、だれかの作ったマップに歩いて入ることは無く、
+作品に、付属のマップは並ばない。管理 API も、持ち主のいる行を見ない。一覧に出ず、書き換えも retire も 404。
+
+**マップは、書き換えない。面と同じ。** なおすと新しい行になり、古い行は、しまわれる（下の「しまう」）。
+`created_at` を持ち、`updated_at` は無い。はじめからあるマップの `created_at` は NULL。
+
+**作ったマップは、出口を 1 つまで持つ**（`exit_x`・`exit_y`。無ければ、両方 NULL）。行き先は、持たない。
+並べた順に、次のマップのはじまりへ出る。行き先を選ぶ出口（`map_exits`）は、はじめからある世界だけのもの。
+どのますが出入り口になるかは、並びから `@mba/core` の `waysOf()` が導く。保存しない。
+
+**モンスターと技は、書き換える。作品と同じ。** 名前と数と、指す先だけなので、書き換えて失われる絵が無い。
+`updated_at` を持つ。はじめからある行の `updated_at` は NULL。
+
+**指してよいのは、自分が作ったものと、はじめからあるものだけ。** マップの草むら、モンスターの技、作品のなかまの
+3 か所が、同じ関数を通る（`made-monsters.ts` の `firstNotOffered()`）。絵と面は、だれのものでも使えるが、
+書き換えない。モンスターと技は、書き換える。ほかの人のものを指せると、持ち主がつよさを変えたときに、
+指している人のゲームが、知らないうちに変わる。自分のものは、しまってあっても指せる。はじめからあるものは、
+retire されていれば、新しくは指せない。
+
+### 作品の中でいる場所と、なかま
+
+**いる場所は、人ごと、作品ごと**（`work_saves`）。付属のゲームの `saves` と同じ形で、主キーに作品が加わる。
+持つのは、「何番めのマップの、どこ」。マップの id ではないのは、同じマップを 2 回並べられるから。
+
+**行が無ければ、1 枚めのはじまり。** 作品を開くだけでは、行を作らない。書くのは、歩いて覚えるとき、
+出口を通るとき、負けたときの 3 つ。
+
+**並びが変わって、そこに立てなくなっていたら、読むときに戻す。** そのマップのはじまりへ。そのマップも無ければ、
+1 枚めのはじまりへ（`loadSave()` と同じ考え方）。行は、書き換えない。マップをなおしても、この行は書き換えない。
+指しているのは番号なので、古いマップにいた人は、そのまま、なおしたマップの同じ位置にいる。
+
+**なかまは、作品ごとに 1 体**（`owned_monsters.work_id`）。作品を最初に開いたときに渡す。経験値とダメージは、
+その作品の中だけのもの。`work_id` が NULL の行が、付属のゲームのモンスター。人と作品の組にユニークインデックスを
+張ってあり、1 つの作品で 2 体めは持てない。NULL 同士は重複と見なされないので、付属のゲームの行は縛らない。
+
+**どのなかまを渡すかは、作品が持つ**（`works.partner_species_id`）。NULL は、付属のゲームと同じ 1 体。
+作った人が選び直しても、もう始めた人のなかまは変わらない。渡したあとは、その人のもの。
+
+**バトルに、作品の列は無い。** どちらのゲームのバトルかは、たたかっているモンスターの `work_id` から読む。
+負けたときに戻す先も、そこから決まる。
+
+この Step で足した列と表。どれも、既にある行を書き換えずに済む形にした。
+
+| 足したもの | 既にある行は |
+|---|---|
+| `maps.owner_id`・`species.owner_id`・`moves.owner_id` | NULL。はじめからあるもの |
+| `maps.exit_x`・`exit_y`・`created_at`・`put_away_at` | NULL。出口は `map_exits` にあり、しまわれていない |
+| `species`・`moves` の `updated_at`・`put_away_at` | NULL |
+| `owned_monsters.work_id` と、人と作品のユニークインデックス | NULL。付属のゲームのモンスター。インデックスは掛からない |
+| `works.partner_species_id` | NULL。面の作品には、なかまがいない |
+| `work_maps`・`work_saves` | 行が無い。いままでの作品は、どれも面の作品 |
 
 ### モンスターとバトル
 
@@ -320,15 +390,15 @@ retire は提示をやめることで、持ち物には触れない。
 
 ### しまう
 
-**作った人が、自分のものを、一覧から下げる。** スキンと面と作品。`put_away_at` に時刻を入れ、戻すときは消す。
-判断は `apps/api/src/made.ts` に 1 箇所。
+**作った人が、自分のものを、一覧から下げる。** スキン・面・作品・マップ・モンスター・技の 6 つ
+（`@mba/core` の `MADE`）。`put_away_at` に時刻を入れ、戻すときは消す。判断は `apps/api/src/made.ts` に 1 箇所。
 
 **retire とは、別のもの。** 列も分けてあり、スキンは両方を持つ。
 
 | | retire（`retired_at`） | しまう（`put_away_at`） |
 |---|---|---|
 | だれが | 管理者 | 作った人だけ |
-| 何を | 種族・技・マップ・スキン | スキン・面・作品 |
+| 何を | はじめからある種族・技・マップと、スキン | 自分が作ったスキン・面・作品・マップ・モンスター・技 |
 | 指しているものは | 着ている人の見た目は、既定に戻る | 何も変わらない。着ている人は、着たまま |
 | 断ること | ある（`in_use`・`protected`・`depends_on_retired`） | 無い |
 
@@ -340,13 +410,19 @@ retire は提示をやめることで、持ち物には触れない。
 
 **すでにそうなっていれば、何も書かない。** しまってあるものを、もう一度しまっても、時刻は動かない。
 
-**なおすと、新しい行ができて、古い行は、しまわれる**（`apps/api/src/mending.ts`）。スキンと面。
+**なおすと、新しい行ができて、古い行は、しまわれる**（`apps/api/src/mending.ts`）。スキンと面とマップ。
 1 つのトランザクションで、次の順に書く。
 
 1. なおしたものを、新しい行として足す
 2. なおした人の作品のうち、古い行を指しているものを、新しい行に向け直す
-3. なおした人が着ていれば、見た目のレシピも向け直す（スキンだけ）
+3. なおした人が着ていれば、見た目のレシピも向け直す。なおした人のモンスターの絵も向け直す（スキンだけ）
 4. 古い行を、しまう
+
+**モンスターと技は、なおさない。書き換える**（`PUT`）。行は同じで、`updated_at` が動く。
+しまうのは、ほかと同じ。
+
+**しまったモンスターは、選ぶ一覧から消えるが、出ているマップには出続ける。** 渡している作品も、渡し続ける。
+しまった技も、覚えているモンスターは、使い続ける。しまったマップも、並べている作品で歩ける。
 
 **ほかの人の作品と見た目は、古い絵のまま。** 選んだのはその絵で、替えてよいかを、だれにも聞いていない。
 種族が使っている絵も、同じ。種族の絵を替えるのは、管理者。
@@ -364,12 +440,16 @@ retire されているスキンの名前は、残す。戻ることがあるか�
 
 - **管理 API の一覧は、retire 済みも返す**（`retired: true`）。見えなければ戻せない
 - **プレイヤー向けの一覧は返さない。** きがえのスキンの一覧（`GET /api/skins`）に、retire 済みは出ない。
-  しまってあるものも、出ない。面と作品の一覧も同じ。どれも、作った人が見ても同じで、
+  しまってあるものも、出ない。面と作品の一覧も、自分のマップの一覧（`GET /api/maps`）も、選べるモンスターと技の
+  一覧（`GET /api/species`・`GET /api/moves`）も同じ。どれも、作った人が見ても同じで、
   しまったものが出るのは `GET /api/made` だけ
 - **id を知っていれば、スキンの絵は取れる**（`GET /api/skins/:id` は変えていない）。外された種族のモンスターを
   描くのに要る。外すのは提示であって、絵そのものではない
 - **マップは逆で、外されたマップは `GET /api/maps/:id` でも 404。** 指しているのはセーブだけで、そのセーブは
   開始地点に戻るので、描く人がいない。プレイヤーの側がマップを読む関数（`findMap()`）が 1 つなので、そこで決めている
+- **作ったマップは、`GET /api/maps/:id` には無い**（404）。エディタが読むのは `GET /api/maps/:id/design`。
+  しまってあっても、id を知っていれば取れ、自分のものかどうかが付く（`mine`）。
+  遊ぶ人は、作品を通して読む（`POST /api/works/:id/play` の答えに、いまいるマップが入る）
 
 ## 型はどこに置くか
 
