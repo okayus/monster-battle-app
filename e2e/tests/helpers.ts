@@ -195,7 +195,11 @@ export async function closeAndOpen(page: Page): Promise<void> {
  * Holds every request of one kind to an address until the function that
  * comes back is called: for what a page does between asking and the answer.
  */
-export async function hold(page: Page, method: "GET" | "POST", url: string): Promise<() => void> {
+export async function hold(
+  page: Page,
+  method: "GET" | "POST" | "PUT",
+  url: string,
+): Promise<() => void> {
   let letThrough: () => void = () => undefined;
   const held = new Promise<void>((resolve) => {
     letThrough = resolve;

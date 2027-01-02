@@ -20,6 +20,7 @@ import {
   drawBars,
   drawLines,
   failOnPageErrors,
+  hold,
   playerOnTheMap,
   rows,
   wear,
@@ -233,6 +234,29 @@ test.describe("what the player wears", () => {
     await save(page);
     await wardrobe(page).getByLabel("着るスキン").selectOption(b);
     await expect(wardrobe(page).getByRole("status")).toHaveText("");
+  });
+
+  test("does not say a look is saved that was changed while it was on its way", async ({
+    page,
+    request,
+  }) => {
+    await openWardrobe(page);
+    const letThrough = await hold(page, "PUT", "**/api/appearance");
+    const button = wardrobe(page).getByRole("button", { name: /^(この見た目にする|保存中…)$/ });
+    await wardrobe(page).getByLabel("着るスキン").selectOption(a);
+    await button.click();
+    await expect(button).toHaveText("保存中…");
+    await wardrobe(page).getByLabel("着るスキン").selectOption(b);
+    letThrough();
+    // The answer is there once the button can be pressed again.
+    await expect(button).toHaveText("この見た目にする");
+    await expect(wardrobe(page).getByRole("status")).toHaveText("");
+    // What is worn is the look that was sent.
+    expect((await worn(request)).skinId).toBe(a);
+
+    // Chosen again, it is what was saved, and is said to be.
+    await wardrobe(page).getByLabel("着るスキン").selectOption(a);
+    await expect(wardrobe(page).getByRole("status")).toHaveText("保存した");
   });
 
   test("offers the colours the look is painted with, and no others", async ({ page, request }) => {
