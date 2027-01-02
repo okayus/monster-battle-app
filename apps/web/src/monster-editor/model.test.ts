@@ -231,6 +231,53 @@ describe("opening one of the player's own", () => {
   });
 });
 
+describe("the moves there are to choose, once they are known", () => {
+  const knowing = (...ids: string[]) =>
+    after(ready(), ...ids.map((moveId): ShapeEvent => ({ kind: "move_toggled", moveId })));
+
+  it("leave out of what the monster knows whatever is not among them, and say how many that is", () => {
+    // It knows "bite" to begin with, and is given two more.
+    const state = shaped(knowing("gone", "roll"), {
+      kind: "held_to",
+      offered: ["roll", "bump", "bite"],
+    });
+    expect(state.moveIds).toEqual(["bite", "roll"]);
+    expect(state.leftOut).toBe(1);
+    expect(toInput(state).moveIds).toEqual(["bite", "roll"]);
+  });
+
+  it("are the very state where every move it knows is among them", () => {
+    const state = knowing("roll");
+    expect(shaped(state, { kind: "held_to", offered: ["roll", "bump", "bite"] })).toBe(state);
+    const none = newMonster();
+    expect(shaped(none, { kind: "held_to", offered: [] })).toBe(none);
+  });
+
+  it("add to what was left out when the monster was opened", () => {
+    const opened = shaped(ready(), { kind: "opened", species: OWN, offered: ["bite", "roll"] });
+    expect(opened.leftOut).toBe(1);
+    const held = shaped(opened, { kind: "held_to", offered: ["roll"] });
+    expect(held.moveIds).toEqual(["roll"]);
+    expect(held.leftOut).toBe(2);
+  });
+
+  it("leave a monster that cannot be kept, where it knew nothing else", () => {
+    const state = shaped(ready(), { kind: "held_to", offered: ["bump"] });
+    expect(state.moveIds).toEqual([]);
+    expect(whyNotKept(state)).toBe("bad_move_count");
+  });
+
+  it("leave the monster the one it was, and the move in the small form as it is", () => {
+    const typing = after(
+      shaped(ready(), { kind: "opened", species: OWN, offered: ["bite", "gone", "roll"] }),
+      { kind: "move_named", name: "とっしん" },
+    );
+    const held = shaped(typing, { kind: "held_to", offered: ["bite"] });
+    expect(held.keeping).toBe(typing.keeping);
+    expect(held.move).toBe(typing.move);
+  });
+});
+
 describe("once it is kept", () => {
   it("is the monster of that id from here on", () => {
     const state = ready();

@@ -54,7 +54,7 @@ export interface Shaping {
   defense: number;
   /** The moves it knows, in the order they were chosen. */
   moveIds: readonly string[];
-  /** How many moves of a monster that was opened are not there to choose any more, and were left out. */
+  /** How many moves the monster knew are not there to choose any more, and were left out. */
   leftOut: number;
   move: MoveForm;
 }
@@ -91,6 +91,12 @@ export type ShapeEvent =
    * not among them is left out.
    */
   | { kind: "opened"; species: OfferedSpecies; offered: readonly string[] }
+  /**
+   * The moves there are to choose were read. The monster in hand may be older
+   * than that: given a move that was put away while another screen was
+   * looked at.
+   */
+  | { kind: "held_to"; offered: readonly string[] }
   /** What was in hand as this has been kept, under this id: from here on it is that monster that is changed. */
   | { kind: "kept"; saved: Keeping; id: string }
   | { kind: "started_anew" }
@@ -149,6 +155,11 @@ export function shaped(state: Shaping, event: ShapeEvent): Shaping {
         // The small form is another thing in hand, and stays.
         move: state.move,
       };
+    }
+    case "held_to": {
+      const moveIds = state.moveIds.filter((known) => event.offered.includes(known));
+      const gone = state.moveIds.length - moveIds.length;
+      return gone === 0 ? state : { ...state, moveIds, leftOut: state.leftOut + gone };
     }
     case "kept":
       return keptUnder(state, event.saved, event.id);

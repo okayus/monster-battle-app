@@ -62,7 +62,15 @@ export function MonsterEditor({
   dispatch: Dispatch<ShapeEvent>;
 }) {
   const [shelf] = useState(() => fetchShelf([]));
-  const [moves, setMoves] = useState(fetchMoves);
+  const [moves, setMoves] = useState(() => {
+    const asked = fetchMoves();
+    // The monster in hand may be older than this list: given a move that was
+    // put away while another screen was looked at.
+    void asked.then((all) => {
+      if (all.ok) dispatch({ kind: "held_to", offered: all.value.map((move) => move.id) });
+    });
+    return asked;
+  });
   const [monsters, setMonsters] = useState(fetchOffered);
   const [save, setSave] = useState<SaveState<ApiError>>({ kind: "idle" });
   const [moveSave, setMoveSave] = useState<SaveState<ApiError>>({ kind: "idle" });
@@ -193,7 +201,13 @@ export function MonsterEditor({
             </label>
             <button
               type="button"
-              disabled={whyMoveNotKept(state.move) !== null || moveSave.kind === "saving"}
+              // Not before the list is read: a move made earlier than that would be
+              // one the monster knows and the list has not, and be left out.
+              disabled={
+                whyMoveNotKept(state.move) !== null ||
+                moveSave.kind === "saving" ||
+                known === undefined
+              }
               onClick={() => void onKeepMove()}
             >
               {state.move.keeping.id === null ? "わざを作る" : "わざを書きかえる"}
@@ -383,8 +397,7 @@ function Moves({
       {moves.length === 0 && <p data-none>えらべるわざが、無い。下で作れる。</p>}
       {state.leftOut > 0 && (
         <p data-left-out>
-          開いたモンスターがおぼえていたわざのうち、{state.leftOut}{" "}
-          つは、いまは選べないので、はずした。
+          おぼえさせていたわざのうち、{state.leftOut} つは、いまは選べないので、はずした。
         </p>
       )}
       <p>1 つから {SPECIES_LIMITS.maxMoves} つまで、おぼえさせられる。</p>
