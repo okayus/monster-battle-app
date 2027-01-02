@@ -14,12 +14,22 @@ import { useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 
 import { MADE } from "@mba/core";
-import type { KeptStage, KeptWork, Made, MadeThing, MadeThings } from "@mba/core";
+import type {
+  KeptStage,
+  KeptWork,
+  Made,
+  MadeThing,
+  MadeThings,
+  OfferedMove,
+  OfferedSpecies,
+} from "@mba/core";
 import type { Skin } from "@mba/sprite";
 import { Sprite } from "@mba/sprite-react";
 
 import {
   fetchMade,
+  fetchMoves,
+  fetchOffered,
   fetchSkin,
   fetchSkinSource,
   fetchStage,
@@ -31,11 +41,14 @@ import { Loaded, useSettled } from "../loaded.js";
 import { hrefs } from "../route.js";
 import { apart, whenKept, withPutAway } from "./model.js";
 
-/** Where each of the three is opened to be mended. Each goes to its editor. */
+/** Where each is opened to be mended. Each goes to its editor. */
 export interface Openers {
   onSkin: (id: string, skin: Skin, mine: boolean) => void;
   onStage: (stage: KeptStage) => void;
   onWork: (work: KeptWork) => void;
+  /** With the moves there are to choose: a monster is opened with those of its moves that are among them. */
+  onMonster: (species: OfferedSpecies, moves: readonly OfferedMove[]) => void;
+  onMove: (move: OfferedMove) => void;
 }
 
 export function MadeScreen(openers: Openers) {
@@ -89,12 +102,28 @@ const KINDS: Record<Made, { title: string; none: ReactNode }> = {
       </>
     ),
   },
-  species: { title: "モンスター", none: <>まだ、作ったモンスターが無い。</> },
-  moves: { title: "わざ", none: <>まだ、作ったわざが無い。</> },
+  species: {
+    title: "モンスター",
+    none: (
+      <>
+        まだ、作ったモンスターが無い。モンスターは、
+        <a href={hrefs.monsterEditor}>モンスターエディタ</a>で作れる。
+      </>
+    ),
+  },
+  moves: {
+    title: "わざ",
+    none: (
+      <>
+        まだ、作ったわざが無い。わざは、<a href={hrefs.monsterEditor}>モンスターエディタ</a>
+        で作れる。
+      </>
+    ),
+  },
 };
 
-/** The kinds there is an editor to open one in. */
-const MENDED: readonly Made[] = ["skins", "stages", "works"];
+/** The answer to a list that does not have what it was asked for: it is gone from it since the page was opened. */
+const GONE: ApiError = { kind: "not_found" };
 
 /** What could not be done, and why. */
 interface Failure {
@@ -108,7 +137,14 @@ const FAILED: Record<Failure["doing"], string> = {
   bringing_out: "戻せなかった",
 };
 
-function Things({ first, onSkin, onStage, onWork }: Openers & { first: MadeThings }) {
+function Things({
+  first,
+  onSkin,
+  onStage,
+  onWork,
+  onMonster,
+  onMove,
+}: Openers & { first: MadeThings }) {
   const [made, setMade] = useState(first);
   const [failure, setFailure] = useState<Failure | null>(null);
   // What is a day ago is told from when the page was opened.
@@ -125,8 +161,21 @@ function Things({ first, onSkin, onStage, onWork }: Openers & { first: MadeThing
       const stage = await fetchStage(id);
       return stage.ok ? onStage(stage.value) : failed(stage.error);
     }
-    const work = await fetchWork(id);
-    return work.ok ? onWork(work.value) : failed(work.error);
+    if (what === "works") {
+      const work = await fetchWork(id);
+      return work.ok ? onWork(work.value) : failed(work.error);
+    }
+    // A monster and a move are not read one at a time. Each is on the list it is chosen from.
+    const moves = await fetchMoves();
+    if (!moves.ok) return failed(moves.error);
+    if (what === "moves") {
+      const move = moves.value.find((each) => each.id === id);
+      return move === undefined ? failed(GONE) : onMove(move);
+    }
+    const monsters = await fetchOffered();
+    if (!monsters.ok) return failed(monsters.error);
+    const monster = monsters.value.find((each) => each.id === id);
+    return monster === undefined ? failed(GONE) : onMonster(monster, moves.value);
   };
 
   const move = async (what: Made, id: string, putAway: boolean) => {
@@ -236,11 +285,9 @@ function Thing({
             </button>
           ) : (
             <>
-              {MENDED.includes(what) && (
-                <button type="button" onClick={onOpen}>
-                  なおす
-                </button>
-              )}
+              <button type="button" onClick={onOpen}>
+                なおす
+              </button>
               <button type="button" onClick={() => onMove(true)}>
                 しまう
               </button>
@@ -252,7 +299,7 @@ function Thing({
   );
 }
 
-/** A stage and a work are played at an address of their own. A drawing is looked at right here. */
+/** A stage and a work are played at an address of their own. A drawing is looked at right here, and the rest has a name. */
 function Name({ what, id, name }: { what: Made; id: string; name: string }) {
   if (what === "stages") return <a href={hrefs.stageOf(id)}>{name}</a>;
   if (what === "works") return <a href={hrefs.work(id)}>{name}</a>;

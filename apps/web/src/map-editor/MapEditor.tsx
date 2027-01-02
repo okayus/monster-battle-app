@@ -385,10 +385,16 @@ function Meetings({
                 ))}
               </select>
             </label>
+            {/* Outside the label: the choice is called what the monster is called, and no more. */}
+            {each.mine && <small data-mine>自分で作った</small>}
           </li>
         ))}
       </ul>
       {offered.length === 0 && <p data-none>選べるモンスターが、いない。</p>}
+      <p>
+        モンスターは、<a href={hrefs.monsterEditor}>モンスターエディタ</a>
+        で作って保存すると、ここに出る。
+      </p>
       {grassIsEmpty(state) && (
         <p data-empty-grass>だれも選んでいないので、草むらを調べても、なにも出ない。</p>
       )}

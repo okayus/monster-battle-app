@@ -1,6 +1,7 @@
 /**
  * The work editor: what a work is called, who is drawn in what, and which
- * stages are played, or which maps are walked through, in what order.
+ * stages are played, or which maps are walked through, in what order, and
+ * with which monster.
  *
  * The state lives in the caller, and everything done to it is `arranged` in
  * `model.ts`. This file asks for what there is to choose from, once, when it
@@ -16,12 +17,12 @@ import { useMemo, useState } from "react";
 import type { CSSProperties, Dispatch, ReactNode } from "react";
 
 import { CAST_ROLES, SAMPLE_STAGE_ID, WORK_KINDS, WORK_LIMITS } from "@mba/core";
-import type { CastRole, TalkSpeaker, WorkKind } from "@mba/core";
+import type { CastRole, OfferedSpecies, TalkSpeaker, WorkKind } from "@mba/core";
 import type { PaletteEntry, RenderableSkin } from "@mba/sprite";
 import { Sprite } from "@mba/sprite-react";
 
 import { AskedTwice } from "../AskedTwice.js";
-import { fetchOwnMaps, fetchStages, keepWork } from "../api.js";
+import { fetchOffered, fetchOwnMaps, fetchStages, keepWork } from "../api.js";
 import type { ApiError } from "../api.js";
 import { called, nameOf } from "../listed.js";
 import { Loaded } from "../loaded.js";
@@ -30,6 +31,7 @@ import type { Shelf } from "../look/load.js";
 import { UNLISTED } from "../look/model.js";
 import { SkinShelf } from "../look/SkinShelf.js";
 import { NotKept } from "../NotKept.js";
+import { Portrait } from "../Portrait.js";
 import { hrefs } from "../route.js";
 import { startCast, usePictures } from "../stage/cast.js";
 import type { Cast, Pictures } from "../stage/cast.js";
@@ -67,6 +69,7 @@ export function WorkEditor({
   const [usual] = useState(() => startCast());
   const [stages] = useState(fetchStages);
   const [maps] = useState(fetchOwnMaps);
+  const [offered] = useState(fetchOffered);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const blocked = whyNotKept(state);
 
@@ -161,37 +164,49 @@ export function WorkEditor({
           </Loaded>
         </section>
       ) : (
-        <section aria-label="ならべるマップ">
-          <h3>ならべるマップ</h3>
-          <Order
-            names={state.maps.map((map) => map.name)}
-            max={WORK_LIMITS.maxMaps}
-            of="map"
-            onMove={(at, by) => dispatch({ kind: "map_moved", at, by })}
-            onRemove={(at) => dispatch({ kind: "map_removed", at })}
-          />
-          <Loaded
-            from={maps}
-            waiting={<p>読み込み中…</p>}
-            failed={(error) => <p role="alert">マップを読み込めなかった（{error.kind}）</p>}
-          >
-            {(own) => (
-              <Addable
-                of="map"
-                items={own.map((map) => ({ ...map, label: map.name }))}
-                room={canAddMap(state)}
-                onAdd={(map) => dispatch({ kind: "map_added", map })}
-              >
-                マップは、<a href={hrefs.mapEditor}>マップエディタ</a>
-                で作って保存すると、ここに出る。入れられるのは、自分で作ったマップだけ。
-              </Addable>
-            )}
-          </Loaded>
-          <p>
-            1
-            ばんめのマップから歩きはじめる。出口に乗ると、つぎのマップへ進む。さいごのマップの出口が、ゴール。
-          </p>
-        </section>
+        <>
+          <section aria-label="ならべるマップ">
+            <h3>ならべるマップ</h3>
+            <Order
+              names={state.maps.map((map) => map.name)}
+              max={WORK_LIMITS.maxMaps}
+              of="map"
+              onMove={(at, by) => dispatch({ kind: "map_moved", at, by })}
+              onRemove={(at) => dispatch({ kind: "map_removed", at })}
+            />
+            <Loaded
+              from={maps}
+              waiting={<p>読み込み中…</p>}
+              failed={(error) => <p role="alert">マップを読み込めなかった（{error.kind}）</p>}
+            >
+              {(own) => (
+                <Addable
+                  of="map"
+                  items={own.map((map) => ({ ...map, label: map.name }))}
+                  room={canAddMap(state)}
+                  onAdd={(map) => dispatch({ kind: "map_added", map })}
+                >
+                  マップは、<a href={hrefs.mapEditor}>マップエディタ</a>
+                  で作って保存すると、ここに出る。入れられるのは、自分で作ったマップだけ。
+                </Addable>
+              )}
+            </Loaded>
+            <p>
+              1
+              ばんめのマップから歩きはじめる。出口に乗ると、つぎのマップへ進む。さいごのマップの出口が、ゴール。
+            </p>
+          </section>
+          <section aria-label="さいしょのなかま">
+            <h3>さいしょのなかま</h3>
+            <Loaded
+              from={offered}
+              waiting={<p>読み込み中…</p>}
+              failed={(error) => <p role="alert">モンスターを読み込めなかった（{error.kind}）</p>}
+            >
+              {(all) => <Partner state={state} dispatch={dispatch} offered={all} />}
+            </Loaded>
+          </section>
+        </>
       )}
 
       <div style={row}>
@@ -223,6 +238,78 @@ export function WorkEditor({
 }
 
 // ---------------------------------------------------------------------------
+
+/** What the choice is kept as in the page while nobody is chosen. No id is empty. */
+const NOBODY = "";
+
+/** What a monster is called that was chosen, and that is not on the list any more. */
+const UNLISTED_MONSTER = "いまは一覧に無いモンスター";
+
+/**
+ * The monster whoever plays the work is given: one of the player's own, one
+ * that comes with the game, or the one everybody begins the game with.
+ *
+ * One that was chosen stays chosen where it is on no list any more, as a
+ * picture of the cast does. The server says whether the work may go on
+ * having it: one of the player's own that was put away, it may.
+ */
+function Partner({
+  state: { partnerId },
+  dispatch,
+  offered,
+}: {
+  state: Arranging;
+  dispatch: Dispatch<ArrangeEvent>;
+  offered: readonly OfferedSpecies[];
+}) {
+  const chosen = offered.find((each) => each.id === partnerId);
+  const unlisted = partnerId !== null && chosen === undefined;
+  return (
+    <>
+      <div style={row}>
+        {chosen !== undefined && (
+          <span data-partner>
+            <Portrait key={chosen.skinId} skinId={chosen.skinId} size="4rem" />
+          </span>
+        )}
+        <label style={choice}>
+          遊ぶ人がもらうモンスター{" "}
+          <select
+            style={choice}
+            value={partnerId ?? NOBODY}
+            onChange={(event) => {
+              const picked = event.target.value;
+              dispatch({ kind: "partner_picked", speciesId: picked === NOBODY ? null : picked });
+            }}
+          >
+            <option value={NOBODY}>えらばない（はじめのモンスター）</option>
+            {unlisted && <option value={partnerId}>{UNLISTED_MONSTER}</option>}
+            {/* What a monster is called is the text of its choice, and nothing else of it. */}
+            {offered.map((each) => (
+              <option key={each.id} value={each.id}>
+                {each.mine ? `${each.name}（自分で作った）` : each.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {unlisted && (
+        <p data-partner-unlisted>
+          えらんであるモンスターは、いまは一覧に無い。保存できないときは、えらび直す。
+        </p>
+      )}
+      <p>
+        このさくひんを、はじめて遊ぶ人がもらう。もう遊びはじめた人のモンスターは、変わらない。モンスターは、
+        <a href={hrefs.monsterEditor}>モンスターエディタ</a>で作れる。
+      </p>
+    </>
+  );
+}
+
+// A choice is as wide as the longest name in it, and a name may be wider than
+// the window. Neither the choice nor what it is labelled with is wider than
+// the row they are in.
+const choice: CSSProperties = { maxWidth: "100%" };
 
 /** What each kind of work is, on the button that picks it and under the two. */
 const KINDS: Record<WorkKind, { pick: string; about: string }> = {

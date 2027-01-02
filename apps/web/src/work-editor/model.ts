@@ -12,6 +12,7 @@
  * A work is of stages or of maps, and the editor has a list of each. Only
  * the one of its kind is sent. The other is kept here while the work is in
  * hand, so that somebody who changes their mind, and back, has lost nothing.
+ * The monster whoever plays a work of maps is given is kept in the same way.
  */
 
 import { CAST_ROLES, TALK_SPEAKERS, WORK_KINDS, WORK_LIMITS, checkWork } from "@mba/core";
@@ -45,6 +46,12 @@ export interface Arranging {
   stages: readonly StageSummary[];
   /** In the order they lie, from the one a player begins on. */
   maps: readonly MapSummary[];
+  /**
+   * The monster whoever plays a work of maps is given, by its id, or null for
+   * the one everybody begins the game with. It stays as it was chosen where
+   * it is on no list any more, as a picture of the cast does.
+   */
+  partnerId: string | null;
 }
 
 /** A work to begin from: with a name, as a new stage has one, and nothing chosen. */
@@ -57,6 +64,7 @@ export function newWork(): Arranging {
     kind: "stages",
     stages: [],
     maps: [],
+    partnerId: null,
   };
 }
 
@@ -75,6 +83,8 @@ export type ArrangeEvent =
   /** A map changed places with the one before it or after it. */
   | { kind: "map_moved"; at: number; by: -1 | 1 }
   | { kind: "map_removed"; at: number }
+  /** A monster was chosen for whoever plays, or null for the one everybody begins with. */
+  | { kind: "partner_picked"; speciesId: string | null }
   /** A drawing or a stage was mended: the new one is under another id, and may have another name. */
   | { kind: "mended"; what: "skins" | "stages"; from: string; to: string; name: string }
   /** What was in hand as this has been kept, under this id: from here on it is that work that is changed. */
@@ -172,6 +182,8 @@ export function arranged(state: Arranging, event: ArrangeEvent): Arranging {
       const maps = without(state.maps, event.at);
       return maps === state.maps ? state : { ...state, maps };
     }
+    case "partner_picked":
+      return state.partnerId === event.speciesId ? state : { ...state, partnerId: event.speciesId };
     case "mended":
       return mended(state, event);
     case "kept":
@@ -186,6 +198,7 @@ export function arranged(state: Arranging, event: ArrangeEvent): Arranging {
         kind: places.kind,
         stages: places.kind === "stages" ? places.stages : [],
         maps: places.kind === "maps" ? places.maps : [],
+        partnerId: places.kind === "maps" ? (places.partnerId ?? null) : null,
       };
     }
     case "started_anew":
@@ -201,12 +214,15 @@ export function arranged(state: Arranging, event: ArrangeEvent): Arranging {
  * is no enemy to draw and nobody who talks, and what was chosen for them
  * while the work was one of stages stays here, in the editor.
  */
-export function toDesign({ name, skins, names, kind, stages, maps }: Arranging): WorkDesign {
+export function toDesign(state: Arranging): WorkDesign {
+  const { name, skins, names, kind, stages, maps, partnerId } = state;
   if (kind === "maps") {
+    const mapIds = maps.map((map) => map.id);
     return {
       name: name.trim(),
       cast: { skins: { me: skins.me }, names: {} },
-      places: { kind, mapIds: maps.map((map) => map.id) },
+      // Nobody chosen is said by leaving it out.
+      places: partnerId === null ? { kind, mapIds } : { kind, mapIds, partnerId },
     };
   }
   const called = (who: TalkSpeaker): string | undefined => names[who].trim() || undefined;
@@ -228,8 +244,18 @@ export function whyNotKept(state: Arranging): WorkError["kind"] | null {
 // ---------------------------------------------------------------------------
 
 /** The editor as text: all there is in it, and which work is being changed. */
-function toDraft({ keeping, name, skins, names, kind, stages, maps }: Arranging): string {
-  return JSON.stringify({ changing: keeping.id, name, skins, names, kind, stages, maps });
+function toDraft(state: Arranging): string {
+  const { keeping, name, skins, names, kind, stages, maps, partnerId } = state;
+  return JSON.stringify({
+    changing: keeping.id,
+    name,
+    skins,
+    names,
+    kind,
+    stages,
+    maps,
+    partnerId,
+  });
 }
 
 /** What a list says of a stage, or of a map: the two are the same two things. */
@@ -248,7 +274,8 @@ function summaryIn(value: unknown): StageSummary | null {
  * chosen a minute ago. The rest goes through what takes it from the screen.
  *
  * What was written out before a work could be of maps says nothing of maps,
- * and is a work of stages.
+ * and is a work of stages. What was written out before a work could give a
+ * monster says nothing of one, and gives the one everybody begins with.
  */
 function fromDraft(text: string): Arranging | null {
   const kept = recordIn(text);
@@ -270,6 +297,7 @@ function fromDraft(text: string): Arranging | null {
   }
   for (const stage of stages) state = arranged(state, { kind: "stage_added", stage });
   for (const map of maps) state = arranged(state, { kind: "map_added", map });
+  state = arranged(state, { kind: "partner_picked", speciesId: idIn(kept.partnerId) });
   return arranged(state, { kind: "kind_picked", of: oneOf(WORK_KINDS, kept.kind) ?? "stages" });
 }
 

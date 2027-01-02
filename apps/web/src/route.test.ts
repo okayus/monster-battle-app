@@ -181,6 +181,20 @@ describe("parseRoute", () => {
     expect(parseRoute(hash)).toEqual({ screen: "map" });
   });
 
+  it("shows the monster editor", () => {
+    expect(parseRoute("#/monster-editor")).toEqual({ screen: "monsterEditor" });
+    // The monsters the player owns are at an address that begins the same.
+    expect(parseRoute("#/monsters")).toEqual({ screen: "monsters" });
+  });
+
+  it.each([
+    ["a longer path that starts the same way", "#/monster-editor/abc"],
+    ["a longer word that starts the same way", "#/monster-editors"],
+    ["a shorter word", "#/monster"],
+  ])("does not take %s for the monster editor", (_label, hash) => {
+    expect(parseRoute(hash)).toEqual({ screen: "map" });
+  });
+
   it("round-trips every link the app can produce", () => {
     expect(parseRoute(hrefs.map)).toEqual({ screen: "map" });
     expect(parseRoute(hrefs.monsters)).toEqual({ screen: "monsters" });
@@ -203,5 +217,6 @@ describe("parseRoute", () => {
       workId: "abc-123",
     });
     expect(parseRoute(hrefs.mapEditor)).toEqual({ screen: "mapEditor" });
+    expect(parseRoute(hrefs.monsterEditor)).toEqual({ screen: "monsterEditor" });
   });
 });

@@ -24,10 +24,13 @@ import type {
   MapDesign,
   MapSummary,
   MonsterView,
+  MoveInput,
+  OfferedMove,
   OfferedSpecies,
   People,
   Result,
   SaveData,
+  SpeciesInput,
   StageDesign,
   TurnOutcome,
   WearableSkin,
@@ -215,9 +218,46 @@ export function keepMap(map: MapDesign): Promise<Result<{ id: string }, ApiError
   });
 }
 
-/** The monsters there are to put in the grass of a map. */
+/**
+ * The monsters there are to put in the grass of a map, and to give to whoever
+ * plays a work: the player's own first, and then the ones that come with the
+ * game.
+ */
 export function fetchOffered(): Promise<Result<OfferedSpecies[], ApiError>> {
   return request("/api/species");
+}
+
+/**
+ * Keeps a monster that was made, and returns the id it is kept under: as a
+ * new one, or in place of the one that has the id it is given. The server
+ * refuses to replace anybody else's, and the ones that come with the game.
+ */
+export function keepSpecies(
+  id: string | null,
+  species: SpeciesInput,
+): Promise<Result<{ id: string }, ApiError>> {
+  return request(id === null ? "/api/species" : `/api/species/${encodeURIComponent(id)}`, {
+    method: id === null ? "POST" : "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(species),
+  });
+}
+
+/** The moves there are to give a monster: the player's own first, and then the ones that come with the game. */
+export function fetchMoves(): Promise<Result<OfferedMove[], ApiError>> {
+  return request("/api/moves");
+}
+
+/** Keeps a move that was made, as `keepSpecies` keeps a monster. */
+export function keepMove(
+  id: string | null,
+  move: MoveInput,
+): Promise<Result<{ id: string }, ApiError>> {
+  return request(id === null ? "/api/moves" : `/api/moves/${encodeURIComponent(id)}`, {
+    method: id === null ? "POST" : "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(move),
+  });
 }
 
 /** Every stage there is, by name: what there is to play. The squares are fetched one stage at a time. */

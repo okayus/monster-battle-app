@@ -428,6 +428,88 @@ describe("a work of maps", () => {
     });
   });
 
+  describe("the monster whoever plays it is given", () => {
+    const pick = (speciesId: string | null): ArrangeEvent => ({
+      kind: "partner_picked",
+      speciesId,
+    });
+    const MAP_IDS = [FIELD.id, CAVE.id, LAKE.id];
+    const CHOSEN = arranged(WALKED, pick("species-7"));
+
+    it("is nobody's choice in a new work, and nothing is sent of it then", () => {
+      expect(newWork().partnerId).toBeNull();
+      expect(toDesign(WALKED).places).toEqual({ kind: "maps", mapIds: MAP_IDS });
+      expect(toDesign(WALKED).places).not.toHaveProperty("partnerId");
+    });
+
+    it("is sent by its id once one is picked, and not once none is again", () => {
+      expect(CHOSEN.partnerId).toBe("species-7");
+      expect(toDesign(CHOSEN).places).toEqual({
+        kind: "maps",
+        mapIds: MAP_IDS,
+        partnerId: "species-7",
+      });
+      expect(toDesign(arranged(CHOSEN, pick("moss"))).places).toMatchObject({ partnerId: "moss" });
+      expect(toDesign(arranged(CHOSEN, pick(null))).places).not.toHaveProperty("partnerId");
+    });
+
+    it("is the very state when the one that is picked is the one it has", () => {
+      expect(arranged(CHOSEN, pick("species-7"))).toBe(CHOSEN);
+      expect(arranged(WALKED, pick(null))).toBe(WALKED);
+    });
+
+    it("is not sent with a work of stages, and is there again when the work is one of maps again", () => {
+      const staged = arranged(CHOSEN, OF_STAGES);
+      expect(toDesign(staged).places).toEqual({
+        kind: "stages",
+        stageIds: [HILL.id, RIVER.id, TOWN.id],
+      });
+      expect(toDesign(arranged(staged, OF_MAPS)).places).toMatchObject({ partnerId: "species-7" });
+    });
+
+    it("is opened as it was kept, and is nobody's choice once a work without one is opened", () => {
+      const kept: KeptWork = {
+        id: "work-7",
+        name: "もりのぼうけん",
+        mine: true,
+        cast: { skins: {}, names: {} },
+        places: { kind: "maps", maps: [CAVE], partnerId: "species-9" },
+      };
+      const state = arranged(CHOSEN, { kind: "opened", work: kept });
+      expect(state.partnerId).toBe("species-9");
+      expect(toDesign(state).places).toEqual({
+        kind: "maps",
+        mapIds: [CAVE.id],
+        partnerId: "species-9",
+      });
+
+      const plain: KeptWork = { ...kept, places: { kind: "maps", maps: [CAVE] } };
+      expect(arranged(state, { kind: "opened", work: plain }).partnerId).toBeNull();
+      expect(arranged(state, { kind: "opened", work: KEPT }).partnerId).toBeNull();
+      expect(arranged(state, { kind: "started_anew" }).partnerId).toBeNull();
+    });
+
+    it("is kept while the page is closed", () => {
+      const { toDraft, fromDraft } = WORK_DRAFT;
+      expect(fromDraft(toDraft(CHOSEN) ?? "")).toEqual(CHOSEN);
+      // Whichever kind the work is of by then.
+      const staged = arranged(CHOSEN, OF_STAGES);
+      expect(fromDraft(toDraft(staged) ?? "")).toEqual(staged);
+    });
+
+    it.each<[string, unknown]>([
+      ["nothing of it, as before a work could give one", undefined],
+      ["that none was chosen", null],
+      ["a number", 7],
+      ["an address", "../species"],
+      ["a monster, and not its id", { id: "species-7" }],
+    ])("is nobody's choice where the text kept says %s", (_what, partnerId) => {
+      const { toDraft, fromDraft } = WORK_DRAFT;
+      const text = JSON.stringify({ ...JSON.parse(toDraft(CHOSEN) ?? ""), partnerId });
+      expect(fromDraft(text)).toEqual(WALKED);
+    });
+  });
+
   describe("kept while the page is closed", () => {
     const { toDraft, fromDraft } = WORK_DRAFT;
     const written = (over: Record<string, unknown>): string =>

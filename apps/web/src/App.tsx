@@ -6,13 +6,14 @@
  *   settings — account / preferences, and the entry point to the skin editor
  *   editor   — the dot-art editor that produces a skin
  *
- * Twelve slices are wired up so far: the map you can walk on, battles against
- * what lives in the grass, the monsters you own, a stage you run and jump
- * through and the editor that makes one, the editor that paints a map, the
- * two editors that produce a skin — one paints dots, one draws lines —
- * choosing what to wear, the works that drawings are put together into with
- * stages or with maps, the list of all that was made, and who plays. See
- * docs/05-roadmap.md for the order they were built in.
+ * Thirteen slices are wired up so far: the map you can walk on, battles
+ * against what lives in the grass, the monsters you own, a stage you run and
+ * jump through and the editor that makes one, the editor that paints a map,
+ * the editor that makes a monster and its moves, the two editors that produce
+ * a skin — one paints dots, one draws lines — choosing what to wear, the
+ * works that drawings are put together into with stages or with maps, the
+ * list of all that was made, and who plays. See docs/05-roadmap.md for the
+ * order they were built in.
  *
  * The screens themselves are in Screens.tsx. This is what is around them, and
  * what comes before them: knowing who plays.
@@ -62,6 +63,9 @@ const page: CSSProperties = {
   fontFamily: "ui-monospace, monospace",
   padding: "2rem",
   lineHeight: 1.8,
+  // What somebody called a thing may be long, with nowhere in it to break a
+  // line. It is broken where the line ends, and the page is no wider for it.
+  overflowWrap: "anywhere",
 };
 
 /** Onto another line where the window is narrow, and a name of a screen is never broken in two. */
@@ -151,6 +155,12 @@ function Nav({
       </a>
       <a href={hrefs.mapEditor} aria-current={route.screen === "mapEditor" ? "page" : undefined}>
         マップエディタ
+      </a>
+      <a
+        href={hrefs.monsterEditor}
+        aria-current={route.screen === "monsterEditor" ? "page" : undefined}
+      >
+        モンスターエディタ
       </a>
       <a href={hrefs.look} aria-current={route.screen === "look" ? "page" : undefined}>
         きがえ
