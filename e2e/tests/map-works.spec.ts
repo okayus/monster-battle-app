@@ -15,7 +15,6 @@
  */
 
 import { expect, test } from "@playwright/test";
-import type { Locator, Page } from "@playwright/test";
 
 import {
   DEFAULT_LOOK,
@@ -30,9 +29,11 @@ import {
 } from "./helpers.js";
 import {
   addingMap,
+  battle,
   cleared,
   expectIn,
   expectKept,
+  fight,
   kindOf,
   makeMap,
   makeMapWork,
@@ -40,6 +41,7 @@ import {
   partner,
   play,
   retireWilds,
+  search,
   standIn,
   travelIn,
   walkIn,
@@ -84,27 +86,6 @@ const CAVE_GRASS = { x: 2, y: 1 };
 
 let field = "";
 let cave = "";
-
-function battle(page: Page): Locator {
-  return page.getByRole("region", { name: "バトル" });
-}
-
-/** The button that looks for a monster in the grass the player stands in. */
-function search(page: Page): Locator {
-  return work(page).getByRole("button", { name: "草むらを調べる" });
-}
-
-/** Uses the first move until the battle is over, and says how it ended. */
-async function fight(page: Page): Promise<string> {
-  const moves = battle(page).getByRole("group", { name: "技" }).getByRole("button");
-  const over = battle(page).getByText(/^(勝った！|負けてしまった…)/);
-  // Every hit does at least 1, so this is more turns than these battles take.
-  for (let turn = 0; turn < 40 && (await over.count()) === 0; turn++) {
-    await moves.first().click();
-    await expect(moves.first().or(over).first()).toBeEnabled();
-  }
-  return (await over.textContent()) ?? "";
-}
 
 test.beforeAll(async ({ request }) => {
   field = await makeMap(request, FIELD, FIELD_ROWS);
@@ -185,7 +166,9 @@ test.describe("a work of maps", () => {
     await expect(whichMap(page)).toHaveText(`1／2 ${FIELD}`);
     await expectIn(page, 0, 0, WIDE);
 
+    // Its maker chose none, so it is the kind everybody begins the game with.
     const mine = partner(page);
+    await expect(mine.getByText("モリダマ", { exact: true })).toBeVisible();
     await expect(mine.locator("[data-level]")).toHaveText("Lv 1");
     const health = mine.getByRole("progressbar", { name: "なかまの HP" });
     await expect(health).toHaveAttribute("value", (await health.getAttribute("max")) ?? "");
@@ -271,7 +254,8 @@ test.describe("a work of maps", () => {
     const barsFrom = (row: number) => Object.fromEntries(SLOTS.map((slot, i) => [slot, row + i]));
     await wear(request, { skinId: dressed, parts: {}, colours: [] });
     try {
-      await openWork(page, await makeMapWork(request, `えのあるさくひん-${RUN}`, [field], drawn));
+      const shown = await makeMapWork(request, `えのあるさくひん-${RUN}`, [field], { me: drawn });
+      await openWork(page, shown);
       await expect.poll(() => rows(work(page).locator("[data-player]"))).toEqual(barsFrom(2));
 
       await openWork(page, await makeMapWork(request, `えのないさくひん-${RUN}`, [field]));

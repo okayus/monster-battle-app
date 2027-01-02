@@ -1,11 +1,12 @@
 /**
- * What a player made, afterwards: a drawing and a stage are mended, and
- * what is not wanted any more is put away.
+ * What a player made, afterwards: a drawing and a stage are mended, a
+ * monster and a move are opened to be written over, and what is not wanted
+ * any more is put away.
  *
  * What a mend writes down is for the tests of the API to say, and so is who
  * may. These go through the screens: that saving over a drawing changes the
- * works it is in and what is worn, that an editor knows which one it has in
- * hand, and that nothing that is put away is lost.
+ * works and the monsters it is in and what is worn, that an editor knows
+ * which one it has in hand, and that nothing that is put away is lost.
  *
  * Everybody in this run is one player, so the list of what they made has
  * what the tests before made too. Everything here is found by its name.
@@ -27,6 +28,33 @@ import {
   worn,
 } from "./helpers.js";
 import type { PaletteEntry, Spot } from "./helpers.js";
+import {
+  battle,
+  makeMap,
+  makeMapWork,
+  meeting,
+  partner,
+  play,
+  search,
+  standIn,
+} from "./map-helpers.js";
+import {
+  drawing,
+  keepMonster,
+  keptMonster,
+  keptSaid,
+  knows,
+  makeMonster,
+  makeMove,
+  monsterEditor,
+  monsterName,
+  monstersCalled,
+  moveForm,
+  moveNamed,
+  movesCalled,
+  openMonsterEditor,
+  stat,
+} from "./monster-helpers.js";
 import { stage } from "./stage-helpers.js";
 import {
   castOf,
@@ -71,7 +99,7 @@ const HIGHER: Spot[] = [
 /** The list of what a player made, for one who made nothing: as the server says it. */
 const NOTHING_MADE = { skins: [], stages: [], works: [], species: [], moves: [] };
 
-type Kind = "絵" | "ステージ" | "さくひん";
+type Kind = "絵" | "ステージ" | "さくひん" | "モンスター" | "わざ";
 
 function made(page: Page): Locator {
   return page.getByRole("region", { name: "つくったもの" });
@@ -174,6 +202,41 @@ test.describe("mending a drawing", () => {
     await putAway(page, "絵").locator("summary").click();
     await expect(things(page, "絵", name)).toHaveCount(2);
     await expect(things(page, "絵", name).last().locator("svg path")).toHaveCount(1);
+  });
+
+  test("changes it in the monsters its maker made, and in the one that is in the making", async ({
+    page,
+    request,
+  }) => {
+    const [name, monster] = [`かいじゅうのえ-${RUN}`, `えのかわるこ-${RUN}`];
+    const old = await drawStrokes(request, name, INK, "creature");
+    const id = await makeMonster(request, monster, { skinId: old });
+    const goTo = (link: string) =>
+      page.getByRole("navigation").getByRole("link", { name: link, exact: true }).click();
+
+    await openMonsterEditor(page);
+    await keptMonster(page, monster)
+      .getByRole("button", { name: /ばんめをなおす$/ })
+      .click();
+    await expect(drawing(page).locator("[data-portrait] svg path")).toHaveCount(1);
+
+    // From here on the page is not loaded again: the monster stays in the editor.
+    await goTo("つくったもの");
+    await things(page, "絵", name).getByRole("button", { name: "なおす" }).click();
+    await drawHigher(page);
+    await saveDrawing(page);
+    const next = await nextId(page, "pen", old);
+
+    await goTo("モンスターエディタ");
+    await expect(which(monsterEditor(page))).toHaveText(MENDING);
+    // The one in hand is drawn in the new one, and so is the one on the list, which is the server's.
+    await expect(drawing(page).locator("[data-portrait] svg path")).toHaveCount(2);
+    await expect(keptMonster(page, monster).locator("svg path")).toHaveCount(2);
+    expect(await monstersCalled(request, monster)).toMatchObject([{ id, skinId: next }]);
+    // Kept from here, it is not drawn in the old one again.
+    await keepMonster(page).click();
+    await expect(keptSaid(page)).toHaveText("保存した。");
+    expect(await monstersCalled(request, monster)).toMatchObject([{ id, skinId: next }]);
   });
 
   test("goes on with the one that was just saved, until a new one is begun", async ({ page }) => {
@@ -479,6 +542,95 @@ test.describe("mending a stage", () => {
   });
 });
 
+test.describe("a monster and a move, from the list of what was made", () => {
+  test.beforeEach(({ page }) => failOnPageErrors(page));
+
+  const goTo = (page: Page, link: string) =>
+    page.getByRole("navigation").getByRole("link", { name: link, exact: true }).click();
+
+  test("opens a monster in the monster editor, in place of what is in hand, to be kept as the same one", async ({
+    page,
+    request,
+  }) => {
+    const [name, next, tail] = [`ひらくこ-${RUN}`, `ひらいたこ-${RUN}`, `ひらくしっぽ-${RUN}`];
+    const tailId = await makeMove(request, tail, 8);
+    const id = await makeMonster(request, name, { maxHp: 27, moveIds: [tailId] });
+    await openMonsterEditor(page);
+    await monsterName(page).fill("まだ保存していない");
+
+    await goTo(page, "つくったもの");
+    await things(page, "モンスター", name).getByRole("button", { name: "なおす" }).click();
+    await expect(page).toHaveURL(/#\/monster-editor$/);
+    await expect(which(monsterEditor(page))).toHaveText(MENDING);
+    await expect(monsterName(page)).toHaveValue(name);
+    await expect(stat(page, "HP")).toHaveValue("27");
+    await expect(knows(page, tail)).toBeChecked();
+    await expect(knows(page, "かじる")).not.toBeChecked();
+
+    await monsterName(page).fill(next);
+    await keepMonster(page).click();
+    await expect(keptSaid(page)).toHaveText("保存した。");
+    expect(await monstersCalled(request, name)).toEqual([]);
+    expect(await monstersCalled(request, next)).toMatchObject([{ id, maxHp: 27 }]);
+  });
+
+  test("opens a move in the small form of the monster editor, and leaves the monster in hand as it is", async ({
+    page,
+    request,
+  }) => {
+    const name = `ひらくわざ-${RUN}`;
+    const id = await makeMove(request, name, 6);
+    await openMonsterEditor(page);
+    await monsterName(page).fill("つくりかけのこ");
+
+    await goTo(page, "つくったもの");
+    await things(page, "わざ", name).getByRole("button", { name: "なおす" }).click();
+    await expect(page).toHaveURL(/#\/monster-editor$/);
+    const form = moveForm(page);
+    await expect(form.getByRole("heading")).toHaveText("わざをなおす");
+    await expect(form.getByLabel("わざのなまえ")).toHaveValue(name);
+    await expect(form.getByLabel("いりょく")).toHaveValue("6");
+    await expect(which(monsterEditor(page))).toHaveText(NEW);
+    await expect(monsterName(page)).toHaveValue("つくりかけのこ");
+
+    await form.getByLabel("いりょく").fill("16");
+    await form.getByRole("button", { name: "わざを書きかえる" }).click();
+    await expect(moveNamed(page, name)).toContainText("（いりょく 16）");
+    expect(await movesCalled(request, name)).toMatchObject([{ id, power: 16 }]);
+  });
+
+  test("says so when one is no longer there to open, and when the list it is on cannot be read", async ({
+    page,
+    request,
+  }) => {
+    const [monster, move] = [`いないこ-${RUN}`, `ないわざ-${RUN}`];
+    await makeMonster(request, monster);
+    await makeMove(request, move);
+    await openMade(page);
+    const said = made(page).getByRole("alert");
+
+    // Gone from the lists since the page was opened.
+    await page.route("**/api/species", (route) => route.fulfill({ json: [] }));
+    await things(page, "モンスター", monster).getByRole("button", { name: "なおす" }).click();
+    await expect(said).toHaveText("開けなかった（not_found）");
+    await page.route("**/api/moves", (route) => route.fulfill({ json: [] }));
+    await things(page, "わざ", move).getByRole("button", { name: "しまう" }).click();
+    await expect(said).toHaveCount(0);
+    await putAway(page, "わざ").locator("summary").click();
+    await things(page, "わざ", move).getByRole("button", { name: "もどす" }).click();
+    await things(page, "わざ", move).getByRole("button", { name: "なおす" }).click();
+    await expect(said).toHaveText("開けなかった（not_found）");
+
+    await page.unroute("**/api/moves");
+    await page.route("**/api/moves", (route) =>
+      route.fulfill({ status: 500, json: { error: { kind: "broken" } } }),
+    );
+    await things(page, "モンスター", monster).getByRole("button", { name: "なおす" }).click();
+    await expect(said).toHaveText("開けなかった（broken）");
+    await expect(page).toHaveURL(/#\/made$/);
+  });
+});
+
 test.describe("putting away", () => {
   test.beforeEach(({ page }) => failOnPageErrors(page));
 
@@ -563,6 +715,68 @@ test.describe("putting away", () => {
     await expect(choice).toHaveValue(hero);
   });
 
+  test("takes a monster off what there is to choose, and leaves it where it is met and given", async ({
+    page,
+    request,
+  }) => {
+    const name = `しまうモンスター-${RUN}`;
+    const id = await makeMonster(request, name);
+    const meadow = await makeMap(request, `しまうこののはら-${RUN}`, ["@.g.>", "....."], [id]);
+    const game = await makeMapWork(request, `しまうこのさくひん-${RUN}`, [meadow], {
+      partnerId: id,
+    });
+    await openMade(page);
+    await things(page, "モンスター", name).getByRole("button", { name: "しまう" }).click();
+    await expect(things(page, "モンスター", name)).toHaveCount(0);
+
+    // Nowhere a monster is chosen has it.
+    await page.goto("/#/map-editor");
+    await expect(meeting(page, "モリダマ")).toBeVisible();
+    await expect(meeting(page, name)).toHaveCount(0);
+    await openMonsterEditor(page);
+    await expect(keptMonster(page, name)).toHaveCount(0);
+    // The work gives it, and the grass of its map has it, as before.
+    await play(request, game);
+    await standIn(request, game, 0, { x: 2, y: 0 });
+    await openWork(page, game);
+    await expect(partner(page).getByText(name, { exact: true })).toBeVisible();
+    await search(page).click();
+    await expect(battle(page).getByRole("group", { name: "あいて" })).toContainText(name);
+
+    // Brought out, it is back where it was.
+    await openMade(page);
+    await putAway(page, "モンスター").locator("summary").click();
+    const away = putAway(page, "モンスター")
+      .getByRole("listitem")
+      .filter({ has: page.getByText(name, { exact: true }) });
+    await expect(away.getByRole("button", { name: "なおす" })).toHaveCount(0);
+    await away.getByRole("button", { name: "もどす" }).click();
+    await expect(away).toHaveCount(0);
+    await expect(
+      things(page, "モンスター", name).getByRole("button", { name: "しまう" }),
+    ).toBeVisible();
+    await page.goto("/#/map-editor");
+    await expect(meeting(page, name)).toBeVisible();
+  });
+
+  test("takes a move off the moves there are to choose, and leaves it with the monster that knows it", async ({
+    page,
+    request,
+  }) => {
+    const [name, monster] = [`しまうわざ-${RUN}`, `しまうわざのこ-${RUN}`];
+    const id = await makeMove(request, name, 7);
+    await makeMonster(request, monster, { moveIds: [id, "bump"] });
+    await openMade(page);
+    await things(page, "わざ", name).getByRole("button", { name: "しまう" }).click();
+    await expect(things(page, "わざ", name)).toHaveCount(0);
+
+    await openMonsterEditor(page);
+    await expect(moveNamed(page, "かじる")).toHaveCount(1);
+    await expect(moveNamed(page, name)).toHaveCount(0);
+    const [kept] = await monstersCalled(request, monster);
+    expect(kept?.moves.map((move) => move.id).sort()).toEqual([id, "bump"].sort());
+  });
+
   test("says so when it could not be done, and leaves the thing where it was", async ({
     page,
     request,
@@ -593,6 +807,12 @@ test.describe("putting away", () => {
       "href",
       "#/work-editor",
     );
+    // A monster and a move are made in the same editor.
+    const toMonsters = made(page).getByRole("link", { name: "モンスターエディタ" });
+    await expect(toMonsters).toHaveCount(2);
+    for (const link of await toMonsters.all()) {
+      await expect(link).toHaveAttribute("href", "#/monster-editor");
+    }
     await expect(made(page).locator("details")).toHaveCount(0);
   });
 });

@@ -84,16 +84,20 @@ export async function makeMap(
   return made(request, "/api/maps", mapOf(name, rows, speciesIds));
 }
 
-/** Keeps a work of maps, and returns its id. Whoever plays is drawn as they are dressed, unless it says otherwise. */
+/**
+ * Keeps a work of maps, and returns its id. Whoever plays is drawn as they
+ * are dressed, and given the monster everybody begins the game with, unless
+ * it says otherwise: `me` is a skin, and `partnerId` a species.
+ */
 export async function makeMapWork(
   request: APIRequestContext,
   name: string,
   mapIds: readonly string[],
-  me?: string,
+  { me, partnerId }: { me?: string; partnerId?: string } = {},
 ): Promise<string> {
   return made(request, "/api/works", {
     name,
-    places: { kind: "maps", mapIds },
+    places: { kind: "maps", mapIds, ...(partnerId === undefined ? {} : { partnerId }) },
     cast: { skins: me === undefined ? {} : { me }, names: {} },
   });
 }
@@ -298,6 +302,28 @@ export function whichMap(page: Page): Locator {
 /** The monster the player has in the work. */
 export function partner(page: Page): Locator {
   return work(page).getByRole("region", { name: "なかま" });
+}
+
+/** The button that looks for a monster in the grass the player stands in. */
+export function search(page: Page): Locator {
+  return work(page).getByRole("button", { name: "草むらを調べる" });
+}
+
+/** A battle, in a work or out of one. */
+export function battle(page: Page): Locator {
+  return page.getByRole("region", { name: "バトル" });
+}
+
+/** Uses the first move until the battle is over, and says how it ended. */
+export async function fight(page: Page): Promise<string> {
+  const moves = battle(page).getByRole("group", { name: "技" }).getByRole("button");
+  const over = battle(page).getByText(/^(勝った！|負けてしまった…)/);
+  // Every hit does at least 1, so this is more turns than these battles take.
+  for (let turn = 0; turn < 40 && (await over.count()) === 0; turn++) {
+    await moves.first().click();
+    await expect(moves.first().or(over).first()).toBeEnabled();
+  }
+  return (await over.textContent()) ?? "";
 }
 
 /** What says that the way the player stands on leads out of the game. */
