@@ -191,6 +191,22 @@ export async function closeAndOpen(page: Page): Promise<void> {
   await page.reload();
 }
 
+/**
+ * Holds every POST to an address until the function that comes back is
+ * called: for what a page does between a save and its answer.
+ */
+export async function holdPosts(page: Page, url: string): Promise<() => void> {
+  let letThrough: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    letThrough = resolve;
+  });
+  await page.route(url, async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  return () => letThrough();
+}
+
 /** Has the browser keep nothing for the page, from the next time it is loaded on. */
 export async function keepNothing(page: Page): Promise<void> {
   await page.addInitScript(() => {

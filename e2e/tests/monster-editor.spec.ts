@@ -23,6 +23,7 @@ import {
   closeAndOpen,
   drawStrokes,
   failOnPageErrors,
+  holdPosts,
   keepPicture,
   leadMonster,
 } from "./helpers.js";
@@ -318,6 +319,33 @@ test.describe("the monster editor", () => {
     await keepMonster(page).click();
     await expect(keptMonster(page, name)).toHaveCount(2);
     expect(await monstersCalled(request, name)).toHaveLength(2);
+  });
+
+  test("does not say a monster is kept that was changed while it was on its way", async ({
+    page,
+    request,
+  }) => {
+    const name = `とちゅうでかわる-${RUN}`;
+    const letThrough = await holdPosts(page, "**/api/species");
+    await monsterName(page).fill(name);
+    await drawIn(page, "species-rock");
+    await knows(page, "ぶつかる").check();
+    await keepMonster(page).click();
+    await stat(page, "HP").fill("44");
+    letThrough();
+    // The answer is there once the list has the monster, as it was sent.
+    await expect(keptMonster(page, name)).toHaveCount(1);
+    await expect(keptMonster(page, name).locator("[data-stats]")).not.toContainText("HP 44");
+    await expect(keptSaid(page)).toHaveCount(0);
+
+    // What was changed since is kept by the next save, as the same monster.
+    await keepMonster(page).click();
+    await expect(keptSaid(page)).toHaveText("保存した。");
+    await expect(keptMonster(page, name).locator("[data-stats]")).toContainText("HP 44");
+    expect(await monstersCalled(request, name)).toMatchObject([{ maxHp: 44 }]);
+    // Typing in the form of a move is not a change to the monster.
+    await moveForm(page).getByLabel("わざのなまえ").fill("まだ作っていないわざ");
+    await expect(keptSaid(page)).toHaveText("保存した。");
   });
 
   test("opens a kept monster in place of what is in hand, and keeps it as the same monster", async ({

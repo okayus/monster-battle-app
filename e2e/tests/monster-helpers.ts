@@ -105,7 +105,7 @@ export async function movesCalled(
 /** Puts something the player made away, or brings it out again, the way the list of what they made would. */
 export async function setPutAway(
   request: APIRequestContext,
-  kind: "species" | "moves" | "skins",
+  kind: "species" | "moves" | "skins" | "maps",
   id: string,
   putAway: boolean,
 ): Promise<void> {

@@ -238,6 +238,21 @@ export function keepMap(page: Page): Locator {
   return mapEditor(page).getByRole("button", { name: /^保存/ });
 }
 
+/** What the editor says it has in hand: a new map, or one that is kept. */
+export function inHand(page: Page): Locator {
+  return mapEditor(page).locator("[data-which]");
+}
+
+/** The button that keeps what is in hand as a map of its own, and leaves the one it was kept as alone. */
+export function keepAsAnother(page: Page): Locator {
+  return mapEditor(page).getByRole("button", { name: "べつのマップとして保存" });
+}
+
+/** What says that the map was kept. */
+export function mapKeptSaid(page: Page): Locator {
+  return mapEditor(page).getByRole("status");
+}
+
 /** The maps the player kept, as the editor lists them. */
 export function ownList(page: Page): Locator {
   return mapEditor(page).getByRole("region", { name: "じぶんのマップ" });
