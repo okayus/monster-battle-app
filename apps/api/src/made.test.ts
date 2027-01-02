@@ -8,7 +8,17 @@ import type { Appearance } from "@mba/sprite";
 
 import { LOCAL_USER_ID } from "./auth.js";
 import { MADE_TABLES, setPutAway } from "./made.js";
-import { counted, giveAway, keep, lines, send, setup, smallStage } from "./testing.js";
+import {
+  counted,
+  giveAway,
+  keep,
+  lines,
+  ofStages,
+  send,
+  setup,
+  smallStage,
+  stagesIn,
+} from "./testing.js";
 import type { TestApp } from "./testing.js";
 
 // ---------------------------------------------------------------------------
@@ -32,8 +42,8 @@ const stage = (app: TestApp, name: string) => keep(app, "/api/stages", smallStag
 
 /** A work of one stage, which is made for it. */
 async function work(app: TestApp, name: string): Promise<string> {
-  const stageIds = [await stage(app, `${name}の面`)];
-  return keep(app, "/api/works", { name, stageIds, cast: { skins: {}, names: {} } });
+  const places = ofStages([await stage(app, `${name}の面`)]);
+  return keep(app, "/api/works", { name, places, cast: { skins: {}, names: {} } });
 }
 
 /** Makes one of each kind, by the name the API has for it. */
@@ -78,7 +88,7 @@ describe("GET /api/made", () => {
     const hill = await stage(app, "やま");
     const game = await keep(app, "/api/works", {
       name: "ぼうけん",
-      stageIds: [hill],
+      places: ofStages([hill]),
       cast: { skins: {}, names: {} },
     });
     expect(await listMade(app)).toEqual({
@@ -99,7 +109,7 @@ describe("GET /api/made", () => {
     await send(app, "PUT", `/api/works/${older}`, {
       name: "なおした",
       cast: changed.cast,
-      stageIds: changed.stages.map((each) => each.id),
+      places: ofStages(stagesIn(changed).map((each) => each.id)),
     });
     expect((await listMade(app)).works.map((each) => each.id)).toEqual([older, newer]);
   });
@@ -236,7 +246,7 @@ describe("what points at something that is put away", () => {
     const [hero, hill] = [await drawing(app, "しゅやく"), await stage(app, "やま")];
     const design = {
       name: "ぼうけん",
-      stageIds: [hill],
+      places: ofStages([hill]),
       cast: { skins: { me: hero }, names: {} },
     };
     const id = await keep(app, "/api/works", design);
@@ -245,7 +255,7 @@ describe("what points at something that is put away", () => {
 
     const kept = (await (await app.request(`/api/works/${id}`)).json()) as KeptWork;
     expect(kept.cast.skins).toEqual({ me: hero });
-    expect(kept.stages).toEqual([{ id: hill, name: "やま" }]);
+    expect(stagesIn(kept)).toEqual([{ id: hill, name: "やま" }]);
     expect((await send(app, "PUT", `/api/works/${id}`, design)).status).toBe(200);
     expect(await keep(app, "/api/works", design)).not.toBe(id);
   });

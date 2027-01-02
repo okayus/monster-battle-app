@@ -77,14 +77,15 @@ describe("GET /api/monsters", () => {
     });
   });
 
-  it("stores no level and no health: the row is the species, a name and two numbers", async () => {
+  it("stores no level and no health: the row is the species, a name, two numbers and the game it is in", async () => {
     const { db } = setup();
     const row = db.select().from(ownedMonsters).get();
     expect(Object.keys(row ?? {}).sort()).toEqual(
-      ["createdAt", "damage", "exp", "id", "nickname", "speciesId", "userId"].sort(),
+      ["createdAt", "damage", "exp", "id", "nickname", "speciesId", "userId", "workId"].sort(),
     );
-    // A monster from before these columns existed gets the same as a new one.
-    expect(row).toMatchObject({ exp: 0, damage: 0 });
+    // A monster from before these columns existed gets the same as a new one:
+    // nothing earned, nothing lost, and in the game that comes with the app.
+    expect(row).toMatchObject({ exp: 0, damage: 0, workId: null });
   });
 
   it("says there is no next level at the top", async () => {

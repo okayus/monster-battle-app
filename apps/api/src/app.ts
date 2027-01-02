@@ -24,8 +24,10 @@ import { madeRoutes } from "./routes/made.js";
 import { mapRoutes } from "./routes/maps.js";
 import { monsterRoutes } from "./routes/monsters.js";
 import { peopleRoutes } from "./routes/people.js";
+import { playingRoutes } from "./routes/playing.js";
 import { saveRoutes } from "./routes/save.js";
 import { skinRoutes } from "./routes/skins.js";
+import { speciesRoutes } from "./routes/species.js";
 import { stageRoutes } from "./routes/stages.js";
 import { travelRoutes } from "./routes/travel.js";
 import { workRoutes } from "./routes/works.js";
@@ -56,14 +58,17 @@ export function createApp({ db, migrationsApplied, ...sources }: AppDeps) {
   app.get("/api/health", (c) => c.json({ status: "ok", migrationsApplied }));
 
   app.route("/api/skins", skinRoutes(runtime));
-  app.route("/api/maps", mapRoutes(runtime.read));
+  app.route("/api/maps", mapRoutes(runtime));
   app.route("/api/save", saveRoutes(runtime));
   app.route("/api/travel", travelRoutes(runtime));
   app.route("/api/appearance", appearanceRoutes(runtime));
   app.route("/api/monsters", monsterRoutes(runtime.read));
+  app.route("/api/species", speciesRoutes(runtime.read));
   app.route("/api/battles", battleRoutes(runtime));
   app.route("/api/stages", stageRoutes(runtime));
   app.route("/api/works", workRoutes(runtime));
+  // A work of maps is played under the work's own path.
+  app.route("/api/works", playingRoutes(runtime));
   // Its paths are under the three before it, and the same for each.
   app.route("/api", madeRoutes(runtime));
   app.route("/api", peopleRoutes(runtime));

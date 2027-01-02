@@ -1,5 +1,6 @@
 /**
- * Works: drawings and stages put together into a game of somebody's own.
+ * Works: drawings put together with stages, or with maps, into a game of
+ * somebody's own.
  *
  * A work points, and copies nothing. So the one question about it that core
  * cannot answer is whether what it points at is there, and that is asked
@@ -7,6 +8,12 @@
  * may be any there is: whoever plays a work asks for each by its id, and is
  * given one whether or not it is still on a list. The stage that comes with
  * the game is not a row, so no work can have it in it.
+ *
+ * A map has to be the work's maker's own. Nobody draws over a map, but who
+ * turns up on one are monsters, and whoever made those writes over them: with
+ * somebody else's map in it, a work would play differently one day without
+ * its maker having touched it (docs/05-roadmap.md, Step 20). A map that comes
+ * with the game is not one that was made, and cannot be in a work either.
  *
  * A work is also the one thing a player makes that is written over. Nothing
  * is lost by that but the arrangement: the drawings and the stages are where
@@ -19,14 +26,16 @@ import { asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { CAST_ROLES, checkWork, err, ok } from "@mba/core";
 import type {
   Checked,
+  KeptPlaces,
   KeptWork,
   Listed,
+  MapSummary,
   Result,
   StageSummary,
   WorkDesign,
   WorkError,
 } from "@mba/core";
-import { skins, stages, users, workStages, works } from "@mba/db";
+import { maps, skins, stages, users, workMaps, workStages, works } from "@mba/db";
 import type { Read } from "@mba/db";
 
 import type { UserId } from "./auth.js";
@@ -39,9 +48,12 @@ import type { Decision, World } from "./runtime.js";
 
 export type WorkRefusal =
   | WorkError
-  /** There is no such skin, or no such stage. */
+  /** There is no such skin, no such stage, or no such map. */
   | { kind: "unknown_skin"; skinId: string }
-  | { kind: "unknown_stage"; stageId: string };
+  | { kind: "unknown_stage"; stageId: string }
+  | { kind: "unknown_map"; mapId: string }
+  /** There is such a map, and it is not one that whoever is asking made. */
+  | { kind: "not_own_map"; mapId: string };
 
 /** A work that was kept, under its id. */
 type Kept = Decision<{ id: string }>;
@@ -62,20 +74,49 @@ function missingFrom(
   return ids.find((id) => !there.has(id));
 }
 
+/** The first of these maps that a work of this player's may not have in it, and why. */
+function firstNotOwn(
+  read: Read,
+  userId: UserId,
+  ids: readonly string[],
+): { kind: "unknown_map" | "not_own_map"; mapId: string } | undefined {
+  if (ids.length === 0) return undefined;
+  const rows = read
+    .select({ id: maps.id, ownerId: maps.ownerId })
+    .from(maps)
+    .where(inArray(maps.id, [...ids]))
+    .all();
+  const owners = new Map(rows.map((row) => [row.id, row.ownerId]));
+  for (const mapId of ids) {
+    const ownerId = owners.get(mapId);
+    if (ownerId === undefined) return { kind: "unknown_map", mapId };
+    // Nobody's is the game's own, which is not theirs either.
+    if (ownerId !== userId) return { kind: "not_own_map", mapId };
+  }
+  return undefined;
+}
+
 /** The rules, then what it points at: a work that may be kept, or why it may not. */
 function acceptWork(
   read: Read,
+  userId: UserId,
   design: WorkDesign,
 ): Result<Resolved<Checked<WorkDesign>>, WorkRefusal> {
   const checked = checkWork(design);
   if (!checked.ok) return checked;
-  const { cast, stageIds } = checked.value;
+  const { cast, places } = checked.value;
 
   const chosen = CAST_ROLES.flatMap((role) => cast.skins[role] ?? []);
   const skinId = missingFrom(read, skins, chosen);
   if (skinId !== undefined) return err({ kind: "unknown_skin", skinId });
-  const stageId = missingFrom(read, stages, stageIds);
-  if (stageId !== undefined) return err({ kind: "unknown_stage", stageId });
+
+  if (places.kind === "stages") {
+    const stageId = missingFrom(read, stages, places.stageIds);
+    if (stageId !== undefined) return err({ kind: "unknown_stage", stageId });
+  } else {
+    const map = firstNotOwn(read, userId, places.mapIds);
+    if (map !== undefined) return err(map);
+  }
 
   // Everything it names has been looked up. This is the line that says so.
   return ok(resolved(checked.value));
@@ -87,7 +128,7 @@ export function makeWork(
   userId: UserId,
   design: WorkDesign,
 ): Result<Kept, WorkRefusal> {
-  const accepted = acceptWork(read, design);
+  const accepted = acceptWork(read, userId, design);
   if (!accepted.ok) return accepted;
 
   const id = newId();
@@ -114,7 +155,7 @@ export function changeWork(
   if (!own.ok) return own;
   if (!body.ok) return body;
 
-  const accepted = acceptWork(read, body.value);
+  const accepted = acceptWork(read, userId, body.value);
   if (!accepted.ok) return accepted;
   return ok({
     answer: { id },
@@ -148,6 +189,39 @@ function stagesOf(read: Read, workId: string): StageSummary[] {
     .all();
 }
 
+/** The ids of the maps of a work in the order they lie. None, for a work of stages. */
+export function mapIdsOf(read: Read, workId: string): string[] {
+  return read
+    .select({ id: workMaps.mapId })
+    .from(workMaps)
+    .where(eq(workMaps.workId, workId))
+    .orderBy(asc(workMaps.position))
+    .all()
+    .map((row) => row.id);
+}
+
+/** The same maps, each by its id and its name. */
+function mapsOf(read: Read, workId: string): MapSummary[] {
+  return read
+    .select({ id: maps.id, name: maps.name })
+    .from(workMaps)
+    .innerJoin(maps, eq(workMaps.mapId, maps.id))
+    .where(eq(workMaps.workId, workId))
+    .orderBy(asc(workMaps.position))
+    .all();
+}
+
+/**
+ * Where a work is played. Which of the two it is, is not written on the
+ * work: it is of stages if it has any, and of maps if not. Keeping one
+ * empties both lists before it fills one (changes.ts), so it never has both.
+ */
+function placesOf(read: Read, workId: string): KeptPlaces {
+  const played = stagesOf(read, workId);
+  if (played.length > 0) return { kind: "stages", stages: played };
+  return { kind: "maps", maps: mapsOf(read, workId) };
+}
+
 export function findWork(read: Read, userId: UserId, id: string): KeptWork | undefined {
   const row = read.select().from(works).where(eq(works.id, id)).get();
   if (row === undefined) return undefined;
@@ -164,6 +238,6 @@ export function findWork(read: Read, userId: UserId, id: string): KeptWork | und
       },
       names: { me: row.meName ?? undefined, friend: row.friendName ?? undefined },
     },
-    stages: stagesOf(read, row.id),
+    places: placesOf(read, row.id),
   };
 }

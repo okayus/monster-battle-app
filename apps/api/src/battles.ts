@@ -14,6 +14,11 @@
  * battle's own last state, which `perform` writes together or not at all
  * (runtime.ts). There is no second request that collects a reward, so there
  * is nothing to collect twice and nothing left uncollected.
+ *
+ * A battle is begun in one of two games: the one that comes with the app,
+ * and a work of maps that somebody made. They differ in where the player
+ * stands and which monster is theirs there, and in nothing after that. A
+ * battle is the monster's, and which game it is in is read off the monster.
  */
 
 import { and, eq } from "drizzle-orm";
@@ -36,7 +41,10 @@ import type {
   BattleState,
   BattleView,
   Combatant,
+  OwnedMonster,
+  Position,
   Result,
+  TileMap,
   TurnOutcome,
 } from "@mba/core";
 import { battles, ownedMonsters } from "@mba/db";
@@ -45,10 +53,12 @@ import type { BattleRow, Read } from "@mba/db";
 import type { UserId } from "./auth.js";
 import type { Change } from "./changes.js";
 import { findMap } from "./maps.js";
-import { encountersOn, leadMonsterOf } from "./monsters.js";
+import { encountersOn, leadMonsterOf, partnerOf } from "./monsters.js";
 import { unchanged } from "./runtime.js";
 import type { Decision, World } from "./runtime.js";
 import { loadSave, startingPoint } from "./saves.js";
+import { startOfWork, whereIn } from "./work-saves.js";
+import type { NotWalked } from "./work-saves.js";
 
 /** A battle, but only if it is this user's. Someone else's does not exist. */
 export function findBattle(read: Read, userId: UserId, id: string): BattleRow | undefined {
@@ -116,24 +126,22 @@ export interface Begun {
 }
 
 /**
- * Begins a battle where the player is standing — or hands back the one that
- * is not over yet.
+ * Begins a battle on a tile of a map, for the monster a player has there —
+ * or hands back the one that is not over yet.
  *
- * Nothing about it comes from the request. Where the player is comes from the
- * server's own record: a battle starts on the tile the last save put them on.
+ * The map, the tile and the monster are what the two games have looked up,
+ * each in its own way. From here on they are one.
  */
-export function beginBattle(
+function beginOn(
   { read, roll, newId }: World,
   userId: UserId,
+  map: TileMap & { id: string },
+  position: Position,
+  mine: OwnedMonster | undefined,
 ): Result<Decision<Begun>, BeginError> {
-  const save = loadSave(read, userId);
-  const map = save === undefined ? undefined : findMap(read, save.mapId);
-  if (save === undefined || map === undefined) return err({ kind: "no_start_map" });
-
-  const tile = tileAt(map, save.position);
+  const tile = tileAt(map, position);
   if (tile === undefined || !hasWildMonsters(tile)) return err({ kind: "no_encounters_here" });
 
-  const mine = leadMonsterOf(read, userId);
   if (mine === undefined) return err({ kind: "no_monster" });
 
   // One battle at a time. The monster's health carries over from battle to
@@ -160,6 +168,55 @@ export function beginBattle(
     answer: { battle: viewBattle(id, state), isNew: true },
     changes: [{ kind: "battle_begun", id, userId, monsterId: mine.id, state }],
   });
+}
+
+/**
+ * Begins a battle where the player is standing, in the game that comes with
+ * the app.
+ *
+ * Nothing about it comes from the request. Where the player is comes from the
+ * server's own record: a battle starts on the tile the last save put them on.
+ */
+export function beginBattle(world: World, userId: UserId): Result<Decision<Begun>, BeginError> {
+  const save = loadSave(world.read, userId);
+  const map = save === undefined ? undefined : findMap(world.read, save.mapId);
+  if (save === undefined || map === undefined) return err({ kind: "no_start_map" });
+
+  return beginOn(world, userId, map, save.position, leadMonsterOf(world.read, userId));
+}
+
+/**
+ * Begins a battle where the player is standing in a work of maps, with the
+ * monster they have in that work.
+ *
+ * The request names the work and nothing else. Somebody who has not opened
+ * the work has no monster in it, and is told so: opening it is what gives
+ * one (playing.ts).
+ */
+export function beginBattleInWork(
+  world: World,
+  userId: UserId,
+  workId: string,
+): Result<Decision<Begun>, NotWalked | BeginError> {
+  const here = whereIn(world.read, userId, workId);
+  if (!here.ok) return here;
+
+  const { map, position } = here.value;
+  return beginOn(world, userId, map, position, partnerOf(world.read, userId, workId));
+}
+
+/**
+ * Where a player is put whose monster has just lost: at the beginning of the
+ * game the monster is in. Nothing, if that game has no beginning left to be
+ * put at.
+ */
+function sentBack(read: Read, userId: UserId, workId: string | null): Change[] {
+  if (workId === null) {
+    const home = startingPoint(read);
+    return home === undefined ? [] : [{ kind: "player_placed", userId, at: home }];
+  }
+  const start = startOfWork(read, workId);
+  return start === undefined ? [] : [{ kind: "work_player_placed", userId, workId, at: start }];
 }
 
 // ---------------------------------------------------------------------------
@@ -223,7 +280,7 @@ export function takeTurn(
   const { monsterId } = row;
   if (next.status !== "ongoing" && monsterId !== null) {
     const fighter = read
-      .select({ exp: ownedMonsters.exp })
+      .select({ exp: ownedMonsters.exp, workId: ownedMonsters.workId })
       .from(ownedMonsters)
       .where(eq(ownedMonsters.id, monsterId))
       .get();
@@ -237,11 +294,11 @@ export function takeTurn(
       });
       events.push(...settled.events);
 
-      // Losing costs the player where they had got to. Like every other
-      // change of position that matters, it is the server that makes it; the
-      // battle screen is only told the battle was lost.
-      const home = next.status === "lost" ? startingPoint(read) : undefined;
-      if (home !== undefined) changes.push({ kind: "player_placed", userId, at: home });
+      // Losing costs the player where they had got to, in the game the
+      // battle was in and in no other. Like every other change of position
+      // that matters, it is the server that makes it; the battle screen is
+      // only told the battle was lost.
+      if (next.status === "lost") changes.push(...sentBack(read, userId, fighter.workId));
     }
   }
 

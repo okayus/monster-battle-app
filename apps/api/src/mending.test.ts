@@ -7,7 +7,19 @@ import type { Appearance, PaletteEntry } from "@mba/sprite";
 
 import { LOCAL_USER_ID } from "./auth.js";
 import { mendSkin, mendStage } from "./mending.js";
-import { OTHER, another, dots, giveAway, keep, lines, send, setup, smallStage } from "./testing.js";
+import {
+  OTHER,
+  another,
+  dots,
+  giveAway,
+  keep,
+  lines,
+  ofStages,
+  send,
+  setup,
+  smallStage,
+  stagesIn,
+} from "./testing.js";
 import type { TestApp } from "./testing.js";
 
 // ---------------------------------------------------------------------------
@@ -38,7 +50,11 @@ function makeWork(
   stageIds: string[],
   cast: WorkDesign["cast"]["skins"] = {},
 ): Promise<string> {
-  return keep(app, "/api/works", { name: "ぼうけん", stageIds, cast: { skins: cast, names: {} } });
+  return keep(app, "/api/works", {
+    name: "ぼうけん",
+    places: ofStages(stageIds),
+    cast: { skins: cast, names: {} },
+  });
 }
 
 async function readWork(app: TestApp, id: string): Promise<KeptWork> {
@@ -386,8 +402,9 @@ describe("POST /api/stages/:id/mends", () => {
     giveAway(db, "works", theirs);
     const id = await mendStageOf(app, old, "たかいやま");
 
-    const names = async (workId: string) => (await readWork(app, workId)).stages.map((s) => s.name);
-    expect((await readWork(app, mine)).stages.map((s) => s.id)).toEqual([id, river, id]);
+    const names = async (workId: string) =>
+      stagesIn(await readWork(app, workId)).map((s) => s.name);
+    expect(stagesIn(await readWork(app, mine)).map((s) => s.id)).toEqual([id, river, id]);
     expect(await names(mine)).toEqual(["たかいやま", "かわ", "たかいやま"]);
     expect(await names(without)).toEqual(["かわ"]);
     expect(await names(theirs)).toEqual(["かわ", "やま"]);

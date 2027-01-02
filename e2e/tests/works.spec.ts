@@ -511,7 +511,7 @@ test.describe("the work editor", () => {
     expect(await kept.json()).toMatchObject({
       name,
       cast: { skins: { enemy: beast }, names: { friend: "はかせ" } },
-      stages: [{ id: river }, { id: hill }],
+      places: { kind: "stages", stages: [{ id: river }, { id: hill }] },
     });
   });
 

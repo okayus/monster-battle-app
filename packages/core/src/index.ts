@@ -882,10 +882,45 @@ export type MapError =
   | { kind: "bad_weight"; speciesId: string; weight: number }
   | { kind: "duplicate_encounter"; speciesId: string }
   | { kind: "too_many_exits"; got: number; max: number }
-  /** An exit has to be on a tile a player can step onto, or nobody can take it. */
+  /**
+   * An exit has to be on a tile a player can step onto, or nobody can take
+   * it. On a map somebody made it is not where a player comes in, either.
+   */
   | { kind: "bad_exit"; at: Position }
   /** Two exits on one tile would leave it to chance which one is taken. */
   | { kind: "duplicate_exit"; at: Position };
+
+/**
+ * What every map is held to, whoever made it: a name, a size, as many tiles
+ * as that comes to, somewhere to start, and weights that say something.
+ */
+function groundError(
+  input: TileMap & { name: string; spawn: Position; encounters: readonly Encounter[] },
+): MapError | undefined {
+  if (!isName(input.name, MAP_LIMITS.maxNameLength)) return { kind: "bad_name" };
+
+  const { width, height } = input;
+  if (
+    !isIntBetween(width, 1, MAP_LIMITS.maxWidth) ||
+    !isIntBetween(height, 1, MAP_LIMITS.maxHeight)
+  ) {
+    return { kind: "bad_size", width, height };
+  }
+  if (input.tiles.length !== width * height) {
+    return { kind: "bad_tile_count", got: input.tiles.length, expected: width * height };
+  }
+  if (!canStandOn(input, input.spawn)) return { kind: "bad_spawn", spawn: input.spawn };
+
+  const seen = new Set<string>();
+  for (const { speciesId, weight } of input.encounters) {
+    if (!isIntBetween(weight, 1, MAP_LIMITS.maxWeight)) {
+      return { kind: "bad_weight", speciesId, weight };
+    }
+    if (seen.has(speciesId)) return { kind: "duplicate_encounter", speciesId };
+    seen.add(speciesId);
+  }
+  return undefined;
+}
 
 /**
  * The rules a map has to satisfy. As with species, whether the species it
@@ -894,28 +929,8 @@ export type MapError =
  * on, depends on that other map.
  */
 export function checkMap(input: MapInput): Result<Checked<MapInput>, MapError> {
-  if (!isName(input.name, MAP_LIMITS.maxNameLength)) return err({ kind: "bad_name" });
-
-  const { width, height } = input;
-  if (
-    !isIntBetween(width, 1, MAP_LIMITS.maxWidth) ||
-    !isIntBetween(height, 1, MAP_LIMITS.maxHeight)
-  ) {
-    return err({ kind: "bad_size", width, height });
-  }
-  if (input.tiles.length !== width * height) {
-    return err({ kind: "bad_tile_count", got: input.tiles.length, expected: width * height });
-  }
-  if (!canStandOn(input, input.spawn)) return err({ kind: "bad_spawn", spawn: input.spawn });
-
-  const seen = new Set<string>();
-  for (const { speciesId, weight } of input.encounters) {
-    if (!isIntBetween(weight, 1, MAP_LIMITS.maxWeight)) {
-      return err({ kind: "bad_weight", speciesId, weight });
-    }
-    if (seen.has(speciesId)) return err({ kind: "duplicate_encounter", speciesId });
-    seen.add(speciesId);
-  }
+  const ground = groundError(input);
+  if (ground !== undefined) return err(ground);
 
   if (input.exits.length > MAP_LIMITS.maxExits) {
     return err({ kind: "too_many_exits", got: input.exits.length, max: MAP_LIMITS.maxExits });
@@ -928,6 +943,111 @@ export function checkMap(input: MapInput): Result<Checked<MapInput>, MapError> {
     taken.add(tile);
   }
   return ok(input as Checked<MapInput>);
+}
+
+// ---------------------------------------------------------------------------
+// Maps that are made
+//
+// A map somebody made is walked on as the ones that come with the game are,
+// by the same `step`. What it does not have is exits that say where they
+// lead. It has a place to start and, if its maker put one down, a way out,
+// and where those lead follows from where the map is in the work it is lined
+// up in (`waysOf`). So a map points at no other map: it is made by itself,
+// and put before or after any other.
+// ---------------------------------------------------------------------------
+
+/** A map somebody made, as it is walked on. */
+export interface MadeMap extends TileMap {
+  name: string;
+  /** Where a player comes in. Always a tile that can be stood on. */
+  spawn: Position;
+  /** The way out, on a map that has one: a tile that can be stood on, and not the one a player comes in on. */
+  exit?: Position;
+}
+
+/** A map as it is made and kept: the map, and who turns up in its grass. */
+export interface MapDesign extends MadeMap {
+  encounters: Encounter[];
+}
+
+/** A map that was kept, as whoever made it opens it again. */
+export interface KeptMap extends MapDesign {
+  id: string;
+  /** True if the player asking made it: it is theirs to mend. */
+  mine: boolean;
+}
+
+/** A map by its name. The tiles stay out of a list. */
+export interface MapSummary {
+  id: string;
+  name: string;
+}
+
+/**
+ * A monster there is to put in the grass of a map, as the map editor lists
+ * it. What it is like in a battle is not on the list: a map only says who
+ * turns up.
+ */
+export interface OfferedSpecies {
+  id: string;
+  name: string;
+  /** The skin it is drawn in. The drawing is fetched by this id. */
+  skinId: string;
+  /** True if the player asking made it. */
+  mine: boolean;
+}
+
+function samePlace(a: Position, b: Position): boolean {
+  return a.x === b.x && a.y === b.y;
+}
+
+/**
+ * The rules a map somebody made has to satisfy before it is kept: those of
+ * any map, and of its way out, that a player can step onto it, and that it is
+ * not where they come in. That tile is the way back (`waysOf`), and one tile
+ * leads one way.
+ */
+export function checkMadeMap(input: MapDesign): Result<Checked<MapDesign>, MapError> {
+  const ground = groundError(input);
+  if (ground !== undefined) return err(ground);
+
+  const { exit, spawn } = input;
+  if (exit !== undefined && (!canStandOn(input, exit) || samePlace(exit, spawn))) {
+    return err({ kind: "bad_exit", at: exit });
+  }
+  return ok(input as Checked<MapDesign>);
+}
+
+/** Where a way out of a map leads: back to the map before it, on to the next, or out of the work at its end. */
+export type WayKind = "back" | "on" | "goal";
+
+export interface Way {
+  at: Position;
+  leads: WayKind;
+}
+
+/**
+ * The ways out of a map, as the `place`-th of the `count` maps of a work,
+ * from 0.
+ *
+ * Where a player comes in is the way back, on every map but the first. The
+ * way out leads on, and out of the work from the last map. The server asks
+ * this about the position it has stored before it lets anyone through, and
+ * the browser asks it to know what to draw and when to ask: the same answer,
+ * which is the point of keeping it here.
+ */
+export function waysOf(map: Pick<MadeMap, "spawn" | "exit">, place: number, count: number): Way[] {
+  const ways: Way[] = [];
+  if (place > 0) ways.push({ at: map.spawn, leads: "back" });
+  if (map.exit !== undefined) {
+    ways.push({ at: map.exit, leads: place < count - 1 ? "on" : "goal" });
+  }
+  return ways;
+}
+
+/** The way out on the tile at this position, if there is one. */
+export function wayAt(ways: readonly Way[], at: Position): Way | undefined {
+  return ways.find((way) => samePlace(way.at, at));
 }
 
 /** A skin, as much of it as a list needs: enough to name it and say whose it is. */
@@ -2041,14 +2161,16 @@ export function checkStage(input: StageDesign): Result<Checked<StageDesign>, Sta
 // ---------------------------------------------------------------------------
 // Works
 //
-// A work is a game of somebody's own, put together out of drawings and
-// stages: who is drawn in what, and which stages are played, one after
-// another.
+// A work is a game of somebody's own, put together out of what was drawn and
+// made: who is drawn in what, and where it is played. That is one of two
+// things. Stages, seen from the side, are played one after another. Maps,
+// seen from above, lie side by side, and are walked from one to the next and
+// back.
 //
 // It holds nothing of what it is made of, only the ids. Whether there is
 // anything behind an id is not something this file can look up. What is
 // checked here is the rest: what the work and those in it are called, and how
-// many stages it has.
+// many stages or maps it has.
 // ---------------------------------------------------------------------------
 
 /** Who a work can have a picture for. Every enemy of every stage is drawn in the one. */
@@ -2073,35 +2195,60 @@ export const WORK_LIMITS = {
   minStages: 1,
   /** As many as were seen to be read at once in a thirtieth of a second (docs/05-roadmap.md, Step 19). */
   maxStages: 20,
+  minMaps: 1,
+  /** As many as there may be stages. One is read at a time, so nothing was measured for it. */
+  maxMaps: 20,
 } as const;
+
+/** The two kinds of work there are, by what they are played on. */
+export const WORK_KINDS = ["stages", "maps"] as const;
+export type WorkKind = (typeof WORK_KINDS)[number];
+
+/**
+ * Where a work is played, by id: its stages in the order they are played, or
+ * its maps in the order they lie. Never both. Where a player is on a stage is
+ * the browser's alone to know, and where they are on a map is the server's,
+ * so a work that had both would have to take the browser's word for having
+ * come through a stage (docs/05-roadmap.md, Step 20).
+ *
+ * The same stage, or the same map, may come up again.
+ */
+export type WorkPlaces =
+  | { kind: "stages"; stageIds: readonly string[] }
+  | { kind: "maps"; mapIds: readonly string[] };
 
 /** A work as it is made, and as it is sent to be kept. */
 export interface WorkDesign {
   name: string;
   cast: WorkCast;
-  /** The stages, by id, in the order they are played. The same one may come up again. */
-  stageIds: readonly string[];
+  places: WorkPlaces;
 }
 
-/** A work that was kept: what it is made of by id, and what each of its stages is called. */
+/** The places of a work that was kept: each by its id, and by what it is called. */
+export type KeptPlaces =
+  | { kind: "stages"; stages: readonly StageSummary[] }
+  | { kind: "maps"; maps: readonly MapSummary[] };
+
+/** A work that was kept: what it is made of by id, and what each of its places is called. */
 export interface KeptWork {
   id: string;
   name: string;
   /** True if the player asking made it. Nobody else can change it. */
   mine: boolean;
   cast: WorkCast;
-  stages: readonly StageSummary[];
+  places: KeptPlaces;
 }
 
 export type WorkError =
   | { kind: "bad_name" }
   /** One of the two who talk is called nothing, or more than fits. */
   | { kind: "bad_cast_name"; who: TalkSpeaker }
-  | { kind: "bad_stage_count"; got: number; min: number; max: number };
+  | { kind: "bad_stage_count"; got: number; min: number; max: number }
+  | { kind: "bad_map_count"; got: number; min: number; max: number };
 
 /** The rules a work has to satisfy before it is kept. What its ids stand for is not among them. */
 export function checkWork(input: WorkDesign): Result<Checked<WorkDesign>, WorkError> {
-  const { maxNameLength, maxCastNameLength, minStages, maxStages } = WORK_LIMITS;
+  const { maxNameLength, maxCastNameLength } = WORK_LIMITS;
   if (!isName(input.name, maxNameLength)) return err({ kind: "bad_name" });
   for (const who of TALK_SPEAKERS) {
     const name = input.cast.names[who];
@@ -2109,9 +2256,15 @@ export function checkWork(input: WorkDesign): Result<Checked<WorkDesign>, WorkEr
       return err({ kind: "bad_cast_name", who });
     }
   }
-  const got = input.stageIds.length;
-  if (got < minStages || got > maxStages) {
-    return err({ kind: "bad_stage_count", got, min: minStages, max: maxStages });
+  const { places } = input;
+  if (places.kind === "stages") {
+    const { minStages: min, maxStages: max } = WORK_LIMITS;
+    const got = places.stageIds.length;
+    if (got < min || got > max) return err({ kind: "bad_stage_count", got, min, max });
+  } else {
+    const { minMaps: min, maxMaps: max } = WORK_LIMITS;
+    const got = places.mapIds.length;
+    if (got < min || got > max) return err({ kind: "bad_map_count", got, min, max });
   }
   return ok(input as Checked<WorkDesign>);
 }
@@ -2123,6 +2276,31 @@ export function checkWork(input: WorkDesign): Result<Checked<WorkDesign>, WorkEr
  */
 export function carriedFlags(flags: readonly TalkFlag[]): readonly TalkFlag[] {
   return flags.filter((flag) => flag !== "key");
+}
+
+/** Where a player is in a work of maps. This is what `/api/works/:id/save` is sent. */
+export interface WorkSave {
+  /** Which of the work's maps they are on, from 0. */
+  place: number;
+  position: Position;
+}
+
+/**
+ * A work of maps as somebody plays it: where they are, the map that is on,
+ * and the monster they have there. Each player has a monster of their own in
+ * each such work, and what becomes of it stays in that work
+ * (docs/05-roadmap.md, Step 20).
+ */
+export interface WorkPlay extends WorkSave {
+  /** How many maps the work has. */
+  count: number;
+  map: MadeMap;
+  partner: MonsterView;
+}
+
+/** What going through a way out came to: the player is on another map, or was on the last way out of all. */
+export interface WorkTravel {
+  cleared: boolean;
 }
 
 // ---------------------------------------------------------------------------

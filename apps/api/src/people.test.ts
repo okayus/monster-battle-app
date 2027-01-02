@@ -24,6 +24,7 @@ import {
   firstTile,
   keep,
   lines,
+  ofStages,
   send,
   setStarterExits,
   setup,
@@ -382,7 +383,7 @@ describe("what somebody has is their own", () => {
     const skin = await keep(app, "/api/skins", lines(name, INK));
     const stage = await keep(app, "/api/stages", smallStage(name));
     const cast = { skins: { enemy: skin }, names: {} };
-    const work = await keep(app, "/api/works", { name, cast, stageIds: [stage] });
+    const work = await keep(app, "/api/works", { name, cast, places: ofStages([stage]) });
     return { skins: skin, stages: stage, works: work };
   }
   const KINDS = ["skins", "stages", "works"] as const;
@@ -425,7 +426,7 @@ describe("what somebody has is their own", () => {
       [
         "PUT",
         `/api/works/${ids.works}`,
-        { name: "なおした", cast: { skins: {}, names: {} }, stageIds: [ids.stages] },
+        { name: "なおした", cast: { skins: {}, names: {} }, places: ofStages([ids.stages]) },
       ],
     ] as const;
 
@@ -456,7 +457,8 @@ describe("what somebody has is their own", () => {
     for (const each of [her, app]) {
       const stage = await keep(each, "/api/stages", smallStage("はら"));
       const cast = { skins: { friend: old }, names: {} };
-      works.push(await keep(each, "/api/works", { name: "さんぽ", cast, stageIds: [stage] }));
+      const places = ofStages([stage]);
+      works.push(await keep(each, "/api/works", { name: "さんぽ", cast, places }));
       await send(each, "PUT", "/api/appearance", { skinId: old, parts: {}, colours: [] });
     }
     const mended = await keep(her, `/api/skins/${old}/mends`, lines("いぬ", INK));

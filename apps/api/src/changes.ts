@@ -23,6 +23,7 @@ import type {
   BattleState,
   Checked,
   Made,
+  MapDesign,
   MapInput,
   MoveInput,
   OngoingBattle,
@@ -31,6 +32,8 @@ import type {
   SpeciesInput,
   StageDesign,
   WorkDesign,
+  WorkPlaces,
+  WorkSave,
 } from "@mba/core";
 import {
   appearances,
@@ -46,6 +49,8 @@ import {
   speciesMoves,
   stages,
   users,
+  workMaps,
+  workSaves,
   workStages,
   works,
 } from "@mba/db";
@@ -55,7 +60,7 @@ import type { Appearance, Parsed, Skin } from "@mba/sprite";
 import type { UserId } from "./auth.js";
 import { MADE_TABLES } from "./made.js";
 import type { OwnId } from "./made.js";
-import { starterMonsterRow } from "./monsters.js";
+import { partnerRow, starterMonsterRow } from "./monsters.js";
 import { RETIRABLE_TABLES } from "./retirement.js";
 import type { Retirable } from "./retirement.js";
 import { skinRow } from "./skins.js";
@@ -99,6 +104,13 @@ export type Change =
    * player to the starting point.
    */
   | { kind: "player_placed"; userId: UserId; at: SaveData }
+  /**
+   * The same of a player in a work of maps, where they are in that work and
+   * nowhere else. Each work has its own record of where each player is.
+   */
+  | { kind: "work_player_placed"; userId: UserId; workId: string; at: WorkSave }
+  /** A player began a work of maps, and has the monster they play it with. */
+  | { kind: "partner_given"; id: string; userId: UserId; workId: string; speciesId: string }
   /** A battle has begun. It can only begin as one that is still going on. */
   | { kind: "battle_begun"; id: string; userId: UserId; monsterId: string; state: OngoingBattle }
   /** A turn was played: the battle is in this state now, at whatever stage that is. */
@@ -109,7 +121,9 @@ export type Change =
   | { kind: "skin_drawn"; id: string; ownerId: UserId; skin: Parsed<Skin> }
   /** A player kept a stage they made. It is a new stage: stages are never drawn over. */
   | { kind: "stage_made"; id: string; ownerId: UserId; stage: Checked<StageDesign> }
-  /** A player kept a work they put together, with its stages. */
+  /** A player kept a map they made, with who turns up on it. It is a new map: those are never drawn over either. */
+  | { kind: "map_made"; id: string; ownerId: UserId; map: Resolved<Checked<MapDesign>> }
+  /** A player kept a work they put together, with its stages or its maps. */
   | { kind: "work_made"; id: string; ownerId: UserId; work: Resolved<Checked<WorkDesign>> }
   /** A player put one of their works together another way. */
   | { kind: "work_changed"; id: OwnId; work: Resolved<Checked<WorkDesign>> }
@@ -219,7 +233,37 @@ function saveMap(tx: Tx, id: string, input: MapInput): void {
   }
 }
 
-/** What a work's own row says of it: everything but its stages, and whose it is. */
+/**
+ * A map somebody made, with who turns up on it. Always a new row: there is
+ * nothing here that could write over one.
+ */
+function keepMap(
+  tx: Tx,
+  { id, ownerId, map }: Extract<Change, { kind: "map_made" }>,
+  now: Date,
+): void {
+  tx.insert(maps)
+    .values({
+      id,
+      ownerId,
+      name: map.name,
+      width: map.width,
+      height: map.height,
+      tiles: JSON.stringify(map.tiles),
+      spawnX: map.spawn.x,
+      spawnY: map.spawn.y,
+      // Both, or neither.
+      exitX: map.exit?.x ?? null,
+      exitY: map.exit?.y ?? null,
+      createdAt: now,
+    })
+    .run();
+  for (const { speciesId, weight } of map.encounters) {
+    tx.insert(mapEncounters).values({ mapId: id, speciesId, weight }).run();
+  }
+}
+
+/** What a work's own row says of it: everything but where it is played, and whose it is. */
 function workColumns(work: WorkDesign, now: Date) {
   const { skins: drawnIn, names } = work.cast;
   return {
@@ -234,14 +278,25 @@ function workColumns(work: WorkDesign, now: Date) {
 }
 
 /**
- * The stages a work is made of, in their order, which are edited as one thing
- * with it as well. The list is replaced, so a stage that was taken out of it,
- * or put somewhere else, is so afterwards.
+ * The stages or the maps a work is made of, in their order, which are edited
+ * as one thing with it as well. The list is replaced, so a stage that was
+ * taken out of it, or put somewhere else, is so afterwards.
+ *
+ * Both lists are emptied, whichever of them is then filled. That is what
+ * keeps a work in one of the two: one that was of stages and is of maps now
+ * has no stage left in it.
  */
-function lineUp(tx: Tx, workId: string, stageIds: readonly string[]): void {
+function lineUp(tx: Tx, workId: string, places: WorkPlaces): void {
   tx.delete(workStages).where(eq(workStages.workId, workId)).run();
-  stageIds.forEach((stageId, position) => {
-    tx.insert(workStages).values({ workId, position, stageId }).run();
+  tx.delete(workMaps).where(eq(workMaps.workId, workId)).run();
+  if (places.kind === "stages") {
+    places.stageIds.forEach((stageId, position) => {
+      tx.insert(workStages).values({ workId, position, stageId }).run();
+    });
+    return;
+  }
+  places.mapIds.forEach((mapId, position) => {
+    tx.insert(workMaps).values({ workId, position, mapId }).run();
   });
 }
 
@@ -288,6 +343,19 @@ function apply(tx: Tx, change: Change, now: Date): void {
         .run();
       return;
     }
+    case "work_player_placed": {
+      // One row per player and work, so this replaces as well.
+      const { place, position } = change.at;
+      const values = { place, x: position.x, y: position.y, updatedAt: now };
+      tx.insert(workSaves)
+        .values({ userId: change.userId, workId: change.workId, ...values })
+        .onConflictDoUpdate({ target: [workSaves.userId, workSaves.workId], set: values })
+        .run();
+      return;
+    }
+    case "partner_given":
+      tx.insert(ownedMonsters).values(partnerRow(change, now)).run();
+      return;
     case "battle_begun":
       tx.insert(battles)
         .values({
@@ -322,14 +390,16 @@ function apply(tx: Tx, change: Change, now: Date): void {
         .values(stageRow(change.id, change.ownerId, change.stage, now))
         .run();
       return;
+    case "map_made":
+      return keepMap(tx, change, now);
     case "work_made":
       tx.insert(works)
         .values({ id: change.id, ownerId: change.ownerId, ...workColumns(change.work, now) })
         .run();
-      return lineUp(tx, change.id, change.work.stageIds);
+      return lineUp(tx, change.id, change.work.places);
     case "work_changed":
       tx.update(works).set(workColumns(change.work, now)).where(eq(works.id, change.id)).run();
-      return lineUp(tx, change.id, change.work.stageIds);
+      return lineUp(tx, change.id, change.work.places);
     case "works_repointed":
       return repoint(tx, change);
     case "put_away_set": {

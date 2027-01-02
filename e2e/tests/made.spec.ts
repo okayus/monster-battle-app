@@ -397,10 +397,10 @@ test.describe("mending a stage", () => {
     await keepWork(page).click();
     await expect(page).toHaveURL(new RegExp(`#/works/${game}$`));
     const kept = (await (await request.get(`/api/works/${game}`)).json()) as {
-      stages: { id: string }[];
+      places: { stages: { id: string }[] };
       cast: { skins: Record<string, string> };
     };
-    expect(kept.stages.map((each) => each.id)).toEqual([house, river]);
+    expect(kept.places.stages.map((each) => each.id)).toEqual([house, river]);
     expect(kept.cast.skins).toEqual({ friend: cat });
   });
 

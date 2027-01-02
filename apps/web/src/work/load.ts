@@ -6,7 +6,7 @@
  * its end whatever happens to the network.
  */
 
-import { ok } from "@mba/core";
+import { err, ok } from "@mba/core";
 import type { KeptStage, KeptWork, Result } from "@mba/core";
 
 import { fetchStage, fetchWork } from "../api.js";
@@ -25,10 +25,13 @@ export interface OpenedWork {
 export async function openWork(id: string): Promise<Result<OpenedWork, ApiError>> {
   const work = await fetchWork(id);
   if (!work.ok) return work;
+  const { places } = work.value;
+  // A work of maps is not played by this screen yet.
+  if (places.kind !== "stages") return err({ kind: "unexpected_response" });
   const cast = startCast(work.value.cast);
 
   // Each stage once, however often it comes up.
-  const ids = [...new Set(work.value.stages.map((stage) => stage.id))];
+  const ids = [...new Set(places.stages.map((stage) => stage.id))];
   const fetched = await Promise.all(ids.map((stageId) => fetchStage(stageId)));
   const byId = new Map<string, KeptStage>();
   for (const stage of fetched) {
@@ -36,6 +39,6 @@ export async function openWork(id: string): Promise<Result<OpenedWork, ApiError>
     if (!stage.ok) return stage;
     byId.set(stage.value.id, stage.value);
   }
-  const stages = work.value.stages.flatMap((stage) => byId.get(stage.id) ?? []);
+  const stages = places.stages.flatMap((stage) => byId.get(stage.id) ?? []);
   return ok({ work: work.value, stages, cast });
 }

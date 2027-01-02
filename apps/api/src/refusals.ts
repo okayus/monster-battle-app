@@ -22,9 +22,12 @@ import type { SkinError } from "@mba/sprite";
 import type { LookError } from "./appearance.js";
 import type { BeginError, TurnError } from "./battles.js";
 import type { BodyError } from "./http.js";
+import type { MadeMapRefusal } from "./made-maps.js";
 import type { MapRefusal, SpeciesRefusal } from "./master.js";
 import type { PersonRefusal } from "./people.js";
+import type { PlayError } from "./playing.js";
 import type { SaveError, TravelError } from "./saves.js";
+import type { WorkSaveError, WorkTravelError } from "./work-saves.js";
 import type { WorkRefusal } from "./works.js";
 
 export type Refusal =
@@ -39,7 +42,11 @@ export type Refusal =
   | SkinError
   | LookError
   | StageError
+  | MadeMapRefusal
   | WorkRefusal
+  | PlayError
+  | WorkSaveError
+  | WorkTravelError
   | PersonRefusal
   /** Nobody who plays has the id that was picked. */
   | { kind: "unknown_person" }
@@ -112,10 +119,17 @@ const STATUS = {
   bad_talk_answers: 400,
 
   // Works: what `checkWork` refuses beyond a name, and a stage that is not
-  // there. A skin that is not is above, with the looks.
+  // there. A skin that is not is above, with the looks, and a map that is
+  // not, with where the player is.
   bad_cast_name: 400,
   bad_stage_count: 400,
+  bad_map_count: 400,
   unknown_stage: 400,
+  not_own_map: 400,
+  // … and playing one that is of maps. What can be wrong with a position in
+  // it is what can be wrong with one in the game that comes with the app.
+  work_has_no_maps: 400,
+  wrong_place: 400,
 
   // Who plays. A name that is none is below, with the others.
   name_taken: 400,

@@ -2,8 +2,12 @@
  * Maps: reading them out of the database, and making sure there is one to
  * start on.
  *
- * Maps are master data, edited from the admin screen. What an admin may store
- * is decided in master.ts; the map every game starts on is seeded here.
+ * The maps here are master data, edited from the admin screen: the ones that
+ * come with the game, which are the rows nobody owns. What an admin may store
+ * is decided in master.ts; the map every game starts on is seeded here. A map
+ * somebody made is in the same table and is not read here (made-maps.ts).
+ * Every query below says so, so neither the game that comes with the app nor
+ * the admin screen is handed one.
  */
 
 import { and, asc, eq, isNull, ne } from "drizzle-orm";
@@ -70,7 +74,7 @@ export function findMap(read: Read, id: string): GameMap | undefined {
   const row = read
     .select()
     .from(maps)
-    .where(and(eq(maps.id, id), isNull(maps.retiredAt)))
+    .where(and(eq(maps.id, id), isNull(maps.ownerId), isNull(maps.retiredAt)))
     .get();
   return row === undefined ? undefined : toGameMap(row, exitsOf(read, id));
 }
@@ -79,7 +83,8 @@ export function findMap(read: Read, id: string): GameMap | undefined {
 // What the admin API reads
 // ---------------------------------------------------------------------------
 
-function encounterRowsOf(read: Read, mapId: string): Encounter[] {
+/** Who turns up on a map, and how often, in the order of their ids. The same for a map somebody made. */
+export function encounterRowsOf(read: Read, mapId: string): Encounter[] {
   return read
     .select({ speciesId: mapEncounters.speciesId, weight: mapEncounters.weight })
     .from(mapEncounters)
@@ -88,19 +93,26 @@ function encounterRowsOf(read: Read, mapId: string): Encounter[] {
     .all();
 }
 
-/**
- * A map with who turns up on it — the shape the admin screen edits. Retired
- * maps included, with the mark: an admin has to be able to see one to bring it
- * back.
- */
-export function findAdminMap(read: Read, id: string): AdminMap | undefined {
-  const row = read.select().from(maps).where(eq(maps.id, id)).get();
-  if (row === undefined) return undefined;
+/** A row with its ways out and who turns up on it: the shape the admin screen edits. */
+function toAdminMap(read: Read, row: MapRow): AdminMap {
   return {
-    ...toGameMap(row, exitsOf(read, id)),
-    encounters: encounterRowsOf(read, id),
+    ...toGameMap(row, exitsOf(read, row.id)),
+    encounters: encounterRowsOf(read, row.id),
     retired: row.retiredAt !== null,
   };
+}
+
+/**
+ * A map as the admin screen edits it. Retired maps included, with the mark: an
+ * admin has to be able to see one to bring it back.
+ */
+export function findAdminMap(read: Read, id: string): AdminMap | undefined {
+  const row = read
+    .select()
+    .from(maps)
+    .where(and(eq(maps.id, id), isNull(maps.ownerId)))
+    .get();
+  return row === undefined ? undefined : toAdminMap(read, row);
 }
 
 /** An exit on some other map that arrives on this one: where from, and where it lands. */
@@ -133,14 +145,13 @@ export function exitsInto(read: Read, mapId: string): IncomingExit[] {
 }
 
 export function listMaps(read: Read): AdminMap[] {
-  const ids = read.select({ id: maps.id }).from(maps).orderBy(asc(maps.name), asc(maps.id)).all();
-
-  const all: AdminMap[] = [];
-  for (const { id } of ids) {
-    const found = findAdminMap(read, id);
-    if (found !== undefined) all.push(found);
-  }
-  return all;
+  return read
+    .select()
+    .from(maps)
+    .where(isNull(maps.ownerId))
+    .orderBy(asc(maps.name), asc(maps.id))
+    .all()
+    .map((row) => toAdminMap(read, row));
 }
 
 // ---------------------------------------------------------------------------

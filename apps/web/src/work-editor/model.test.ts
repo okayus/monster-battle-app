@@ -26,7 +26,7 @@ const KEPT: KeptWork = {
   name: "はじめてのぼうけん",
   mine: true,
   cast: { skins: { enemy: "skin-1" }, names: { friend: "はかせ" } },
-  stages: [RIVER, HILL],
+  places: { kind: "stages", stages: [RIVER, HILL] },
 };
 
 // ---------------------------------------------------------------------------
@@ -102,7 +102,10 @@ describe("the stages", () => {
   it("go in after the ones that are in, the same one as often as it is added", () => {
     const state = through(THREE, add(HILL));
     expect(names(state)).toEqual(["やま", "かわ", "まち", "やま"]);
-    expect(toDesign(state).stageIds).toEqual([HILL.id, RIVER.id, TOWN.id, HILL.id]);
+    expect(toDesign(state).places).toEqual({
+      kind: "stages",
+      stageIds: [HILL.id, RIVER.id, TOWN.id, HILL.id],
+    });
   });
 
   it("keep of what a list says of a stage its id and its name", () => {
@@ -163,7 +166,7 @@ describe("a work that is kept", () => {
     expect(JSON.parse(JSON.stringify(toDesign(state)))).toEqual({
       name: KEPT.name,
       cast: KEPT.cast,
-      stageIds: [RIVER.id, HILL.id],
+      places: { kind: "stages", stageIds: [RIVER.id, HILL.id] },
     });
   });
 

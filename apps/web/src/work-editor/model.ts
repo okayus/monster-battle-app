@@ -127,13 +127,13 @@ export function arranged(state: Arranging, event: ArrangeEvent): Arranging {
     case "kept":
       return keptUnder(state, event.saved, event.id);
     case "opened": {
-      const { id, name, cast, stages } = event.work;
+      const { id, name, cast, places } = event.work;
       return {
         keeping: { id },
         name,
         skins: cast.skins,
         names: { me: cast.names.me ?? "", friend: cast.names.friend ?? "" },
-        stages,
+        stages: places.kind === "stages" ? places.stages : [],
       };
     }
     case "started_anew":
@@ -147,7 +147,7 @@ export function toDesign({ name, skins, names, stages }: Arranging): WorkDesign 
   return {
     name: name.trim(),
     cast: { skins, names: { me: called("me"), friend: called("friend") } },
-    stageIds: stages.map((stage) => stage.id),
+    places: { kind: "stages", stageIds: stages.map((stage) => stage.id) },
   };
 }
 

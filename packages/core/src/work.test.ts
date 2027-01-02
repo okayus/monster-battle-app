@@ -11,7 +11,15 @@ import {
   startStage,
   startTalk,
 } from "./index.js";
-import type { Checked, Stage, WorkDesign } from "./index.js";
+import type { Checked, Stage, WorkDesign, WorkPlaces } from "./index.js";
+
+function stages(stageIds: readonly string[]): WorkPlaces {
+  return { kind: "stages", stageIds };
+}
+
+function maps(mapIds: readonly string[]): WorkPlaces {
+  return { kind: "maps", mapIds };
+}
 
 /** A work with a picture for each of its cast, a name for the two who talk, and three stages. */
 function workDesign(overrides: Partial<WorkDesign> = {}): WorkDesign {
@@ -21,7 +29,7 @@ function workDesign(overrides: Partial<WorkDesign> = {}): WorkDesign {
       skins: { me: "skin-1", enemy: "skin-2", friend: "skin-3" },
       names: { me: "ぼく", friend: "はかせ" },
     },
-    stageIds: ["stage-1", "stage-2", "stage-3"],
+    places: { kind: "stages", stageIds: ["stage-1", "stage-2", "stage-3"] },
     ...overrides,
   };
 }
@@ -82,16 +90,16 @@ describe("checkWork", () => {
   });
 
   it("accepts one stage, and as many as there may be, the same one among them more than once", () => {
-    expect(refused({ stageIds: ["stage-1"] })).toBe("accepted");
-    expect(refused({ stageIds: new Array<string>(WORK_LIMITS.maxStages).fill("stage-1") })).toBe(
-      "accepted",
-    );
+    expect(refused({ places: stages(["stage-1"]) })).toBe("accepted");
+    expect(
+      refused({ places: stages(new Array<string>(WORK_LIMITS.maxStages).fill("stage-1")) }),
+    ).toBe("accepted");
   });
 
   it("rejects a work with no stage, and one with a stage too many", () => {
     const { minStages: min, maxStages: max } = WORK_LIMITS;
-    expect(refused({ stageIds: [] })).toEqual({ kind: "bad_stage_count", got: 0, min, max });
-    expect(refused({ stageIds: new Array<string>(max + 1).fill("stage-1") })).toEqual({
+    expect(refused({ places: stages([]) })).toEqual({ kind: "bad_stage_count", got: 0, min, max });
+    expect(refused({ places: stages(new Array<string>(max + 1).fill("stage-1")) })).toEqual({
       kind: "bad_stage_count",
       got: max + 1,
       min,
@@ -99,11 +107,41 @@ describe("checkWork", () => {
     });
   });
 
-  it("does not look at what the ids are: that they stand for something is for whoever can look it up", () => {
-    const nowhere = Object.fromEntries(CAST_ROLES.map((role) => [role, "no-such-skin"]));
-    expect(refused({ cast: { skins: nowhere, names: {} }, stageIds: ["no-such-stage"] })).toBe(
+  it("accepts one map, and as many as there may be, the same one among them more than once", () => {
+    expect(refused({ places: maps(["map-1"]) })).toBe("accepted");
+    expect(refused({ places: maps(new Array<string>(WORK_LIMITS.maxMaps).fill("map-1")) })).toBe(
       "accepted",
     );
+  });
+
+  it("rejects a work with no map, and one with a map too many", () => {
+    const { minMaps: min, maxMaps: max } = WORK_LIMITS;
+    expect(refused({ places: maps([]) })).toEqual({ kind: "bad_map_count", got: 0, min, max });
+    expect(refused({ places: maps(new Array<string>(max + 1).fill("map-1")) })).toEqual({
+      kind: "bad_map_count",
+      got: max + 1,
+      min,
+      max,
+    });
+  });
+
+  it("is of stages or of maps, and has no way of being of both", () => {
+    // Nothing in this function runs. It is here for `tsc`: see rules.test.ts.
+    const attempt = (): WorkPlaces[] => [
+      // @ts-expect-error — stages, with maps beside them
+      { kind: "stages", stageIds: ["stage-1"], mapIds: ["map-1"] },
+      // @ts-expect-error — maps, by the name the stages are listed under
+      { kind: "maps", stageIds: ["stage-1"] },
+    ];
+    expect(attempt).toBeTypeOf("function");
+  });
+
+  it("does not look at what the ids are: that they stand for something is for whoever can look it up", () => {
+    const nowhere = Object.fromEntries(CAST_ROLES.map((role) => [role, "no-such-skin"]));
+    expect(
+      refused({ cast: { skins: nowhere, names: {} }, places: stages(["no-such-stage"]) }),
+    ).toBe("accepted");
+    expect(refused({ places: maps(["no-such-map"]) })).toBe("accepted");
   });
 });
 

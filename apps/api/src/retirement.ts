@@ -18,6 +18,15 @@
  * map, a look that wears a retired skin, a monster of a retired species: none
  * of them stops a retire. An admin cannot edit them, so refusing would leave
  * no way forward. They are handled where they are read instead.
+ *
+ * What players make is not part of it either, and is not master data at all.
+ * A map somebody made is a row of the table the game's own maps are in, with
+ * an owner on it. To this file such a row is not there: it cannot be retired
+ * or brought back, nothing of the admin's can be pointed at it, and that it
+ * lists a species does not stand in the way of retiring the species. Whoever
+ * made it puts it away themselves (made.ts). A skin is the exception, and was
+ * before there was anything else to make: one that a player drew is the
+ * admin's to retire, because it is on a list everybody chooses from.
  */
 
 import { and, asc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
@@ -44,10 +53,22 @@ export type Liveness = "missing" | "retired" | "live";
  */
 export const RETIRABLE_TABLES = { species, moves, maps, skins } as const;
 
+/**
+ * What a row of this kind has to be for this file to look at it: nobody's,
+ * where a kind has rows that somebody made among its own.
+ */
+function asMaster(kind: Retirable) {
+  return kind === "maps" ? isNull(maps.ownerId) : undefined;
+}
+
 /** Whether something exists, and if it does, whether it is still in use. */
 export function livenessOf(read: Read, kind: Retirable, id: string): Liveness {
   const table = RETIRABLE_TABLES[kind];
-  const row = read.select({ retiredAt: table.retiredAt }).from(table).where(eq(table.id, id)).get();
+  const row = read
+    .select({ retiredAt: table.retiredAt })
+    .from(table)
+    .where(and(eq(table.id, id), asMaster(kind)))
+    .get();
   if (row === undefined) return "missing";
   return row.retiredAt === null ? "live" : "retired";
 }
@@ -79,13 +100,13 @@ function speciesWearing(read: Read, skinId: string): MasterReference[] {
     .map((row) => ({ kind: "species", id: row.id, name: row.name }));
 }
 
-/** Live maps this species turns up on. */
+/** Live maps this species turns up on. A map somebody made is not one: it is not the admin's to change. */
 function mapsListing(read: Read, speciesId: string): MasterReference[] {
   return read
     .select({ id: maps.id, name: maps.name })
     .from(mapEncounters)
     .innerJoin(maps, eq(mapEncounters.mapId, maps.id))
-    .where(and(eq(mapEncounters.speciesId, speciesId), isNull(maps.retiredAt)))
+    .where(and(eq(mapEncounters.speciesId, speciesId), isNull(maps.retiredAt), asMaster("maps")))
     .orderBy(asc(maps.name), asc(maps.id))
     .all()
     .map((row) => ({ kind: "map", id: row.id, name: row.name }));
@@ -211,7 +232,7 @@ export function setRetired(
  *
  * This is the other half of the rule at the top: saving master data that
  * points at something retired is refused, the same as retiring something that
- * is pointed at.
+ * is pointed at. What somebody made does not exist here either.
  */
 export function firstUnusable(
   read: Read,
@@ -223,7 +244,7 @@ export function firstUnusable(
   const rows = read
     .select({ id: table.id, retiredAt: table.retiredAt })
     .from(table)
-    .where(inArray(table.id, [...ids]))
+    .where(and(inArray(table.id, [...ids]), asMaster(kind)))
     .all();
   const found = new Map(rows.map((row) => [row.id, row.retiredAt]));
   for (const id of ids) {
