@@ -23,6 +23,7 @@ import {
   closeAndOpen,
   drawStrokes,
   failOnPageErrors,
+  hold,
   holdPosts,
   keepPicture,
   leadMonster,
@@ -196,6 +197,22 @@ test.describe("the monster editor", () => {
     // It is the player's to write over. One that comes with the game is not.
     await expect(openingMove(page, name)).toBeVisible();
     await expect(moveNamed(page, "かじる").getByRole("button")).toHaveCount(0);
+  });
+
+  test("does not make a move before the moves there are to choose are read", async ({ page }) => {
+    const name = `はやすぎるわざ-${RUN}`;
+    const letThrough = await hold(page, "GET", "**/api/moves");
+    await page.reload();
+    const make = moveForm(page).getByRole("button", { name: "わざを作る" });
+    await moveForm(page).getByLabel("わざのなまえ").fill(name);
+    // A move has all it needs. What is not there yet is the list the monster in hand is held to.
+    await expect(moveForm(page).getByLabel("いりょく")).toHaveValue("5");
+    await expect(make).toBeDisabled();
+    letThrough();
+    await expect(make).toBeEnabled();
+    await make.click();
+    await expect(knows(page, name)).toBeChecked();
+    await expect(monsterEditor(page).locator("[data-left-out]")).toHaveCount(0);
   });
 
   test("keeps the monster as it was made, lists it among the player's own, and says where it can be used", async ({
@@ -475,6 +492,47 @@ test.describe("the monster editor", () => {
     await expect(knows(page, staying)).toBeChecked();
     await expect(moveCount(page)).toHaveText("1／4");
     await expect(leftOut).toContainText("1 つは、いまは選べないので、はずした。");
+    await keepMonster(page).click();
+    await expect(keptSaid(page)).toHaveText("保存した。");
+    expect((await monstersCalled(request, name))[0]?.moves.map((move) => move.id)).toEqual([
+      stayingId,
+    ]);
+  });
+
+  test("leaves out of the monster in hand a move that was put away while another screen was looked at", async ({
+    page,
+    request,
+  }) => {
+    const [staying, going, name] = [
+      `てもとにのこるわざ-${RUN}`,
+      `あとでしまうわざ-${RUN}`,
+      `てもとのこ-${RUN}`,
+    ];
+    const stayingId = await makeMove(request, staying);
+    const goingId = await makeMove(request, going);
+    await page.reload();
+    await monsterName(page).fill(name);
+    await drawIn(page, "species-drop");
+    await knows(page, staying).check();
+    await knows(page, going).check();
+    const leftOut = monsterEditor(page).locator("[data-left-out]");
+    await expect(moveCount(page)).toHaveText("2／4");
+    await expect(leftOut).toHaveCount(0);
+
+    await setPutAway(request, "moves", goingId, true);
+    await page
+      .getByRole("navigation", { name: "画面" })
+      .getByRole("link", { name: "なかま" })
+      .click();
+    await expect(monsterEditor(page)).toHaveCount(0);
+    await page.goBack();
+    // The list is read again, and the monster is held to it: there is no box left to untick the move by.
+    await expect(knows(page, staying)).toBeChecked();
+    await expect(moveNamed(page, going)).toHaveCount(0);
+    await expect(moveCount(page)).toHaveText("1／4");
+    await expect(leftOut).toContainText("1 つは、いまは選べないので、はずした。");
+    await expect(monsterName(page)).toHaveValue(name);
+
     await keepMonster(page).click();
     await expect(keptSaid(page)).toHaveText("保存した。");
     expect((await monstersCalled(request, name))[0]?.moves.map((move) => move.id)).toEqual([

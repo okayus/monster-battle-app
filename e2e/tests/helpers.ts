@@ -192,19 +192,24 @@ export async function closeAndOpen(page: Page): Promise<void> {
 }
 
 /**
- * Holds every POST to an address until the function that comes back is
- * called: for what a page does between a save and its answer.
+ * Holds every request of one kind to an address until the function that
+ * comes back is called: for what a page does between asking and the answer.
  */
-export async function holdPosts(page: Page, url: string): Promise<() => void> {
+export async function hold(page: Page, method: "GET" | "POST", url: string): Promise<() => void> {
   let letThrough: () => void = () => undefined;
   const held = new Promise<void>((resolve) => {
     letThrough = resolve;
   });
   await page.route(url, async (route) => {
-    if (route.request().method() === "POST") await held;
+    if (route.request().method() === method) await held;
     await route.continue();
   });
   return () => letThrough();
+}
+
+/** Holds every POST to an address: for what a page does between a save and its answer. */
+export function holdPosts(page: Page, url: string): Promise<() => void> {
+  return hold(page, "POST", url);
 }
 
 /** Has the browser keep nothing for the page, from the next time it is loaded on. */
